@@ -382,6 +382,25 @@ public final class YouTubeDatabaseManager {
         return results
     }
 
+    public func deleteHistory(videoId: String) {
+        let cleanVid = videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanVid.isEmpty else { return }
+        dbQueue.async { [weak self] in
+            guard let self = self, let db = self.db else { return }
+            let sql = "DELETE FROM history WHERE video_id = ?;"
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, (cleanVid as NSString).utf8String, -1, SQLITE_TRANSIENT)
+                if sqlite3_step(stmt) == SQLITE_DONE {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: Self.historyDidChangeNotification, object: nil)
+                    }
+                }
+                sqlite3_finalize(stmt)
+            }
+        }
+    }
+
     public func clearHistory() {
         dbQueue.async { [weak self] in
             guard let self = self else { return }

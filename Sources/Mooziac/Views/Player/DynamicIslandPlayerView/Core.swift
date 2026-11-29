@@ -580,8 +580,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         downloadButton.action = #selector(downloadCurrentTrackTapped)
         downloadButton.toolTip = "Download Song"
 
-        setupIconButton(fullScreenButton, systemName: "macwindow.on.rectangle", toolTip: "Open Full Web Browser View", action: #selector(fullScreenTapped), pointSize: 13.5)
-        setupIconButton(browserButton, systemName: "ellipsis.circle.fill", toolTip: "Player Settings & Options", action: #selector(browserTapped), pointSize: 14.8)
+        setupIconButton(fullScreenButton, systemName: "play.rectangle.fill", toolTip: "Open YouTube", action: #selector(fullScreenTapped), pointSize: 12.0)
+        fullScreenButton.image = Self.makeCurvyYouTubeIcon()
+        setupIconButton(browserButton, systemName: "ellipsis.circle.fill", toolTip: "Player Settings & Options", action: #selector(browserTapped), pointSize: 12.2)
         
         playPauseButton.contentTintColor = NSColor.white
         previousButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
@@ -1692,13 +1693,32 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         delegate?.dynamicIslandDidTapOfflineLibrary()
     }
 
+    private static func makeCurvyYouTubeIcon() -> NSImage {
+        let size = NSSize(width: 14.5, height: 10.5)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let outer = NSBezierPath(roundedRect: rect, xRadius: 3.6, yRadius: 3.6)
+            let tri = NSBezierPath()
+            tri.move(to: NSPoint(x: rect.minX + 5.6, y: rect.minY + 2.8))
+            tri.line(to: NSPoint(x: rect.minX + 5.6, y: rect.maxY - 2.8))
+            tri.line(to: NSPoint(x: rect.minX + 9.8, y: rect.midY))
+            tri.close()
+            outer.append(tri)
+            outer.windingRule = .evenOdd
+            NSColor.black.setFill()
+            outer.fill()
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }
+
     @objc func fullScreenTapped() {
         fullScreenButton.animatePop()
         if isHeroArtworkExpanded {
             collapseHeroStage()
         }
         collapseSettings()
-        delegate?.dynamicIslandDidTapWebBrowser()
+        StatusItemManager.shared?.presentYouTubeWindow()
     }
     
     func updateBrowserButtonColor() {

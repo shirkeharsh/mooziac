@@ -25,7 +25,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     }
 
     public var currentVersion: String {
-        return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.6"
+        return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.7"
     }
 
     private var releasesAPIURL: URL? {

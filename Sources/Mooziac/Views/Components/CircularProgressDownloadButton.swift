@@ -18,6 +18,8 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
     private var isSpinningQueued: Bool = false
     private var isCompletingAnimation: Bool = false
 
+    var useAlwaysDarkAccent: Bool = false
+
     var downloadState: State = .idleDownload {
         didSet {
             updateVisuals()
@@ -72,8 +74,14 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
     }
 
     private func updatePath() {
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let radius = max(2, min(bounds.width, bounds.height) / 2.0 - 2.0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        trackLayer.frame = bounds
+        progressLayer.frame = bounds
+
+        let center = CGPoint(x: bounds.width / 2.0, y: bounds.height / 2.0)
+        let radius = max(2, min(bounds.width, bounds.height) / 2.0 - 3.0)
         let startAngle = -CGFloat.pi / 2.0
         let endAngle = startAngle + 2.0 * CGFloat.pi
 
@@ -83,13 +91,15 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
         trackLayer.path = path
         progressLayer.path = path
 
-        let squareSize: CGFloat = 4.0
+        let squareSize: CGFloat = 4.5
         centerSquareLayer.frame = CGRect(
-            x: bounds.midX - squareSize / 2.0,
-            y: bounds.midY - squareSize / 2.0,
+            x: bounds.width / 2.0 - squareSize / 2.0,
+            y: bounds.height / 2.0 - squareSize / 2.0,
             width: squareSize,
             height: squareSize
         )
+
+        CATransaction.commit()
     }
 
     private func idleIconColor() -> NSColor {
@@ -116,9 +126,9 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
     }
 
     func updateVisuals() {
-        let isLight = (PlayerDesign.current == .glassMode || (PlayerDesign.current == .liquidFluid && !SystemAppearanceHelper.isDarkSystemAppearance))
+        let isLight = !useAlwaysDarkAccent && (PlayerDesign.current == .glassMode || (PlayerDesign.current == .liquidFluid && !SystemAppearanceHelper.isDarkSystemAppearance))
         let accentColor = isLight ? NSColor.lightThemeSelector : NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
-        let trackColor = isLight ? NSColor(white: 0.0, alpha: 0.14).cgColor : NSColor(white: 1.0, alpha: 0.20).cgColor
+        let trackColor = isLight ? NSColor(white: 0.0, alpha: 0.14).cgColor : NSColor(white: 1.0, alpha: 0.22).cgColor
 
         trackLayer.strokeColor = trackColor
         progressLayer.strokeColor = accentColor.cgColor
@@ -139,10 +149,10 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
             centerSquareLayer.transform = CATransform3DIdentity
             isEnabled = true
 
-            let dlConfig = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
-            image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: "Download Song")?.withSymbolConfiguration(dlConfig)
-            contentTintColor = idleIconColor()
-            toolTip = "Download to Offline Library"
+            let dlConfig = NSImage.SymbolConfiguration(pointSize: 11.8, weight: .semibold)
+            image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "Download Song")?.withSymbolConfiguration(dlConfig)
+            contentTintColor = useAlwaysDarkAccent ? .white : idleIconColor()
+            toolTip = useAlwaysDarkAccent ? "Download Video / Audio (⌘D)" : "Download to Offline Library"
 
         case .queued:
             guard !isCompletingAnimation else { return }
@@ -205,6 +215,14 @@ final class CircularProgressDownloadButton: ReactiveIconButton {
                 anim.isRemovedOnCompletion = true
                 progressLayer.add(anim, forKey: "strokeEndAnim")
                 progressLayer.strokeEnd = targetPct
+                currentVisualProgress = targetPct
+            } else if targetPct < previousPct {
+                // Next stream (e.g. audio after video in yt-dlp) started from 0
+                progressLayer.removeAnimation(forKey: "strokeEndAnim")
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                progressLayer.strokeEnd = targetPct
+                CATransaction.commit()
                 currentVisualProgress = targetPct
             }
 

@@ -10,17 +10,26 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     public static func calculateDefaultFrame() -> NSRect {
         guard let screen = NSScreen.main else {
-            return NSRect(x: 202, y: 398, width: 1012, height: 578)
+            return NSRect(x: 160, y: 200, width: 1180, height: 700)
         }
-        let targetWidth: CGFloat = 1012.0
-        let targetHeight: CGFloat = 578.0
-        let x: CGFloat = 202.0
-        let y = round(screen.frame.height - 118.0 - targetHeight)
+        let visible = screen.visibleFrame
+        let targetWidth = min(1180.0, visible.width - 40)
+        let targetHeight = min(700.0, visible.height - 40)
+        let x = round(visible.minX + (visible.width - targetWidth) / 2.0)
+        let y = round(visible.minY + (visible.height - targetHeight) / 2.0)
 
         return NSRect(x: x, y: y, width: targetWidth, height: targetHeight)
     }
 
     private var webView: YouTubeWebView?
+    private var nativeShell: NativeShellView?
+    private var urlObserver: NSKeyValueObservation?
+    /// Web history entries that belong to earlier pages; Back goes to the native screen once we're past them.
+    private var sessionBackBase = 0
+    private var pendingWebReveal = false
+    private var pendingWebRevealTimeoutWorkItem: DispatchWorkItem?
+    private var isYouTubeDownloadActive = false
+    private var webViewIdleTeardownWorkItem: DispatchWorkItem?
     private var lastVisitedURL: URL? = URL(string: "https://www.youtube.com")
     private var webViewConstraints: [NSLayoutConstraint] = []
     private let playerBridge: YouTubePlayerBridge
@@ -35,6 +44,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private var canGoForwardObserver: NSKeyValueObservation?
     private var headerBarHeightConstraint: NSLayoutConstraint?
     private var webViewTopConstraint: NSLayoutConstraint?
+    private var nativeShellTopConstraint: NSLayoutConstraint?
     private var mouseCheckTimer: Timer?
     private var headerBarHideTimer: Timer?
     public private(set) var isUserSignedIn: Bool = false
@@ -65,7 +75,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         window.isMovableByWindowBackground = false
         window.acceptsMouseMovedEvents = true
         window.isOpaque = true
-        window.backgroundColor = NSColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
+        window.backgroundColor = NSColor(red: 0.105, green: 0.082, blue: 0.220, alpha: 1.0)
         window.minSize = NSSize(width: 520, height: 340)
         window.collectionBehavior = [.fullScreenPrimary]
         window.setFrame(initialRect, display: true)
@@ -91,7 +101,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private func setupViews(window: NSWindow) {
         let container = MainVideoContainerView(frame: window.contentView?.bounds ?? .zero)
         container.wantsLayer = true
-        let darkBg = NSColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
+        let darkBg = NSColor(red: 0.105, green: 0.082, blue: 0.220, alpha: 1.0)
         container.layer?.backgroundColor = darkBg.cgColor
         self.containerView = container
         window.contentView = container
@@ -130,6 +140,143 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             headerBarView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             heightConstraint
         ])
+
+        if YouTubeSettings.shared.isNativeUIEnabled {
+            installNativeShell(in: container)
+        }
+    }
+
+    // MARK: - Native interface
+
+    public var isNativeBrowseVisible: Bool {
+        guard let shell = nativeShell else { return false }
+        return !shell.isHidden
+    }
+
+    private static func isYouTubeHome(_ url: URL?) -> Bool {
+        guard let url, url.host?.contains("youtube.com") == true else { return false }
+        return url.path.isEmpty || url.path == "/"
+    }
+
+    private func installNativeShell(in container: NSView) {
+        let shell = NativeShellView()
+        shell.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(shell, positioned: .below, relativeTo: headerBarView)
+        let shellTop = shell.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+        self.nativeShellTopConstraint = shellTop
+        NSLayoutConstraint.activate([
+            shellTop,
+            shell.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            shell.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            shell.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        shell.onOpenVideo = { [weak self] video in
+            guard let url = video.watchURL else { return }
+            self?.loadURL(url)
+        }
+        shell.onOpenShorts = { [weak self] in self?.headerBarDidTapShorts() }
+        shell.onAvatarTap = { [weak self] view in self?.showAccountMenu(from: view) }
+        shell.onNavigationStateChange = { [weak self] in self?.refreshNavigationButtons() }
+        shell.onWillNavigateNative = { [weak self] in
+            guard let self else { return }
+            self.pendingWebReveal = false
+            self.pendingWebRevealTimeoutWorkItem?.cancel()
+            self.pendingWebRevealTimeoutWorkItem = nil
+            if self.webView?.isHidden == false {
+                self.stopHiddenWebPlayer()
+                self.lastVisitedURL = URL(string: "https://www.youtube.com")
+                self.refreshNavigationButtons()
+            }
+            shell.setBrowseVisible(true)
+        }
+
+        nativeShell = shell
+        refreshNavigationButtons()
+    }
+
+    /// Stops any playing video/Shorts audio and hides the web player.
+    /// Schedules WebContent process teardown after 45s if the user stays on Native Home.
+    private func stopHiddenWebPlayer() {
+        VideoPlayerCoordinator.shared.pause()
+        if let wv = webView {
+            wv.evaluateJavaScript("document.querySelectorAll('video, audio').forEach(function(m){ try { m.pause(); m.muted = true; } catch(e){} });", completionHandler: nil)
+            wv.stopLoading()
+            wv.isHidden = true
+            wv.alphaValue = 1.0
+            wv.load(URLRequest(url: URL(string: "about:blank")!))
+        }
+        webViewIdleTeardownWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.webView?.isHidden == true else { return }
+            self.teardownWebView()
+        }
+        webViewIdleTeardownWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45.0, execute: item)
+    }
+
+    /// Back to the native Home/search screen (pauses whatever was playing).
+    private func showNativeBrowse() {
+        guard let shell = nativeShell else { return }
+        pendingWebReveal = false
+        shell.setLoadingIndicator(false)
+        if isPlayerFullscreen { handleBridgeFullscreenRequest(wantsFullscreen: false) }
+        stopHiddenWebPlayer()
+        lastVisitedURL = URL(string: "https://www.youtube.com")
+        shell.isHidden = false
+        shell.alphaValue = 1.0
+        shell.setBrowseVisible(true)
+        shell.activate()
+        refreshNavigationButtons()
+    }
+
+    /// Switch from the native screen to the web player (watching, Shorts, sign-in).
+    private func revealWebView() {
+        pendingWebRevealTimeoutWorkItem?.cancel()
+        pendingWebRevealTimeoutWorkItem = nil
+        webViewIdleTeardownWorkItem?.cancel()
+        webViewIdleTeardownWorkItem = nil
+        guard let shell = nativeShell else { return }
+        shell.closeLocalPlayer()
+        shell.setLoadingIndicator(false)
+        shell.isHidden = false
+        shell.setBrowseVisible(false)
+        if let wv = webView, wv.isHidden {
+            sessionBackBase = wv.url == nil ? 0 : wv.backForwardList.backList.count + 1
+            wv.alphaValue = 0.0
+            wv.isHidden = false
+            wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak wv] in
+                wv?.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+            }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                wv.animator().alphaValue = 1.0
+            }
+        }
+        refreshNavigationButtons()
+    }
+
+    private func refreshNavigationButtons() {
+        if let shell = nativeShell, webView?.isHidden != false {
+            headerBarView.updateNavigationState(canGoBack: shell.canGoBack || shell.isLocalPlayerVisible, canGoForward: false)
+            return
+        }
+        let webVisible = webView?.isHidden == false
+        let back = (webView?.canGoBack ?? false) || (nativeShell != nil && webVisible)
+        headerBarView.updateNavigationState(canGoBack: back, canGoForward: webView?.canGoForward ?? false)
+    }
+
+    private func showAccountMenu(from view: NSView) {
+        let menu = NSMenu()
+        let item: NSMenuItem
+        if isUserSignedIn {
+            item = menu.addItem(withTitle: "Sign out of YouTube", action: #selector(didSelectSignOut), keyEquivalent: "")
+        } else {
+            item = menu.addItem(withTitle: "Sign in to YouTube", action: #selector(didSelectSignIn), keyEquivalent: "")
+        }
+        item.target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: view)
     }
 
     @discardableResult
@@ -149,14 +296,22 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             headerBarView.wantsLayer = true
             headerBarView.layer?.zPosition = 1000
 
-            let topConstraint = wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+            let anchorView: NSView = nativeShell?.contentArea ?? container
+            let topConstraint = nativeShell != nil
+                ? wv.topAnchor.constraint(equalTo: anchorView.topAnchor)
+                : wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
             self.webViewTopConstraint = topConstraint
+            if nativeShell != nil {
+                wv.wantsLayer = true
+                wv.layer?.cornerRadius = 22
+                wv.layer?.masksToBounds = true
+            }
 
             let constraints = [
                 topConstraint,
-                wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                wv.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+                wv.leadingAnchor.constraint(equalTo: anchorView.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: anchorView.trailingAnchor),
+                wv.bottomAnchor.constraint(equalTo: anchorView.bottomAnchor)
             ]
             self.webViewConstraints = constraints
             NSLayoutConstraint.activate(constraints)
@@ -166,7 +321,19 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         setupNavigationObservers()
 
         let targetURL = lastVisitedURL ?? URL(string: "https://www.youtube.com")!
-        wv.load(URLRequest(url: targetURL))
+        if let shell = nativeShell, Self.isYouTubeHome(targetURL) {
+            // Native mode: the feed is drawn by the native UI, the web view only plays videos.
+            wv.isHidden = true
+            shell.isHidden = false
+            shell.activate()
+            checkAuthenticationStatus()
+            refreshNavigationButtons()
+        } else {
+            wv.isHidden = false
+            nativeShell?.isHidden = true
+            wv.load(URLRequest(url: targetURL))
+            refreshNavigationButtons()
+        }
         return wv
     }
 
@@ -177,6 +344,12 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         if let currentURL = wv.url, currentURL.host?.contains("youtube.com") == true {
             lastVisitedURL = currentURL
         }
+        // Native mode always reopens on the native Home screen
+        if nativeShell != nil {
+            lastVisitedURL = URL(string: "https://www.youtube.com")
+        }
+        urlObserver?.invalidate()
+        urlObserver = nil
 
         // 2. Identify the specific WebContent PID for this web view so we can guarantee termination
         let pidNum = wv.value(forKey: "_webProcessIdentifier") as? NSNumber
@@ -230,15 +403,21 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     private func setupNavigationObservers() {
         guard let wv = self.webView else { return }
-        canGoBackObserver = wv.observe(\.canGoBack, options: [.initial, .new]) { [weak self] webView, _ in
-            DispatchQueue.main.async {
-                self?.headerBarView.updateNavigationState(canGoBack: webView.canGoBack, canGoForward: webView.canGoForward)
-            }
+        canGoBackObserver = wv.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshNavigationButtons() }
         }
 
-        canGoForwardObserver = wv.observe(\.canGoForward, options: [.initial, .new]) { [weak self] webView, _ in
+        canGoForwardObserver = wv.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshNavigationButtons() }
+        }
+
+        // If the web page ends up on the YouTube home page (logo click, sign-in redirect),
+        // show the native Home instead.
+        urlObserver = wv.observe(\.url, options: [.new]) { [weak self] webView, _ in
             DispatchQueue.main.async {
-                self?.headerBarView.updateNavigationState(canGoBack: webView.canGoBack, canGoForward: webView.canGoForward)
+                guard let self, self.nativeShell != nil, !webView.isHidden,
+                      Self.isYouTubeHome(webView.url) else { return }
+                self.showNativeBrowse()
             }
         }
     }
@@ -249,12 +428,43 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     // MARK: - Navigation & Refresh Actions
     @objc public func reload() {
+        if let shell = nativeShell, webView?.isHidden != false {
+            shell.reloadCurrent()
+            return
+        }
         webView?.reload()
     }
 
     public func loadURL(_ url: URL) {
         lastVisitedURL = url
-        ensureWebView().load(URLRequest(url: url))
+        if nativeShell != nil, Self.isYouTubeHome(url) {
+            _ = ensureWebView()
+            showNativeBrowse()
+            return
+        }
+        webViewIdleTeardownWorkItem?.cancel()
+        webViewIdleTeardownWorkItem = nil
+        let wv = ensureWebView()
+        if let shell = nativeShell, webView?.isHidden != false {
+            pendingWebReveal = true
+            wv.isHidden = true
+            shell.setLoadingIndicator(true)
+            pendingWebRevealTimeoutWorkItem?.cancel()
+            let timeout = DispatchWorkItem { [weak self] in
+                guard let self, self.pendingWebReveal else { return }
+                self.pendingWebReveal = false
+                self.revealWebView()
+            }
+            pendingWebRevealTimeoutWorkItem = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: timeout)
+        } else {
+            revealWebView()
+        }
+        if url.isFileURL {
+            wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            wv.load(URLRequest(url: url))
+        }
     }
 
     @objc public func reconfigureAndReload() {
@@ -270,6 +480,23 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     @objc public func goBack() {
+        if let shell = nativeShell, webView?.isHidden != false {
+            if shell.isLocalPlayerVisible {
+                shell.closeLocalPlayer()
+            } else {
+                shell.goBack()
+            }
+            return
+        }
+        if nativeShell != nil {
+            // Web player in native mode: step back inside this viewing session, then return to the native screen
+            if let wv = webView, wv.backForwardList.backList.count > sessionBackBase {
+                wv.goBack()
+            } else {
+                showNativeBrowse()
+            }
+            return
+        }
         guard let wv = self.webView else { return }
         wv.evaluateJavaScript("window.__mooziacMinimizeToMiniplayer ? window.__mooziacMinimizeToMiniplayer() : false;") { [weak self] result, _ in
             DispatchQueue.main.async {
@@ -289,6 +516,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func focusSearch() {
+        if let shell = nativeShell, !shell.isHidden {
+            shell.focusSearch()
+            return
+        }
         guard let wv = self.webView else { return }
         let script = """
         (function() {
@@ -328,7 +559,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         visualEffectBackdrop.isHidden = true
         visualEffectBackdrop.state = .inactive
         window.isOpaque = true
-        let darkBg = NSColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
+        let darkBg = NSColor(red: 0.105, green: 0.082, blue: 0.220, alpha: 1.0)
         window.backgroundColor = darkBg
         containerView?.layer?.backgroundColor = darkBg.cgColor
         containerView?.layer?.drawsAsynchronously = true
@@ -355,6 +586,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         window?.alphaValue = 1.0
         window?.ignoresMouseEvents = false
         super.showWindow(sender)
+        if let shell = nativeShell, !shell.isHidden { shell.activate() }
     }
 
     public func closeYouTubeAndReturnToMooziac() {
@@ -382,6 +614,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         KeyboardShortcutHandler.shared.stopMonitoring()
         VideoPlayerCoordinator.shared.pause()
         teardownWebView()
+        InnerTubeClient.shared.shutdown()
         isPlayerFullscreen = false
         wasWindowAlreadyInFullScreenBeforePlayer = false
         window?.alphaValue = 1.0
@@ -435,14 +668,52 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func updateFullscreenLayout(isFullscreen: Bool) {
-        guard let container = self.containerView, let wv = self.webView else { return }
+        guard let container = self.containerView else { return }
+        guard let wv = self.webView else {
+            if let shell = nativeShell {
+                nativeShellTopConstraint?.isActive = false
+                nativeShellTopConstraint = isFullscreen
+                    ? shell.topAnchor.constraint(equalTo: container.topAnchor)
+                    : shell.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+                nativeShellTopConstraint?.isActive = true
+                shell.setLocalPlayerFullscreen(isFullscreen && shell.isLocalPlayerVisible)
+            }
+            if isFullscreen {
+                headerBarView.alphaValue = 0.0
+                headerBarView.isHidden = true
+            } else {
+                headerBarView.alphaValue = 1.0
+                headerBarView.isHidden = false
+            }
+            container.layoutSubtreeIfNeeded()
+            return
+        }
         NSLog("[Mooziac FS] updateFullscreenLayout isFullscreen=\(isFullscreen)")
+        NSLayoutConstraint.deactivate(webViewConstraints)
         webViewTopConstraint?.isActive = false
         if isFullscreen {
-            // In fullscreen: webview expands to 100% of the screen from top to bottom
+            if nativeShell?.isLocalPlayerVisible == true {
+                nativeShell?.isHidden = false
+                nativeShellTopConstraint?.isActive = false
+                if let shell = nativeShell {
+                    nativeShellTopConstraint = shell.topAnchor.constraint(equalTo: container.topAnchor)
+                    nativeShellTopConstraint?.isActive = true
+                }
+                nativeShell?.setLocalPlayerFullscreen(true)
+            } else {
+                nativeShell?.isHidden = true
+            }
+            wv.layer?.cornerRadius = 0
             let topConstraint = wv.topAnchor.constraint(equalTo: container.topAnchor)
             self.webViewTopConstraint = topConstraint
-            topConstraint.isActive = true
+            let constraints = [
+                topConstraint,
+                wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                wv.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            ]
+            self.webViewConstraints = constraints
+            NSLayoutConstraint.activate(constraints)
             headerBarHeightConstraint?.constant = 44
             headerBarView.layer?.zPosition = 1000
             headerBarView.alphaValue = 0.0
@@ -450,9 +721,27 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             startFullscreenMouseMonitoring()
         } else {
             stopFullscreenMouseMonitoring()
-            let topConstraint = wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+            nativeShell?.isHidden = false
+            if let shell = nativeShell {
+                nativeShellTopConstraint?.isActive = false
+                nativeShellTopConstraint = shell.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+                nativeShellTopConstraint?.isActive = true
+                shell.setLocalPlayerFullscreen(false)
+            }
+            let anchorView: NSView = nativeShell?.contentArea ?? container
+            let topConstraint = nativeShell != nil
+                ? wv.topAnchor.constraint(equalTo: anchorView.topAnchor)
+                : wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
             self.webViewTopConstraint = topConstraint
-            topConstraint.isActive = true
+            wv.layer?.cornerRadius = nativeShell != nil ? 22 : 0
+            let constraints = [
+                topConstraint,
+                wv.leadingAnchor.constraint(equalTo: anchorView.leadingAnchor),
+                wv.trailingAnchor.constraint(equalTo: anchorView.trailingAnchor),
+                wv.bottomAnchor.constraint(equalTo: anchorView.bottomAnchor)
+            ]
+            self.webViewConstraints = constraints
+            NSLayoutConstraint.activate(constraints)
             headerBarHeightConstraint?.constant = 44
             headerBarView.alphaValue = 1.0
             headerBarView.isHidden = false
@@ -665,46 +954,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         if isPlayerFullscreen {
             handleBridgeFullscreenRequest(wantsFullscreen: false)
         }
-        let wv = ensureWebView()
-        guard wv.url?.host?.contains("youtube.com") == true else {
-            if let url = URL(string: "https://www.youtube.com/shorts") {
-                loadURL(url)
-            }
-            return
-        }
-
-        let js = """
-        (function() {
-            var shortsLink = document.querySelector('ytd-mini-guide-entry-renderer a[href="/shorts"], ytd-guide-entry-renderer a[href="/shorts"], a[title="Shorts"]');
-            if (shortsLink) {
-                shortsLink.click();
-                return true;
-            }
-            try {
-                var a = document.createElement('a');
-                a.href = '/shorts';
-                a.className = 'yt-simple-endpoint';
-                (document.querySelector('ytd-app') || document.body).appendChild(a);
-                a.click();
-                a.remove();
-            } catch(e) {}
-            setTimeout(function() {
-                if (window.location.pathname.indexOf('/shorts') !== 0) {
-                    window.location.href = 'https://www.youtube.com/shorts';
-                }
-            }, 250);
-            return true;
-        })();
-        """
-        wv.evaluateJavaScript(js) { [weak self] result, error in
-            DispatchQueue.main.async {
-                if error != nil || (result as? Bool) != true {
-                    if let url = URL(string: "https://www.youtube.com/shorts") {
-                        self?.loadURL(url)
-                    }
-                }
-            }
-        }
+        VideoPlayerCoordinator.shared.pause()
+        nativeShell?.closeLocalPlayer()
+        window?.orderOut(nil)
+        ShortsWindowController.shared.show()
     }
 
     public func headerBarDidTapCaptions() {
@@ -974,6 +1227,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     @objc private func didSelectRenameYouTubePlaylist(_ sender: NSMenuItem) {
         guard let playlist = sender.representedObject as? LocalPlaylistRecord else { return }
+        renameYouTubePlaylist(playlist)
+    }
+
+    private func renameYouTubePlaylist(_ playlist: LocalPlaylistRecord) {
         let alert = NSAlert()
         alert.messageText = "Rename Playlist"
         alert.informativeText = "Enter a new name:"
@@ -997,6 +1254,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         guard let info = sender.representedObject as? [String: Any],
               let pid = info["playlistId"] as? String else { return }
         let shuffle = info["shuffle"] as? Bool ?? false
+        playYouTubePlaylist(playlistId: pid, shuffle: shuffle)
+    }
+
+    private func playYouTubePlaylist(playlistId pid: String, shuffle: Bool) {
         var videos = YouTubeDatabaseManager.shared.fetchPlaylistVideos(playlistId: pid).map { $0.videoId }
         guard !videos.isEmpty else { return }
         if shuffle { videos.shuffle() }
@@ -1098,6 +1359,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
               let pl = info["playlist"] as? LocalPlaylistRecord,
               let rawFmt = info["format"] as? String,
               let fmt = PlaylistFileCodec.Format(rawValue: rawFmt) else { return }
+        exportYouTubePlaylist(pl, format: fmt)
+    }
+
+    private func exportYouTubePlaylist(_ pl: LocalPlaylistRecord, format fmt: PlaylistFileCodec.Format) {
         let items = YouTubeDatabaseManager.shared.fetchPlaylistVideos(playlistId: pl.id)
         let tracks = items.map {
             PlaylistFileCodec.Track(
@@ -1131,6 +1396,14 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     public func playVideoById(_ videoId: String) {
         guard !videoId.isEmpty else { return }
+        if nativeShell != nil {
+            let wv = ensureWebView()
+            revealWebView()
+            if wv.url == nil, let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") {
+                loadURL(url)
+                return
+            }
+        }
         let js = """
         (function() {
             var vid = '\(videoId)';
@@ -1257,11 +1530,58 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         headerBarView.updatePlaybackState(VideoPlayerCoordinator.shared.currentState)
     }
 
-    public func headerBarDidTapDownload() {
-        presentDownloadSheet()
+    public func headerBarDidTapDownload(from sender: NSButton) {
+        presentDownloadMenu(from: sender)
     }
 
     public func presentDownloadSheet() {
+        presentDownloadMenu(from: headerBarView.downloadButton)
+    }
+
+    private func presentDownloadMenu(from sender: NSButton) {
+        if isYouTubeDownloadActive {
+            YouTubeDownloadService.shared.cancelDownload()
+            isYouTubeDownloadActive = false
+            headerBarView.downloadButton.downloadState = .idleDownload
+            FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Download Cancelled")
+            return
+        }
+
+        let state = VideoPlayerCoordinator.shared.currentState
+        guard !state.videoId.isEmpty else {
+            FloatingHUDWindowController.shared.showCustomTextOverlay(text: "No active video to download")
+            return
+        }
+
+        let menu = NSMenu(title: "Download")
+
+        let videoItem = NSMenuItem(title: "Video (Best Quality + CC)", action: #selector(didSelectQuickDownloadVideo), keyEquivalent: "")
+        videoItem.target = self
+        if let img = NSImage(systemSymbolName: "film", accessibilityDescription: nil) {
+            videoItem.image = img
+        }
+        menu.addItem(videoItem)
+
+        let audioItem = NSMenuItem(title: "Audio Only (Best Quality)", action: #selector(didSelectQuickDownloadAudio), keyEquivalent: "")
+        audioItem.target = self
+        if let img = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil) {
+            audioItem.image = img
+        }
+        menu.addItem(audioItem)
+
+        let point = NSPoint(x: 0, y: sender.bounds.height + 4)
+        menu.popUp(positioning: nil, at: point, in: sender)
+    }
+
+    @objc private func didSelectQuickDownloadVideo() {
+        startQuickYouTubeDownload(audioOnly: false)
+    }
+
+    @objc private func didSelectQuickDownloadAudio() {
+        startQuickYouTubeDownload(audioOnly: true)
+    }
+
+    private func startQuickYouTubeDownload(audioOnly: Bool) {
         let state = VideoPlayerCoordinator.shared.currentState
         guard !state.videoId.isEmpty else {
             FloatingHUDWindowController.shared.showCustomTextOverlay(text: "No active video to download")
@@ -1269,29 +1589,53 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         }
 
         let title = state.title.isEmpty ? "YouTube Video (\(state.videoId))" : state.title
+        let format: YouTubeDownloadService.DownloadFormat = audioOnly
+            ? YouTubeDownloadService.DownloadFormat(
+                id: "bestaudio/best",
+                label: "Audio Only (Best Quality)",
+                isAudioOnly: true
+            )
+            : YouTubeDownloadService.DownloadFormat(
+                id: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+                label: "Best Video + CC",
+                isAudioOnly: false,
+                height: 2160
+            )
 
-        let sheetWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 410),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        sheetWindow.titlebarAppearsTransparent = true
-        sheetWindow.titleVisibility = .hidden
-        sheetWindow.isMovableByWindowBackground = true
-        sheetWindow.backgroundColor = .clear
-        sheetWindow.isOpaque = false
-        sheetWindow.hasShadow = true
+        isYouTubeDownloadActive = true
+        headerBarView.downloadButton.downloadState = .queued
 
-        let targetSheetWindow = sheetWindow
-        let controller = YouTubeDownloadSheetController(videoId: state.videoId, videoTitle: title) { [weak self, weak targetSheetWindow] in
-            if let sw = targetSheetWindow {
-                self?.window?.endSheet(sw)
+        YouTubeDownloadService.shared.download(
+            videoId: state.videoId,
+            videoTitle: title,
+            format: format,
+            downloadSubtitles: !audioOnly
+        ) { [weak self] dlState in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch dlState {
+                case .idle:
+                    self.isYouTubeDownloadActive = false
+                    self.headerBarView.downloadButton.downloadState = .idleDownload
+                case .preparing:
+                    self.headerBarView.downloadButton.downloadState = .queued
+                case .downloading(let progress, let speed):
+                    self.headerBarView.downloadButton.downloadState = .downloading(progress: progress, eta: speed)
+                case .completed(let filename, _):
+                    self.isYouTubeDownloadActive = false
+                    self.headerBarView.downloadButton.downloadState = .completed
+                    FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Downloaded \(filename)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                        guard let self, !self.isYouTubeDownloadActive else { return }
+                        self.headerBarView.downloadButton.downloadState = .idleDownload
+                    }
+                case .failed(let message):
+                    self.isYouTubeDownloadActive = false
+                    self.headerBarView.downloadButton.downloadState = .idleDownload
+                    FloatingHUDWindowController.shared.showCustomTextOverlay(text: message)
+                }
             }
         }
-
-        sheetWindow.contentViewController = controller
-        window?.beginSheet(sheetWindow) { _ in }
     }
 
     public func headerBarDidTapSpeedPicker(from sender: NSButton) {
@@ -1392,10 +1736,12 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
                 // Notify webview DOM about authentication state
                 let js = "window.__mooziacUserSignedIn = \(signedIn); if (\(signedIn)) { document.documentElement.classList.add('mooziac-signed-in'); } else { document.documentElement.classList.remove('mooziac-signed-in'); }"
                 self.webView?.evaluateJavaScript(js, completionHandler: nil)
+                self.nativeShell?.refreshAvatar(signedIn: signedIn)
 
                 if previous != signedIn || didAdBlockChange {
                     if previous != signedIn {
                         LikedSongsManager.shared.refreshSignInStatus()
+                        self.nativeShell?.accountDidChange()
                     }
                     Log.app.info("Authentication state transitioned: signedIn = \(signedIn), adBlock = \(AppSettings.shared.isAdBlockEnabled). Reconfiguration triggered.")
                     // Clear memory & disk caches to eliminate any lingering ad rules or cached responses
@@ -1491,7 +1837,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     @objc private func didSelectSignIn() {
         if let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F") {
-            ensureWebView().load(URLRequest(url: url))
+            let wv = ensureWebView()
+            revealWebView()
+            wv.load(URLRequest(url: url))
         }
     }
 
@@ -1500,6 +1848,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             self?.lastVisitedURL = URL(string: "https://www.youtube.com")
             self?.teardownWebView()
             _ = self?.ensureWebView()
+            self?.nativeShell?.accountDidChange()
             self?.checkAuthenticationStatus()
             LikedSongsManager.shared.refreshSignInStatus()
             StatusItemManager.shared?.mainViewController.webViewContainer.loadMusicHome(autoPlayRandom: false)
@@ -1741,7 +2090,33 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     // MARK: - WKNavigationDelegate
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // Keep nativeShell + spinner visible until didFinish so the page renders before fading in
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if self.webView === webView, pendingWebReveal {
+            pendingWebReveal = false
+            pendingWebRevealTimeoutWorkItem?.cancel()
+            pendingWebRevealTimeoutWorkItem = nil
+            nativeShell?.setLoadingIndicator(false)
+        }
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if self.webView === webView, pendingWebReveal {
+            pendingWebReveal = false
+            pendingWebRevealTimeoutWorkItem?.cancel()
+            pendingWebRevealTimeoutWorkItem = nil
+            nativeShell?.setLoadingIndicator(false)
+        }
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if self.webView === webView, pendingWebReveal, !Self.isYouTubeHome(webView.url) {
+            pendingWebReveal = false
+            revealWebView()
+        }
         checkAuthenticationStatus()
         let theme = AppSettings.shared.currentTheme
         applyTheme(theme, ambientColor: currentAmbientColor)
@@ -1752,6 +2127,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         if speed != 1.0 {
             webView.evaluateJavaScript("window.__mooziacPlayer && window.__mooziacPlayer.setPlaybackRate(\(speed));", completionHandler: nil)
         }
+        if YouTubeSettings.shared.isTheaterModeDefault {
+            webView.evaluateJavaScript("window.__mooziacPlayer && window.__mooziacPlayer.setTheater(true);", completionHandler: nil)
+        }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

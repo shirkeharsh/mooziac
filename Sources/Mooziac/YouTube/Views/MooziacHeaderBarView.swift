@@ -13,7 +13,7 @@ public protocol MooziacHeaderBarDelegate: AnyObject {
     func headerBarDidTapLike()
     func headerBarDidTapPlaylists(from sender: NSButton)
     func headerBarDidTapHistory(from sender: NSButton)
-    func headerBarDidTapDownload()
+    func headerBarDidTapDownload(from sender: NSButton)
     func headerBarDidTapSpeedPicker(from sender: NSButton)
     func headerBarDidTapBestPart()
     func headerBarDidTapQualityPicker(from sender: NSButton)
@@ -38,7 +38,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
     let qualityButton = ReactiveIconButton()
     let playlistsButton = ReactiveIconButton()
     let historyButton = ReactiveIconButton()
-    let downloadButton = ReactiveIconButton()
+    let downloadButton = CircularProgressDownloadButton()
     let speedButton = ReactiveIconButton()
     let shieldButton = ReactiveIconButton()
     let pipButton = ReactiveIconButton()
@@ -73,7 +73,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         state = .active
         appearance = NSAppearance(named: .darkAqua)
 
-        themeOverlayLayer.backgroundColor = NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.40).cgColor
+        themeOverlayLayer.backgroundColor = NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
         themeOverlayLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         themeOverlayLayer.frame = bounds
         layer?.addSublayer(themeOverlayLayer)
@@ -89,7 +89,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
             appearance = NSAppearance(named: .darkAqua)
             material = .hudWindow
             blendingMode = .behindWindow
-            themeOverlayLayer.backgroundColor = NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.40).cgColor
+            themeOverlayLayer.backgroundColor = NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
             bottomBorderLayer.backgroundColor = NSColor(white: 1.0, alpha: 0.12).cgColor
 
             let btnTint = NSColor.white
@@ -106,10 +106,10 @@ public class MooziacHeaderBarView: NSVisualEffectView {
             historyButton.contentTintColor = btnTint
             downloadButton.contentTintColor = btnTint
             speedButton.contentTintColor = btnTint
-            shieldButton.contentTintColor = btnTint
             pipButton.contentTintColor = btnTint
             theaterButton.contentTintColor = btnTint
         }
+        updateShieldStatus()
     }
 
     public override func layout() {
@@ -159,6 +159,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         setupNavButton(playlistsButton, systemName: "music.note.list", toolTip: "Playlists & Watch History", action: #selector(playlistsTapped))
 
         // 6. Setup Download Icon Button (Uniform 26x26)
+        downloadButton.useAlwaysDarkAccent = true
         setupNavButton(downloadButton, systemName: "arrow.down.circle", toolTip: "Download Video / Audio (⌘D)", action: #selector(downloadTapped))
         downloadButton.contentTintColor = NSColor.white
 
@@ -172,7 +173,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         setupNavButton(pipButton, systemName: "pip.enter", toolTip: "Picture-in-Picture", action: #selector(pipTapped))
         setupNavButton(theaterButton, systemName: "rectangle.inset.filled.and.person.filled", toolTip: "Theater Mode (T)", action: #selector(theaterTapped))
 
-        let rightStack = NSStackView(views: [shortsButton, captionButton, qualityButton, playlistsButton, downloadButton, speedButton, shieldButton, pipButton, theaterButton])
+        let rightStack = NSStackView(views: [playlistsButton, downloadButton, shieldButton, pipButton, theaterButton])
         rightStack.orientation = .horizontal
         rightStack.spacing = 7
         rightStack.alignment = .centerY
@@ -281,17 +282,20 @@ public class MooziacHeaderBarView: NSVisualEffectView {
             captionButton.toolTip = state.isCaptionsAvailable ? "Toggle Captions / Subtitles (C)" : "Captions Unavailable"
         }
 
-        // Update shield status
+        updateShieldStatus()
+    }
+
+    public func updateShieldStatus() {
         let adBlock = AppSettings.shared.isAdBlockEnabled
         let sponsorBlock = AppSettings.shared.isSponsorBlockEnabled
         if adBlock && sponsorBlock {
-            shieldButton.contentTintColor = NSColor.white
-            shieldButton.toolTip = "Shield & Tools (AdBlock Active)"
+            shieldButton.contentTintColor = NSColor(red: 0.25, green: 0.85, blue: 0.45, alpha: 1.0)
+            shieldButton.toolTip = "Shield & Tools (AdBlock & SponsorBlock Active)"
         } else if adBlock || sponsorBlock {
             shieldButton.contentTintColor = NSColor(red: 1.0, green: 0.80, blue: 0.30, alpha: 1.0)
-            shieldButton.toolTip = "Shield & Tools (Partial)"
+            shieldButton.toolTip = adBlock ? "Shield & Tools (AdBlock Only)" : "Shield & Tools (SponsorBlock Only)"
         } else {
-            shieldButton.contentTintColor = NSColor(red: 1.0, green: 0.40, blue: 0.40, alpha: 1.0)
+            shieldButton.contentTintColor = NSColor(red: 1.0, green: 0.35, blue: 0.35, alpha: 1.0)
             shieldButton.toolTip = "Shield & Tools (Off)"
         }
     }
@@ -306,7 +310,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         blendingMode = isFullscreen ? .withinWindow : .behindWindow
         themeOverlayLayer.backgroundColor = isFullscreen
             ? NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.88).cgColor
-            : NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.40).cgColor
+            : NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
 
         let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
         let iconName = isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
@@ -327,7 +331,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
     @objc private func captionTapped() { delegate?.headerBarDidTapCaptions() }
     @objc private func playlistsTapped() { delegate?.headerBarDidTapPlaylists(from: playlistsButton) }
     @objc private func historyTapped() { delegate?.headerBarDidTapHistory(from: historyButton) }
-    @objc private func downloadTapped() { delegate?.headerBarDidTapDownload() }
+    @objc private func downloadTapped() { delegate?.headerBarDidTapDownload(from: downloadButton) }
     @objc private func speedTapped() { delegate?.headerBarDidTapSpeedPicker(from: speedButton) }
     @objc private func qualityTapped() { delegate?.headerBarDidTapQualityPicker(from: qualityButton) }
     @objc private func shieldTapped() { delegate?.headerBarDidTapShield(from: shieldButton) }

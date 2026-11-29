@@ -208,8 +208,10 @@ public final class VideoPlayerCoordinator: NSObject, YouTubePlayerBridgeDelegate
     }
 
     public func toggleTheaterMode() {
-        evaluateOnMain("window.__mooziacPlayer && window.__mooziacPlayer.toggleTheater();")
-        FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Theater Mode Toggled")
+        let next = !YouTubeSettings.shared.isTheaterModeDefault
+        YouTubeSettings.shared.isTheaterModeDefault = next
+        evaluateOnMain("window.__mooziacPlayer && window.__mooziacPlayer.setTheater(\(next ? "true" : "false"));")
+        FloatingHUDWindowController.shared.showCustomTextOverlay(text: next ? "Theater Mode On" : "Theater Mode Off")
     }
 
     public func toggleFullscreen() {

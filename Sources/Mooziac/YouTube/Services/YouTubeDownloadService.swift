@@ -330,13 +330,15 @@ public final class YouTubeDownloadService {
 
         if downloadSubtitles {
             let lang = Locale.current.language.languageCode?.identifier ?? "en"
+            let subLangs = (lang == "en") ? "en" : "\(lang),en"
             args.append(contentsOf: [
                 "--write-subs",
                 "--write-auto-subs",
-                "--sub-langs", "\(lang),\(lang).*,en,en.*",
-                "--convert-subs", "srt"
+                "--sub-langs", subLangs,
+                "--convert-subs", "srt",
+                "--ignore-errors"
             ])
-            if !format.isAudioOnly {
+            if !format.isAudioOnly && ffmpegLoc != nil {
                 args.append("--embed-subs")
             }
         }
@@ -411,7 +413,8 @@ public final class YouTubeDownloadService {
                 }
                 let fileURL = targetDir.appendingPathComponent(cleanName)
 
-                if exitStatus == 0 {
+                let videoSucceeded = (exitStatus == 0) || (!foundName.isEmpty && FileManager.default.fileExists(atPath: fileURL.path))
+                if videoSucceeded {
                     onUpdateSendable(.completed(filename: cleanName, fileURL: fileURL))
                 } else {
                     onUpdateSendable(.failed("Download failed. Check your connection, or update yt-dlp if YouTube changed something."))

@@ -69,9 +69,32 @@ public class YouTubeWebView: WKWebView {
         YouTubeHighlightManager.configure(userContentController: ucc)
         ucc.addUserScript(YouTubeQualityManager.qualityControlScript)
         ucc.addUserScript(YouTubeUIScript.uiStyleScript)
+        ucc.addUserScript(YouTubeGlassTheme.script)
         ucc.addUserScript(YouTubeUIScript.uiControllerScript)
         ucc.addUserScript(YouTubePlayerBridge.observerScript)
         ucc.addUserScript(fullscreenShieldScript)
+        installTelemetryBlocker(into: ucc)
+    }
+
+    private static let telemetryRulesJSON = """
+    [
+      {"trigger":{"url-filter":"^https?://.*youtube\\\\.com/youtubei/v1/log_event"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^https?://.*youtube\\\\.com/api/stats/qoe"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^https?://.*youtube\\\\.com/csi_204"},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^https?://.*youtube\\\\.com/generate_204"},"action":{"type":"block"}}
+    ]
+    """
+
+    private static func installTelemetryBlocker(into ucc: WKUserContentController) {
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "MooziacYouTubePerfRules",
+            encodedContentRuleList: telemetryRulesJSON
+        ) { list, _ in
+            guard let list else { return }
+            DispatchQueue.main.async {
+                ucc.add(list)
+            }
+        }
     }
 
     public static func createConfiguration(bridge: YouTubePlayerBridge) -> WKWebViewConfiguration {
@@ -95,7 +118,7 @@ public class YouTubeWebView: WKWebView {
         wkPrefs.setValue(true, forKey: "acceleratedCompositingEnabled")
         wkPrefs.setValue(true, forKey: "canvasUsesAcceleratedDrawing")
         wkPrefs.setValue(true, forKey: "acceleratedDrawingEnabled")
-        wkPrefs.setValue(true, forKey: "webGLEnabled")
+        wkPrefs.setValue(false, forKey: "webGLEnabled")
 
         if #available(macOS 14.0, *) {
             config.preferences.inactiveSchedulingPolicy = .throttle
@@ -117,9 +140,11 @@ public class YouTubeWebView: WKWebView {
         super.init(frame: frame, configuration: config)
         self.customUserAgent = YouTubeWebView.desktopUserAgent
         self.wantsLayer = true
-        self.setValue(true, forKey: "drawsBackground")
+        self.setValue(false, forKey: "drawsBackground")
+        let bgColor = NSColor(red: 0.17, green: 0.08, blue: 0.115, alpha: 1.0)
+        self.layer?.backgroundColor = bgColor.cgColor
         if #available(macOS 12.0, *) {
-            self.underPageBackgroundColor = NSColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
+            self.underPageBackgroundColor = bgColor
         }
 
         if #available(macOS 15.4, *) {
@@ -132,8 +157,10 @@ public class YouTubeWebView: WKWebView {
     }
 
     public func applyThemeUnderPage(_ theme: PlayerTheme = .liquidFluid, ambientColor: NSColor? = nil) {
+        let bgColor = NSColor(red: 0.17, green: 0.08, blue: 0.115, alpha: 1.0)
+        self.layer?.backgroundColor = bgColor.cgColor
         if #available(macOS 12.0, *) {
-            self.underPageBackgroundColor = NSColor(red: 0.06, green: 0.06, blue: 0.08, alpha: 1.0)
+            self.underPageBackgroundColor = bgColor
         }
     }
 

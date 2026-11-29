@@ -453,10 +453,18 @@ class StatusItemManager: NSObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private var wasPanelVisibleBeforeYouTube = false
+    private var savedPanelFrameBeforeYouTube: NSRect?
+
     public func suspendMooziacForYouTube() {
-        // Pause all music playback
+        // Remember where the player was located and whether it was open
+        wasPanelVisibleBeforeYouTube = panel.isVisible
+        savedPanelFrameBeforeYouTube = panel.isVisible ? panel.frame : nil
+
+        // Pause all music playback and immediately sync UI play/pause state to paused
         NativeAudioPlayer.shared.pause()
         NowPlayingManager.shared.pause()
+        NowPlayingManager.shared.applyOptimisticPlayState(false)
 
         // Close music panel
         if panel.isVisible {
@@ -492,11 +500,26 @@ class StatusItemManager: NSObject {
         // Switch activation policy back to accessory (cleans up macOS Dock)
         NSApp.setActivationPolicy(.accessory)
 
-        // Un-suppress playback flags
+        // Un-suppress playback flags and ensure play/pause button reflects paused state
         mainViewController.webViewContainer.webView.evaluateJavaScript("window.__mooziacPlaybackSuppressed = false; window.__mooziacBlockAutoplay = false;", completionHandler: nil)
+        NowPlayingManager.shared.applyOptimisticPlayState(false)
 
-        // Dock back to menu bar
-        dockBackToMenuBar()
+        // Restore player at the exact location it was in when YouTube was opened
+        if wasPanelVisibleBeforeYouTube, let button = statusItem.button {
+            let savedFrame = savedPanelFrameBeforeYouTube
+            wasPanelVisibleBeforeYouTube = false
+            savedPanelFrameBeforeYouTube = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.showPanel(button)
+                if let savedFrame, self.isDraggedFromDock {
+                    self.panel.setFrameOrigin(savedFrame.origin)
+                }
+            }
+        } else {
+            wasPanelVisibleBeforeYouTube = false
+            savedPanelFrameBeforeYouTube = nil
+        }
     }
     
     private func preferredPanelLevel() -> NSWindow.Level {

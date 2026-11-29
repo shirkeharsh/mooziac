@@ -21,6 +21,8 @@ public final class YouTubeSettings {
         static let hasUserExplicitlySetAdBlock = "app.mooziac.youtube.settings.hasUserExplicitlySetAdBlock"
         static let hasAppliedPremiumDefault = "app.mooziac.youtube.settings.hasAppliedPremiumDefault"
         static let isPiPKeepAcrossSpaces = "app.mooziac.youtube.settings.pipKeepAcrossSpaces"
+        static let isNativeUIEnabled = "app.mooziac.youtube.settings.nativeUIEnabled"
+        static let isTheaterModeDefault = "app.mooziac.youtube.settings.theaterModeDefault"
     }
 
     private let defaults = UserDefaults.standard
@@ -34,7 +36,9 @@ public final class YouTubeSettings {
             Keys.defaultPlaybackSpeed: 1.0,
             Keys.playerTheme: PlayerTheme.liquidFluid.rawValue,
             Keys.hasUserExplicitlySetAdBlock: false,
-            Keys.isPiPKeepAcrossSpaces: true
+            Keys.isPiPKeepAcrossSpaces: true,
+            Keys.isNativeUIEnabled: true,
+            Keys.isTheaterModeDefault: false
         ])
     }
 
@@ -47,6 +51,22 @@ public final class YouTubeSettings {
             defaults.set(newValue.rawValue, forKey: Keys.playerTheme)
             NotificationCenter.default.post(name: Self.themeDidChangeNotification, object: newValue)
         }
+    }
+
+    /// Native glass interface for browsing (Home, search, subscriptions). Takes effect next time
+    /// the YouTube window is opened. Turn off to get the classic youtube.com page back:
+    /// `defaults write <bundle id> app.mooziac.youtube.settings.nativeUIEnabled -bool false`
+    public var isNativeUIEnabled: Bool {
+        get { defaults.bool(forKey: Keys.isNativeUIEnabled) }
+        set { defaults.set(newValue, forKey: Keys.isNativeUIEnabled) }
+    }
+
+    public var isTheaterModeDefault: Bool {
+        get {
+            if defaults.object(forKey: Keys.isTheaterModeDefault) == nil { return false }
+            return defaults.bool(forKey: Keys.isTheaterModeDefault)
+        }
+        set { defaults.set(newValue, forKey: Keys.isTheaterModeDefault) }
     }
 
     public var hasUserExplicitlySetAdBlock: Bool {

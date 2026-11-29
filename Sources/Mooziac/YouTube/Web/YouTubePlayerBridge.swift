@@ -593,6 +593,22 @@ public final class YouTubePlayerBridge: NSObject, WKScriptMessageHandler {
                     var btn = document.querySelector('.ytp-size-button');
                     if (btn) btn.click();
                 },
+                setTheater: function(wantTheater) {
+                    var attempts = 0;
+                    function apply() {
+                        var flexy = document.querySelector('ytd-watch-flexy');
+                        var btn = document.querySelector('.ytp-size-button');
+                        if (!flexy || !btn) {
+                            if (attempts++ < 12) setTimeout(apply, 150);
+                            return;
+                        }
+                        var isTheater = flexy.hasAttribute('theater');
+                        if (isTheater !== !!wantTheater) {
+                            btn.click();
+                        }
+                    }
+                    apply();
+                },
                 toggleFullscreen: function() {
                     var player = getPlayer();
                     var isFs = (player && player.classList && player.classList.contains('ytp-fullscreen')) || !!window.__mooziacIsFullscreen;

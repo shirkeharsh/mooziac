@@ -19,7 +19,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
 
     private let formatScrollView = NSScrollView()
     private let formatStackView = NSStackView()
-    private let subtitlesCheckbox = NSButton(checkboxWithTitle: "Include Subtitles (.srt)", target: nil, action: nil)
     private let cancelButton = NSButton()
     private let downloadActionButton = NSButton()
 
@@ -182,11 +181,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
 
         clipView.documentView = formatStackView
 
-        subtitlesCheckbox.translatesAutoresizingMaskIntoConstraints = false
-        subtitlesCheckbox.state = .off
-        subtitlesCheckbox.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        subtitlesCheckbox.contentTintColor = NSColor.secondaryLabelColor
-
         // Mini Bottom Bar Buttons
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.bezelStyle = .rounded
@@ -212,7 +206,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
         downloadActionButton.imagePosition = .imageLeading
 
         view.addSubview(formatScrollView)
-        view.addSubview(subtitlesCheckbox)
         view.addSubview(cancelButton)
         view.addSubview(downloadActionButton)
 
@@ -220,12 +213,9 @@ public final class YouTubeDownloadSheetController: NSViewController {
             formatScrollView.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 8),
             formatScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             formatScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            formatScrollView.bottomAnchor.constraint(equalTo: subtitlesCheckbox.topAnchor, constant: -8),
+            formatScrollView.bottomAnchor.constraint(equalTo: downloadActionButton.topAnchor, constant: -12),
 
             formatStackView.widthAnchor.constraint(equalTo: formatScrollView.widthAnchor),
-
-            subtitlesCheckbox.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            subtitlesCheckbox.bottomAnchor.constraint(equalTo: downloadActionButton.topAnchor, constant: -10),
 
             cancelButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             cancelButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
@@ -467,7 +457,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
     @objc private func fetchAvailableFormats() {
         loadingContainer.isHidden = false
         formatScrollView.isHidden = true
-        subtitlesCheckbox.isHidden = true
         cancelButton.isHidden = true
         downloadActionButton.isHidden = true
         progressContainer.isHidden = true
@@ -505,7 +494,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
             } else {
                 self.populateFormatList(fetched)
                 self.formatScrollView.isHidden = false
-                self.subtitlesCheckbox.isHidden = false
                 self.cancelButton.isHidden = false
                 self.downloadActionButton.isHidden = false
             }
@@ -572,7 +560,6 @@ public final class YouTubeDownloadSheetController: NSViewController {
             progressContainer.isHidden = true
             errorContainer.isHidden = true
             formatScrollView.isHidden = false
-            subtitlesCheckbox.isHidden = false
             cancelButton.isHidden = false
             downloadActionButton.isHidden = false
         }
@@ -590,10 +577,9 @@ public final class YouTubeDownloadSheetController: NSViewController {
     @objc private func didTapStartDownload() {
         guard selectedFormatIndex < formats.count else { return }
         let format = formats[selectedFormatIndex]
-        let withSubtitles = (subtitlesCheckbox.state == .on)
+        let withSubtitles = !format.isAudioOnly
 
         formatScrollView.isHidden = true
-        subtitlesCheckbox.isHidden = true
         cancelButton.isHidden = true
         downloadActionButton.isHidden = true
         progressContainer.isHidden = false

@@ -301,9 +301,9 @@ extension StatusItemManager {
         let accountMenu = NSMenu(title: "Account & Sync")
         let playerMenu = NSMenu(title: "Player")
 
-        let openYouTubeItem = NSMenuItem(title: "Open YouTube", action: #selector(openYouTubeFromMenu), keyEquivalent: "y")
-        openYouTubeItem.target = self
-        menu.addItem(openYouTubeItem)
+        let openMusicItem = NSMenuItem(title: "Open YTMusic", action: #selector(openMusicFromMenu), keyEquivalent: "m")
+        openMusicItem.target = self
+        menu.addItem(openMusicItem)
 
         let pinRes = makeCapsuleToggleMenuItem(
             title: "Pin Player on Top",
@@ -774,6 +774,13 @@ extension StatusItemManager {
     }
 
     // MARK: - YouTube Mode Integration
+    @objc func openMusicFromMenu() {
+        if let btn = statusItem.button, !panel.isVisible {
+            showPanel(btn)
+        }
+        mainViewController.dynamicIslandDidTapWebBrowser()
+    }
+
     @objc func openYouTubeFromMenu() {
         presentYouTubeWindow()
     }

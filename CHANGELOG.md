@@ -4,6 +4,26 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.2.7] - 2026-11-29
+
+### Added
+- Native YouTube Browse Shell: Replaced the heavy YouTube homepage WebView with a native macOS glass UI (`NativeShellView`, `NativeBrowseView`, `NativeChrome`, `InnerTubeClient`) featuring Home, Subscriptions, You, Library, Downloads, and Watch History sidebar tabs, category chips, search suggestions, and infinite scroll.
+- Native 4K Offline Video Player (`libmpv` + AVPlayer): Added `NativeLocalPlayerView` and GPU-backed `MPVPlayerLayer` to play downloaded 4K AV1, VP9, HEVC, H.264, MKV, and WebM videos directly inside Mooziac with saved playback progress and next/previous navigation.
+- Local Watch History Tab: Added a dedicated Watch History sidebar tab below Downloads backed by `YouTubeDatabaseManager`, displaying thumbnails, channels, durations, relative watch times, playback progress, and right-click removal/clear actions.
+- Dedicated Shorts Window: Added `ShortsWindowController` for opening YouTube Shorts in its own window.
+- YouTube Glass Theme: Added `YouTubeGlassTheme` for styled playback in the YouTube WebView.
+- Quick YouTube Download Menu & Circular Progress: Replaced the large YouTube download sheet with a compact 2-option menu (Video Best Quality + CC, and Audio Only) and live circular progress animation directly in the header bar's `CircularProgressDownloadButton`.
+
+### Improved
+- Streamlined YouTube Header Bar: Simplified the top-right YouTube header bar to Playlists, Download, Shield, Miniplayer (PiP), and Theater Mode.
+- Direct YouTube Switch from Music Player: Replaced the Music player's top-right expanded-browser button with a compact solid-fill YouTube icon to jump straight to YouTube Mode, and moved **Open YTMusic** into the menu bar right-click menu.
+- Seamless Mode Switching: Returning from YouTube to Mooziac now restores the Music player at its exact previous screen position (whether docked or dragged).
+
+### Fixed
+- Play/Pause State Sync on Return from YouTube: Fixed the Music player's play/pause button staying on `||` after suspending playback for YouTube; it now accurately reflects the paused (`▶`) state.
+- Watch History Playback Hang: Fixed the window getting stuck loading when opening a video from Watch History (guarded `historyDidChangeNotification` refreshes and added a `pendingWebReveal` timeout fallback).
+- Circular Download Button Animation: Fixed off-center rotation (`trackLayer`/`progressLayer` frame bounds), multi-stream progress resets (`yt-dlp` video to audio), and dark header bar accent styling.
+
 ## [1.2.6] - 2026-11-28
 
 ### Added
