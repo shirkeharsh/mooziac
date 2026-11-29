@@ -7,14 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [1.2.7] - 2026-11-29
 
 ### Added
-- Native YouTube Browse UI with Home, Subscriptions, Downloads, and Watch History tabs.
-- Built-in 4K offline video player (`libmpv`) for downloaded videos.
-- Dedicated YouTube Shorts window and Glass Theme.
-- Quick Video (Best + CC) / Audio Only download menu with circular progress.
+- **Native YouTube Browse UI**: Fast native macOS glass interface with Home, Subscriptions, You, Library, Downloads, and Watch History sidebar tabs, category chips, and search suggestions.
+- **Native 4K Offline Player (`libmpv`)**: Play downloaded 4K AV1, VP9, HEVC, MKV, and WebM videos directly inside Mooziac with saved progress and next/previous controls.
+- **Local Watch History Tab**: Dedicated Watch History tab below Downloads showing thumbnails, channels, durations, and watch progress with right-click remove/clear.
+- **Shorts Window & Glass Theme**: Dedicated YouTube Shorts window and styled glass playback theme.
+- **Quick Download Menu & Circular Progress**: Compact 2-option menu (**Video Best Quality + CC** and **Audio Only**) with live circular progress in the header download button.
 
-### Fixed & Improved
-- Direct YouTube switch from the Music player, **Open YTMusic** in the menu bar menu, player position restoration, and play/pause sync fixes.
-- Watch History loading hang and circular download animation fixes.
+### Improved & Fixed
+- **Direct YouTube Switch & Open YTMusic**: Added a curvy YouTube button on the Music player to jump straight to YouTube, and moved **Open YTMusic** to the menu bar right-click menu.
+- **Seamless Mode Switching**: Restores the Music player at its exact previous screen position and syncs the play/pause button to paused (`▶`) when returning from YouTube.
+- **Stability & Animation Fixes**: Fixed Watch History playback loading hangs and centered circular download progress animations.
 
 ## [1.2.6] - 2026-11-28
 
