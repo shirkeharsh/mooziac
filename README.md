@@ -416,7 +416,17 @@ To upgrade in the future, run:
 
 <details>
 <summary><b>Can I play local audio files (FLAC, MP3, WAV) offline?</b></summary>
-<p>Yes. Mooziac features a dual audio engine: alongside YouTube Music streaming, it includes a native AVFoundation offline player supporting FLAC, ALAC, WAV, MP3, AAC, and M4A, complete with album artwork and integrated offline caching.</p>
+<p>Yes. Mooziac features a dual audio engine: alongside YouTube Music streaming, it includes a native AVFoundation offline player supporting FLAC, ALAC, WAV, MP3, AAC, and M4A, complete with album artwork and integrated offline caching. You can also drag and drop any local audio file directly onto the Dynamic Island pill to play it immediately without changing your queue.</p>
+</details>
+
+<details>
+<summary><b>How does Listen Along work, and does it track my account?</b></summary>
+<p>Click the Headphones icon in Mooziac to host or join a private room with a 6-character code or <code>mooziac://jam/&lt;code&gt;</code> invite link. Hosts can require join approval, enable Queue-Only mode, lock the room, or vote-skip tracks with live emoji reactions. It requires no Google or Mooziac account, shares only your chosen room nickname and active queue/playback state while inside a room, and wipes room state automatically as soon as everyone leaves.</p>
+</details>
+
+<details>
+<summary><b>How do I use the Smart Audio & Video Trimmer?</b></summary>
+<p>In Music Hero Mode (click the artwork to expand), two-finger tap or right-click the artwork stage to open the inline waveform trimmer, set start/end bounds, and export trimmed audio with optional fades. In YouTube Video Mode, click the Trim/Scissors button in the top bar to set and save video cut points alongside SponsorBlock and heatmap highlights.</p>
 </details>
 
 ---
