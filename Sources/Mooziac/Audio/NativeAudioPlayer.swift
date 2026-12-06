@@ -11,11 +11,22 @@ public final class NativeAudioPlayer: NSObject {
     private var itemEndObserverToken: Any?
     private var lastArtworkTrackID: String = ""
 
+    public struct EphemeralResumeSnapshot {
+        public let previousEngineMode: PlaybackEngineMode
+        public let previousOfflineTrack: LocalTrack?
+        public let previousOfflineTime: Double
+    }
+
     public private(set) var currentQueue: [LocalTrack] = []
     public private(set) var shuffledQueue: [LocalTrack] = []
     public private(set) var currentIndex: Int = -1
     public private(set) var currentTrack: LocalTrack?
+    public private(set) var ephemeralTrack: LocalTrack?
+    public private(set) var ephemeralSnapshot: EphemeralResumeSnapshot?
     public private(set) var isPlaying: Bool = false
+
+    public var isPlayingEphemeralTrack: Bool { ephemeralTrack != nil }
+    public var activeDisplayTrack: LocalTrack? { ephemeralTrack ?? currentTrack }
 
     public var repeatMode: RepeatMode = .off
     public var isShuffleActive: Bool = false
@@ -31,6 +42,7 @@ public final class NativeAudioPlayer: NSObject {
 
     // MARK: - Play Track & Queue
     public func play(track: LocalTrack, in queue: [LocalTrack] = []) {
+        clearEphemeralState()
         if !queue.isEmpty {
             self.currentQueue = queue
             if isShuffleActive {
@@ -202,6 +214,7 @@ public final class NativeAudioPlayer: NSObject {
     }
 
     public func playLastOrFirstTrack() {
+        clearEphemeralState()
         let tracks = LocalLibraryManager.shared.allTracks
         guard !tracks.isEmpty else {
             Log.playback.info("No offline tracks available in library")
@@ -273,9 +286,119 @@ public final class NativeAudioPlayer: NSObject {
         broadcastPlaybackState(currentTime: 0.0)
     }
 
+    // MARK: - Ephemeral Drag-and-Drop Playback (Zero Queue Disturbance)
+
+    /// Plays a dropped local audio file immediately without modifying `currentQueue`,
+    /// `shuffledQueue`, `currentIndex`, `PlaylistManager`, or saved playback history.
+    public func playEphemeralTrack(_ track: LocalTrack) {
+        if ephemeralSnapshot == nil {
+            let prevMode = NowPlayingManager.shared.engineMode
+            let prevTime = (prevMode == .offline) ? getCurrentTime() : 0.0
+            ephemeralSnapshot = EphemeralResumeSnapshot(
+                previousEngineMode: prevMode,
+                previousOfflineTrack: currentTrack,
+                previousOfflineTime: prevTime
+            )
+        }
+
+        ephemeralTrack = track
+        cleanupObservers()
+
+        let playerItem = AVPlayerItem(url: track.fileURL)
+        if player == nil {
+            player = AVPlayer(playerItem: playerItem)
+        } else {
+            player?.replaceCurrentItem(with: playerItem)
+        }
+
+        if AppVolumeManager.shared.isAppVolumeOnly {
+            player?.volume = AppVolumeManager.shared.mediaVolume
+        } else {
+            player?.volume = 1.0
+        }
+
+        setupTimeObserver()
+        setupEndObserver()
+
+        if NowPlayingManager.shared.engineMode == .online {
+            NowPlayingManager.shared.engineMode = .offline
+            NowPlayingManager.shared.evaluateJS("""
+            (function() {
+                try {
+                    var v = document.querySelector('video');
+                    if (v) { v.pause(); }
+                    var p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+                    if (p && typeof p.pauseVideo === 'function') { p.pauseVideo(); }
+                } catch(e) {}
+            })();
+            """)
+        } else {
+            NowPlayingManager.shared.engineMode = .offline
+        }
+
+        player?.play()
+        self.isPlaying = true
+        broadcastPlaybackState(currentTime: 0.0)
+    }
+
+    public func updateEphemeralTrackMetadata(id: String, title: String, artist: String, album: String, duration: Double) {
+        guard var track = ephemeralTrack, track.id == id else { return }
+        if !title.isEmpty { track.title = title }
+        if !artist.isEmpty { track.artist = artist }
+        if !album.isEmpty { track.album = album }
+        if duration > 0 { track.duration = duration }
+        ephemeralTrack = track
+        broadcastPlaybackState(currentTime: getCurrentTime())
+    }
+
+    public func clearEphemeralState() {
+        ephemeralTrack = nil
+        ephemeralSnapshot = nil
+    }
+
+    /// Option B: Stop playback at the end of a dropped file and restore the previous song paused.
+    public func finishEphemeralPlaybackPaused() {
+        player?.pause()
+        isPlaying = false
+
+        let snapshot = ephemeralSnapshot
+        ephemeralTrack = nil
+        ephemeralSnapshot = nil
+
+        if snapshot?.previousEngineMode == .online {
+            player?.replaceCurrentItem(with: nil)
+            NowPlayingManager.shared.restoreOnlineStatePaused()
+            return
+        }
+
+        if let prevTrack = snapshot?.previousOfflineTrack {
+            currentTrack = prevTrack
+            cleanupObservers()
+            let item = AVPlayerItem(url: prevTrack.fileURL)
+            if player == nil {
+                player = AVPlayer(playerItem: item)
+            } else {
+                player?.replaceCurrentItem(with: item)
+            }
+            let resumeTime = max(0.0, snapshot?.previousOfflineTime ?? 0.0)
+            let target = CMTime(seconds: resumeTime, preferredTimescale: 600)
+            player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                self?.broadcastPlaybackState(currentTime: resumeTime)
+            }
+            broadcastPlaybackState(currentTime: resumeTime)
+        } else {
+            player?.replaceCurrentItem(with: nil)
+            var state = PlaybackState()
+            state.title = "Not Playing"
+            state.artist = "Mooziac"
+            NowPlayingManager.shared.currentState = state
+            NowPlayingManager.shared.notifyObservers(state)
+        }
+    }
+
     // MARK: - Playback Controls
     public func play() {
-        guard currentTrack != nil else {
+        guard activeDisplayTrack != nil else {
             playLastOrFirstTrack()
             return
         }
@@ -312,6 +435,19 @@ public final class NativeAudioPlayer: NSObject {
     }
 
     public func nextTrack() {
+        if ephemeralTrack != nil {
+            let snapshot = ephemeralSnapshot
+            ephemeralTrack = nil
+            ephemeralSnapshot = nil
+            if snapshot?.previousEngineMode == .online {
+                player?.pause()
+                isPlaying = false
+                player?.replaceCurrentItem(with: nil)
+                NowPlayingManager.shared.switchToOnlineMode()
+                NowPlayingManager.shared.nextTrack()
+                return
+            }
+        }
         if PlaylistManager.shared.hasActiveContext {
             if PlaylistManager.shared.playNextTrackInPlaylist() {
                 return
@@ -337,6 +473,29 @@ public final class NativeAudioPlayer: NSObject {
     }
 
     public func previousTrack() {
+        if ephemeralTrack != nil {
+            let currTime = getCurrentTime()
+            if currTime > 3.0 {
+                seek(to: 0)
+                return
+            }
+            let snapshot = ephemeralSnapshot
+            ephemeralTrack = nil
+            ephemeralSnapshot = nil
+            if snapshot?.previousEngineMode == .online {
+                player?.pause()
+                isPlaying = false
+                player?.replaceCurrentItem(with: nil)
+                NowPlayingManager.shared.switchToOnlineMode()
+                NowPlayingManager.shared.previousTrack()
+                return
+            }
+            if let prev = snapshot?.previousOfflineTrack {
+                currentTrack = prev
+                playCurrentTrack()
+                return
+            }
+        }
         let currTime = getCurrentTime()
         if currTime > 3.0 {
             seek(to: 0)
@@ -421,7 +580,7 @@ public final class NativeAudioPlayer: NSObject {
     }
 
     public func getDuration() -> Double {
-        if let dur = currentTrack?.duration, dur > 0 { return dur }
+        if let dur = activeDisplayTrack?.duration, dur > 0 { return dur }
         guard let item = player?.currentItem else { return 0.0 }
         let sec = CMTimeGetSeconds(item.duration)
         return (sec.isNaN || sec.isInfinite) ? 0.0 : sec
@@ -445,6 +604,15 @@ public final class NativeAudioPlayer: NSObject {
         NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self = self else { return }
+            if self.ephemeralTrack != nil {
+                if self.repeatMode == .one {
+                    self.seek(to: 0)
+                    self.play()
+                } else {
+                    self.finishEphemeralPlaybackPaused()
+                }
+                return
+            }
             if self.repeatMode == .one {
                 self.seek(to: 0)
                 self.play()
@@ -468,11 +636,17 @@ public final class NativeAudioPlayer: NSObject {
     }
 
     public func toggleLike() {
-        guard let track = currentTrack else { return }
+        guard let track = activeDisplayTrack else { return }
         LocalLibraryManager.shared.toggleLike(for: track.id)
     }
 
     public func updateLikedState(isLiked: Bool) {
+        if var track = ephemeralTrack {
+            track.isLiked = isLiked
+            self.ephemeralTrack = track
+            broadcastPlaybackState(currentTime: getCurrentTime())
+            return
+        }
         if var track = currentTrack {
             track.isLiked = isLiked
             self.currentTrack = track
@@ -483,7 +657,7 @@ public final class NativeAudioPlayer: NSObject {
     // MARK: - Broadcast State to Mooziac UI & System
     public func broadcastPlaybackState(currentTime: Double) {
         guard NowPlayingManager.shared.engineMode == .offline else { return }
-        guard let track = currentTrack else { return }
+        guard let track = activeDisplayTrack else { return }
         let dur = getDuration()
 
         var state = PlaybackState()
@@ -516,7 +690,7 @@ public final class NativeAudioPlayer: NSObject {
                 NowPlayingManager.shared.updateSystemNowPlayingInfo(state, artwork: nil)
                 let trackID = track.id
                 AppArtworkHelper.shared.loadThumbnail(for: track) { [weak self] img in
-                    guard let self = self, self.currentTrack?.id == trackID, let loadedArt = img else { return }
+                    guard let self = self, self.activeDisplayTrack?.id == trackID, let loadedArt = img else { return }
                     NowPlayingManager.shared.updateSystemNowPlayingInfo(state, artwork: loadedArt)
                 }
             }

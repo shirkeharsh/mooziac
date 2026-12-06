@@ -175,61 +175,11 @@ extension DynamicIslandPlayerView {
         // -------------------------
         // BOTTOM UTILITY BAR: Git Star (Left, aligned under #) | vX.X.X (Centered) | Support (Right)
         // -------------------------
-        let utilityContainer = NSView()
-        utilityContainer.translatesAutoresizingMaskIntoConstraints = false
-
-        let rateButton = SettingsLinkButton(title: "Git Star", alignment: .left, fontSize: 9.5)
-        rateButton.translatesAutoresizingMaskIntoConstraints = false
-        rateButton.toolTip = "Star on GitHub"
-        rateButton.target = self
-        rateButton.action = #selector(handleRateMooziacTapped)
-        rateButton.setContentHuggingPriority(.required, for: .horizontal)
-        rateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        settingsRateButton = rateButton
-
-        let versionLabel = NSTextField(labelWithString: "v\(UpdateManager.shared.currentVersion)")
-        versionLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .regular)
-        versionLabel.alignment = .center
-        versionLabel.isEditable = false
-        versionLabel.isSelectable = false
-        versionLabel.refusesFirstResponder = true
-        versionLabel.drawsBackground = false
-        versionLabel.isBordered = false
-        versionLabel.translatesAutoresizingMaskIntoConstraints = false
-        versionLabel.setContentHuggingPriority(.required, for: .horizontal)
-        versionLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        settingsVersionLabel = versionLabel
-
-        let supportButton = SettingsLinkButton(title: "Support", alignment: .right, fontSize: 9.5)
-        supportButton.translatesAutoresizingMaskIntoConstraints = false
-        supportButton.toolTip = "Buy Me a Coffee"
-        supportButton.target = self
-        supportButton.action = #selector(handleSupportTapped)
-        supportButton.setContentHuggingPriority(.required, for: .horizontal)
-        supportButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        settingsSupportButton = supportButton
-
-        utilityContainer.addSubview(rateButton)
-        utilityContainer.addSubview(versionLabel)
-        utilityContainer.addSubview(supportButton)
-
-        NSLayoutConstraint.activate([
-            // Version label is mathematically centered in the middle
-            versionLabel.centerXAnchor.constraint(equalTo: utilityContainer.centerXAnchor),
-            versionLabel.centerYAnchor.constraint(equalTo: utilityContainer.centerYAnchor),
-
-            // Git Star pinned to the left, aligned directly under the # icon (constant: 6)
-            rateButton.leadingAnchor.constraint(equalTo: utilityContainer.leadingAnchor, constant: 6),
-            rateButton.centerYAnchor.constraint(equalTo: utilityContainer.centerYAnchor),
-            rateButton.trailingAnchor.constraint(lessThanOrEqualTo: versionLabel.leadingAnchor, constant: -6),
-
-            // Support button pinned to the right (constant: -6)
-            supportButton.trailingAnchor.constraint(equalTo: utilityContainer.trailingAnchor, constant: -6),
-            supportButton.centerYAnchor.constraint(equalTo: utilityContainer.centerYAnchor),
-            supportButton.leadingAnchor.constraint(greaterThanOrEqualTo: versionLabel.trailingAnchor, constant: 6),
-
-            utilityContainer.heightAnchor.constraint(equalToConstant: 16)
-        ])
+        let settingsUtility = makeUtilityLinksBar()
+        let utilityContainer = settingsUtility.container
+        settingsRateButton = settingsUtility.rateButton
+        settingsVersionLabel = settingsUtility.versionLabel
+        settingsSupportButton = settingsUtility.supportButton
 
         let mainStack = NSStackView(views: [
             featuresSectionLabel,
@@ -357,6 +307,17 @@ extension DynamicIslandPlayerView {
         historyShuffleButton.isHidden = true
         historyShuffleButton.widthAnchor.constraint(equalToConstant: 22).isActive = true
         historyShuffleButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
+
+        upNextJamButton.translatesAutoresizingMaskIntoConstraints = false
+        let upNextJamConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        upNextJamButton.image = NSImage(systemSymbolName: "headphones", accessibilityDescription: "Listen Together")?.withSymbolConfiguration(upNextJamConfig)
+        upNextJamButton.contentTintColor = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
+        upNextJamButton.toolTip = "Listen Together (Create / Join Jam Room)"
+        upNextJamButton.target = self
+        upNextJamButton.action = #selector(handleUpNextJamTapped)
+        upNextJamButton.isHidden = true
+        upNextJamButton.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        upNextJamButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         upNextSaveButton.translatesAutoresizingMaskIntoConstraints = false
         let upNextSaveConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
@@ -559,6 +520,7 @@ extension DynamicIslandPlayerView {
             likedShuffleButton,
             historyPlayAllButton,
             historyShuffleButton,
+            upNextJamButton,
             upNextRadioButton,
             upNextSaveButton,
             playlistBulkDeleteButton,
@@ -668,6 +630,7 @@ extension DynamicIslandPlayerView {
         // Dedicated Action Row with Search on Left and Context Actions on Right
         let dedicatedActionRow = NSView()
         dedicatedActionRow.translatesAutoresizingMaskIntoConstraints = false
+        playlistDedicatedActionRow = dedicatedActionRow
 
         dedicatedActionRow.addSubview(playlistSearch)
         dedicatedActionRow.addSubview(inlineCreateContainer)
@@ -686,11 +649,18 @@ extension DynamicIslandPlayerView {
             actionsTrailingStack.centerYAnchor.constraint(equalTo: dedicatedActionRow.centerYAnchor)
         ])
 
+        loungePinnedHeaderStack.orientation = .vertical
+        loungePinnedHeaderStack.alignment = .leading
+        loungePinnedHeaderStack.spacing = 6
+        loungePinnedHeaderStack.translatesAutoresizingMaskIntoConstraints = false
+        loungePinnedHeaderStack.isHidden = true
+
         let topControlsStack = NSStackView(views: [
             subHeaderStack,
             libraryNavContainer,
             dedicatedActionRow,
-            librarySectionHeaderLabel
+            librarySectionHeaderLabel,
+            loungePinnedHeaderStack
         ])
         topControlsStack.orientation = .vertical
         topControlsStack.spacing = 7
@@ -749,6 +719,13 @@ extension DynamicIslandPlayerView {
 
         subView.addSubview(topControlsStack)
         subView.addSubview(playlistScroll)
+        setupLoungeFooterBar(in: subView)
+
+        let scrollToBottom = playlistScroll.bottomAnchor.constraint(equalTo: subView.bottomAnchor, constant: -4)
+        let scrollToFooter = playlistScroll.bottomAnchor.constraint(equalTo: loungeFooterBar.topAnchor, constant: -6)
+        scrollToFooter.isActive = false
+        playlistScrollBottomToSubView = scrollToBottom
+        playlistScrollBottomToFooter = scrollToFooter
 
         NSLayoutConstraint.activate([
             topControlsStack.topAnchor.constraint(equalTo: subView.topAnchor, constant: 4),
@@ -769,6 +746,8 @@ extension DynamicIslandPlayerView {
             librarySectionHeaderLabel.widthAnchor.constraint(equalTo: topControlsStack.widthAnchor),
             librarySectionHeaderLabel.heightAnchor.constraint(equalToConstant: 12),
 
+            loungePinnedHeaderStack.widthAnchor.constraint(equalTo: topControlsStack.widthAnchor),
+
             dedicatedActionRow.widthAnchor.constraint(equalTo: topControlsStack.widthAnchor),
             dedicatedActionRow.heightAnchor.constraint(equalToConstant: 32),
 
@@ -778,7 +757,7 @@ extension DynamicIslandPlayerView {
             playlistScroll.topAnchor.constraint(equalTo: topControlsStack.bottomAnchor, constant: 8),
             playlistScroll.leadingAnchor.constraint(equalTo: subView.leadingAnchor),
             playlistScroll.trailingAnchor.constraint(equalTo: subView.trailingAnchor),
-            playlistScroll.bottomAnchor.constraint(equalTo: subView.bottomAnchor, constant: -4)
+            scrollToBottom
         ])
 
         settingsContainerView.addSubview(mainStack)
@@ -854,6 +833,59 @@ extension DynamicIslandPlayerView {
         applySearchCreateFieldState(animated: false)
         refreshPlaylistsSection()
         updateSettingsThemeHighlight()
+    }
+
+    func makeUtilityLinksBar() -> (container: NSView, rateButton: SettingsLinkButton, versionLabel: NSTextField, supportButton: SettingsLinkButton) {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let rateButton = SettingsLinkButton(title: "Git Star", alignment: .left, fontSize: 9.5)
+        rateButton.translatesAutoresizingMaskIntoConstraints = false
+        rateButton.toolTip = "Star on GitHub"
+        rateButton.target = self
+        rateButton.action = #selector(handleRateMooziacTapped)
+        rateButton.setContentHuggingPriority(.required, for: .horizontal)
+        rateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let versionLabel = NSTextField(labelWithString: "v\(UpdateManager.shared.currentVersion)")
+        versionLabel.font = NSFont.systemFont(ofSize: 9.5, weight: .regular)
+        versionLabel.alignment = .center
+        versionLabel.isEditable = false
+        versionLabel.isSelectable = false
+        versionLabel.refusesFirstResponder = true
+        versionLabel.drawsBackground = false
+        versionLabel.isBordered = false
+        versionLabel.translatesAutoresizingMaskIntoConstraints = false
+        versionLabel.setContentHuggingPriority(.required, for: .horizontal)
+        versionLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let supportButton = SettingsLinkButton(title: "Support", alignment: .right, fontSize: 9.5)
+        supportButton.translatesAutoresizingMaskIntoConstraints = false
+        supportButton.toolTip = "Buy Me a Coffee"
+        supportButton.target = self
+        supportButton.action = #selector(handleSupportTapped)
+        supportButton.setContentHuggingPriority(.required, for: .horizontal)
+        supportButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        container.addSubview(rateButton)
+        container.addSubview(versionLabel)
+        container.addSubview(supportButton)
+
+        NSLayoutConstraint.activate([
+            versionLabel.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            versionLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+
+            rateButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 6),
+            rateButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            rateButton.trailingAnchor.constraint(lessThanOrEqualTo: versionLabel.leadingAnchor, constant: -6),
+
+            supportButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -6),
+            supportButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            supportButton.leadingAnchor.constraint(greaterThanOrEqualTo: versionLabel.trailingAnchor, constant: 6),
+
+            container.heightAnchor.constraint(equalToConstant: 16)
+        ])
+        return (container, rateButton, versionLabel, supportButton)
     }
 
     @objc func handleRateMooziacTapped() {

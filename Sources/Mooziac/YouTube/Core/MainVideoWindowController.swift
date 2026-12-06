@@ -56,6 +56,11 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private var pendingMinimizeAfterFullScreenExit: Bool = false
     private var wasInPictureInPicture: Bool = false
 
+    private var videoTrimmerOverlay: VideoTrimmerOverlayView?
+    private var latestHeatmapMarkers: [(time: Double, intensity: Double)] = []
+    private var latestSponsorSegments: [(start: Double, end: Double, category: String)] = []
+    private var latestBestPartTime: Double?
+
     init() {
         let bridge = YouTubePlayerBridge()
         self.playerBridge = bridge
@@ -149,8 +154,27 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     // MARK: - Native interface
 
     public var isNativeBrowseVisible: Bool {
-        guard let shell = nativeShell else { return false }
-        return !shell.isHidden
+        guard let shell = nativeShell, !shell.isHidden else { return false }
+        return shell.isBrowseVisible && (webView?.isHidden != false)
+    }
+
+    public var isLocalPlayerVisible: Bool {
+        guard let shell = nativeShell, !shell.isHidden else { return false }
+        return shell.isLocalPlayerVisible && (webView?.isHidden != false)
+    }
+
+    public func ensureInitialFocus() {
+        guard let win = window else { return }
+        if let shell = nativeShell, !shell.isHidden {
+            if shell.isSearchFieldFocused { return }
+            if let wv = webView, !wv.isHidden {
+                win.makeFirstResponder(wv)
+            } else if win.firstResponder == nil || win.firstResponder === win {
+                win.makeFirstResponder(shell)
+            }
+        } else if let wv = webView, !wv.isHidden {
+            win.makeFirstResponder(wv)
+        }
     }
 
     private static func isYouTubeHome(_ url: URL?) -> Bool {
@@ -255,6 +279,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             }
         }
         refreshNavigationButtons()
+        if let wv = webView, !wv.isHidden, shell.isSearchFieldFocused != true {
+            window?.makeFirstResponder(wv)
+        }
     }
 
     private func refreshNavigationButtons() {
@@ -291,8 +318,12 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         self.webView = wv
 
         if let container = self.containerView {
-            container.addSubview(wv)
-            container.addSubview(headerBarView, positioned: .above, relativeTo: wv)
+            if let shell = nativeShell {
+                container.addSubview(wv, positioned: .above, relativeTo: shell)
+            } else {
+                container.addSubview(wv)
+                container.addSubview(headerBarView, positioned: .above, relativeTo: wv)
+            }
             headerBarView.wantsLayer = true
             headerBarView.layer?.zPosition = 1000
 
@@ -568,12 +599,84 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         webView?.applyThemeUnderPage(.liquidFluid)
     }
 
-    public func updateBestPart(time: Double, formattedTime: String) {
+    public func updateBestPart(time: Double, formattedTime: String, heatmapMarkers: [(time: Double, intensity: Double)] = []) {
+        latestBestPartTime = time > 0 ? time : nil
+        if !heatmapMarkers.isEmpty {
+            latestHeatmapMarkers = heatmapMarkers
+        }
         headerBarView.updateBestPart(time: time, formattedTime: formattedTime)
     }
 
+    public func updateSponsorSegments(_ segments: [(start: Double, end: Double, category: String)]) {
+        latestSponsorSegments = segments
+    }
+
     public func resetBestPart() {
+        latestBestPartTime = nil
+        latestHeatmapMarkers = []
+        latestSponsorSegments = []
         headerBarView.resetBestPart()
+    }
+
+    public func activeLocalTrimContext() -> ActiveTrimContext? {
+        return nativeShell?.activeLocalTrimContext()
+    }
+
+    public func localVideoCurrentTime() -> Double {
+        return nativeShell?.localPlayerCurrentTime() ?? 0.0
+    }
+
+    public func setLocalPlayerTrimmerPaused(_ paused: Bool) {
+        nativeShell?.setLocalPlayerTrimmerPaused(paused)
+    }
+
+    public func toggleVideoTrimmerOverlay(forceShow: Bool? = nil) {
+        guard let container = containerView else { return }
+        if let existing = videoTrimmerOverlay, !existing.isHidden, forceShow != true {
+            existing.deactivate()
+            existing.isHidden = true
+            return
+        }
+        guard let ctx = SmartTrimmerCoordinator.shared.currentYouTubeContext() else {
+            FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Play a video first to open Smart Trimmer")
+            return
+        }
+
+        let overlay: VideoTrimmerOverlayView
+        if let existing = videoTrimmerOverlay {
+            overlay = existing
+        } else {
+            overlay = VideoTrimmerOverlayView()
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            overlay.isHidden = true
+            overlay.onClose = { [weak self] in
+                self?.videoTrimmerOverlay?.isHidden = true
+            }
+            overlay.onSeek = { [weak self] seconds in
+                if self?.isLocalPlayerVisible == true {
+                    self?.nativeShell?.seekLocalPlayer(to: seconds)
+                } else {
+                    VideoPlayerCoordinator.shared.seekTo(seconds: seconds)
+                }
+            }
+            container.addSubview(overlay)
+            NSLayoutConstraint.activate([
+                overlay.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 24),
+                overlay.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -24),
+                overlay.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -68)
+            ])
+            self.videoTrimmerOverlay = overlay
+        }
+
+        overlay.attachCropOverlay(to: container)
+        overlay.isHidden = false
+        overlay.activate(
+            with: ctx,
+            heatmapMarkers: latestHeatmapMarkers,
+            sponsorSegments: latestSponsorSegments,
+            bestPartTime: latestBestPartTime
+        )
+        restoreWindowFromMinimizeOrHidden()
     }
 
     // MARK: - MooziacHeaderBarDelegate
@@ -612,6 +715,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         pendingMinimizeAfterFullScreenExit = false
         Self.isWindowVisible = false
         KeyboardShortcutHandler.shared.stopMonitoring()
+        nativeShell?.hideSearchSuggestions()
         VideoPlayerCoordinator.shared.pause()
         teardownWebView()
         InnerTubeClient.shared.shutdown()
@@ -692,6 +796,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         NSLayoutConstraint.deactivate(webViewConstraints)
         webViewTopConstraint?.isActive = false
         if isFullscreen {
+            nativeShell?.hideSearchSuggestions()
             if nativeShell?.isLocalPlayerVisible == true {
                 nativeShell?.isHidden = false
                 nativeShellTopConstraint?.isActive = false
@@ -931,10 +1036,12 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         win.alphaValue = 1.0
         win.ignoresMouseEvents = false
         if needsRestore {
+            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            NSApp.activate(ignoringOtherApps: true)
             showWindow(nil)
             win.makeKeyAndOrderFront(nil)
+            ensureInitialFocus()
             KeyboardShortcutHandler.shared.startMonitoring()
-            NSApp.activate(ignoringOtherApps: true)
         }
     }
 
@@ -1851,7 +1958,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             self?.nativeShell?.accountDidChange()
             self?.checkAuthenticationStatus()
             LikedSongsManager.shared.refreshSignInStatus()
-            StatusItemManager.shared?.mainViewController.webViewContainer.loadMusicHome(autoPlayRandom: false)
+            StatusItemManager.shared?.markPlayerEngineNeedsReloadOnResume()
             FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Signed Out")
         }
     }

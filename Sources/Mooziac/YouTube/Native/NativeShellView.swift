@@ -35,6 +35,28 @@ final class NativeShellView: NSView {
     private var localDownloads: [NativeVideo] = []
     private var currentLocalIndex: Int = -1
     var isLocalPlayerVisible: Bool { !localPlayer.isHidden }
+    var isBrowseVisible: Bool { !browse.isHidden && !isLocalPlayerVisible }
+    var isSearchFieldFocused: Bool { topBar.isSearchFieldFocused }
+
+    func activeLocalTrimContext() -> ActiveTrimContext? {
+        guard isLocalPlayerVisible else { return nil }
+        return localPlayer.activeTrimContext()
+    }
+
+    func seekLocalPlayer(to seconds: Double) {
+        guard isLocalPlayerVisible else { return }
+        localPlayer.seekToTrimSeconds(seconds)
+    }
+
+    func localPlayerCurrentTime() -> Double {
+        return localPlayer.currentTrimPlayheadTime()
+    }
+
+    func setLocalPlayerTrimmerPaused(_ paused: Bool) {
+        guard isLocalPlayerVisible else { return }
+        localPlayer.setTrimmerPlaybackPaused(paused)
+    }
+    override var acceptsFirstResponder: Bool { true }
     private var sidebarWidth: NSLayoutConstraint!
     private var contentTopToSidebar: NSLayoutConstraint!
     private var contentTopToEdge: NSLayoutConstraint!
@@ -257,6 +279,10 @@ final class NativeShellView: NSView {
         topBar.searchField.selectText(nil)
     }
 
+    func hideSearchSuggestions() {
+        topBar.hideSuggestions()
+    }
+
     func goBack() {
         guard history.count > 1 else { return }
         history.removeLast()
@@ -266,6 +292,7 @@ final class NativeShellView: NSView {
     // MARK: Navigation
 
     func setLocalPlayerFullscreen(_ fullscreen: Bool) {
+        if fullscreen { hideSearchSuggestions() }
         topBar.isHidden = fullscreen
         sidebar.isHidden = fullscreen || !browse.isHidden
         contentArea.layer?.cornerRadius = fullscreen ? 0 : 22

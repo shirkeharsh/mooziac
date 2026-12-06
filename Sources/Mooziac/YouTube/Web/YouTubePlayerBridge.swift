@@ -295,7 +295,28 @@ public final class YouTubePlayerBridge: NSObject, WKScriptMessageHandler {
             document.addEventListener('enterpictureinpicture', handlePiPEvent, true);
             document.addEventListener('leavepictureinpicture', handlePiPEvent, true);
             document.addEventListener('webkitpresentationmodechanged', handlePiPEvent, true);
-            window.addEventListener('yt-navigate-finish', function() { setTimeout(throttledPoll, 300); });
+            window.addEventListener('yt-navigate-finish', function() {
+                setTimeout(throttledPoll, 300);
+            });
+            // Clear any stale loop flag carried over on the reused <video> element when a new watch video loads
+            var lastLoopClearedVideoId = '';
+            function clearStaleLoopForNewVideo() {
+                if (window.location.pathname.indexOf('/watch') !== 0) return;
+                var vid = '';
+                try {
+                    vid = new URLSearchParams(window.location.search).get('v') || '';
+                } catch(e) {}
+                if (!vid || vid === lastLoopClearedVideoId) return;
+                lastLoopClearedVideoId = vid;
+                var v = document.querySelector('#movie_player video') || document.querySelector('video');
+                if (v && v.loop) v.loop = false;
+                var p = getPlayer();
+                if (p && typeof p.setLoop === 'function') {
+                    try { p.setLoop(false); } catch(e) {}
+                }
+            }
+            window.addEventListener('yt-navigate-finish', clearStaleLoopForNewVideo);
+            document.addEventListener('loadedmetadata', clearStaleLoopForNewVideo, true);
             // Slow safety net for things that change without a media event (title, quality list, ad state)
             setInterval(pollPlayerState, 2000);
 
@@ -748,8 +769,30 @@ public final class YouTubePlayerBridge: NSObject, WKScriptMessageHandler {
         if event == "bestPartFound" {
             let time = dict["time"] as? Double ?? 0.0
             let formatted = dict["formattedTime"] as? String ?? ""
+            var markers: [(time: Double, intensity: Double)] = []
+            if let rawMarkers = dict["markers"] as? [[String: Any]] {
+                markers = rawMarkers.compactMap { m in
+                    guard let t = m["time"] as? Double, let s = m["intensity"] as? Double else { return nil }
+                    return (time: t, intensity: s)
+                }
+            }
             DispatchQueue.main.async {
-                MainVideoWindowController.shared.updateBestPart(time: time, formattedTime: formatted)
+                MainVideoWindowController.shared.updateBestPart(time: time, formattedTime: formatted, heatmapMarkers: markers)
+            }
+            return
+        }
+
+        if event == "sponsorSegmentsLoaded" {
+            var segs: [(start: Double, end: Double, category: String)] = []
+            if let rawSegs = dict["segments"] as? [[String: Any]] {
+                segs = rawSegs.compactMap { s in
+                    guard let st = s["start"] as? Double, let en = s["end"] as? Double else { return nil }
+                    let cat = s["category"] as? String ?? "sponsor"
+                    return (start: st, end: en, category: cat)
+                }
+            }
+            DispatchQueue.main.async {
+                MainVideoWindowController.shared.updateSponsorSegments(segs)
             }
             return
         }

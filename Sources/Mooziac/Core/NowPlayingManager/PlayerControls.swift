@@ -161,6 +161,13 @@ extension NowPlayingManager {
         }
 
         applyOptimisticPlayState(!currentState.isPlaying)
+        if ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            if currentState.isPlaying {
+                ListenTogetherManager.shared.publishPlay(at: currentState.getAccurateTime())
+            } else {
+                ListenTogetherManager.shared.publishPause(at: currentState.getAccurateTime())
+            }
+        }
 
         let js = """
         (function() {
@@ -247,6 +254,9 @@ extension NowPlayingManager {
         if engineMode == .offline {
             NativeAudioPlayer.shared.pause()
             return
+        }
+        if ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            ListenTogetherManager.shared.publishPause(at: currentState.getAccurateTime())
         }
         let js = """
         (function() {
@@ -355,6 +365,9 @@ extension NowPlayingManager {
         }
 
         NativeAudioPlayer.shared.pause()
+        if ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            ListenTogetherManager.shared.publishPlay(at: currentState.getAccurateTime())
+        }
 
         if let mainVC = StatusItemManager.shared?.mainViewController {
             let currentUrl = mainVC.webViewContainer.webView.url?.absoluteString ?? ""
@@ -419,7 +432,36 @@ extension NowPlayingManager {
         evaluateJS(js)
     }
     
+    func nextTrackFromJamPeerCommand() {
+        runWithYTMDirectNext()
+    }
+
+    func previousTrackFromJamPeerCommand() {
+        runWithYTMDirectPrevious()
+    }
+
+    private func runWithYTMDirectNext() {
+        guard StatusItemManager.shared?.currentMode != .youtube, engineMode == .online else { return }
+        skipGeneration &+= 1
+        let currentSkipGen = skipGeneration
+        beginOptimisticSkip()
+        evaluateNextTrackJS(skipGen: currentSkipGen)
+    }
+
+    private func runWithYTMDirectPrevious() {
+        guard StatusItemManager.shared?.currentMode != .youtube, engineMode == .online else { return }
+        skipGeneration &+= 1
+        let currentSkipGen = skipGeneration
+        beginOptimisticSkip()
+        evaluatePreviousTrackJS(skipGen: currentSkipGen)
+    }
+
     func nextTrack() {
+        if ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            if ListenTogetherManager.shared.skipToNextInRoom() {
+                return
+            }
+        }
         if PlaylistManager.shared.playNextSearchQueuedTrack() {
             return
         }
@@ -441,6 +483,10 @@ extension NowPlayingManager {
         skipGeneration &+= 1
         let currentSkipGen = skipGeneration
         beginOptimisticSkip()
+        evaluateNextTrackJS(skipGen: currentSkipGen)
+    }
+
+    private func evaluateNextTrackJS(skipGen currentSkipGen: UInt64) {
 
         let js = """
         (function() {
@@ -592,6 +638,10 @@ extension NowPlayingManager {
         skipGeneration &+= 1
         let currentSkipGen = skipGeneration
         beginOptimisticSkip()
+        evaluatePreviousTrackJS(skipGen: currentSkipGen)
+    }
+
+    private func evaluatePreviousTrackJS(skipGen currentSkipGen: UInt64) {
 
         let js = """
         (function() {
@@ -887,6 +937,9 @@ extension NowPlayingManager {
             return
         }
         applyOptimisticSeek(seconds)
+        if ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            ListenTogetherManager.shared.publishSeek(to: seconds)
+        }
         let js = """
         (function() {
             try {

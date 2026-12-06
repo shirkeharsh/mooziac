@@ -286,6 +286,7 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
     func dynamicIslandDidSelectTrack(videoId: String, title: String, artist: String) {
         PlaylistManager.shared.clearActiveContext()
         NowPlayingManager.shared.switchToOnlineMode()
+        NowPlayingManager.shared.applyOptimisticTrackChange(title: title, artist: artist, videoId: videoId)
         let shownTitle = formatMenuBarTitle(title: title, artist: artist, maxTotalLength: 24)
         CenteredMenuBarLyricsWindowController.shared.showCustomTextOverlay(text: "▶ Playing: \"\(shownTitle)\"")
         PlaylistManager.shared.playOnlineVideo(videoId: videoId)
@@ -348,6 +349,12 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
                     Log.playback.info("Direct search resolved track '\(track.title)' by '\(track.artist)' (videoId: \(track.videoId))")
                     let displayTitle = self.formatMenuBarTitle(title: track.title, artist: track.artist, maxTotalLength: 24)
                     CenteredMenuBarLyricsWindowController.shared.showCustomTextOverlay(text: "▶ Playing: \"\(displayTitle)\"")
+                    NowPlayingManager.shared.applyOptimisticTrackChange(
+                        title: track.title,
+                        artist: track.artist,
+                        artworkUrl: track.artworkUrl,
+                        videoId: track.videoId
+                    )
                     self.webViewContainer.navigateToVideo(videoId: track.videoId)
                 case .failure(let error):
                     Log.playback.warning("InnerTube search fallback to webView search page: \(error.localizedDescription)")
@@ -362,6 +369,7 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
               let url = URL(string: "https://music.youtube.com/search?q=\(encoded)") else { return }
 
         webViewContainer.webView.load(URLRequest(url: url))
+        NowPlayingManager.shared.beginOptimisticSkip()
         let shownQuery = formatMenuBarQuery(query, maxLength: 20)
         CenteredMenuBarLyricsWindowController.shared.showCustomTextOverlay(text: "🔍 Playing: \"\(shownQuery)\"")
 

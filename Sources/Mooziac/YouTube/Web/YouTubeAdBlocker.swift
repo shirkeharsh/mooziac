@@ -166,9 +166,16 @@ public enum YouTubeAdBlocker {
             }, 200);
 
             // Hook SPA navigation to re-check player and ensure playback starts cleanly
-            var lastNavTime = Date.now();
+            var navGeneration = 0;
+            window.addEventListener('yt-navigate-start', function() {
+                navGeneration++;
+            });
             window.addEventListener('yt-navigate-finish', function() {
-                lastNavTime = Date.now();
+                var gen = ++navGeneration;
+                var expectedVid = '';
+                try {
+                    expectedVid = new URLSearchParams(window.location.search).get('v') || '';
+                } catch(e) {}
                 attachPlayerObserver();
                 handleAds();
                 var cleanupBackdrops = function() {
@@ -178,34 +185,36 @@ public enum YouTubeAdBlocker {
                     }
                 };
                 cleanupBackdrops();
-                setTimeout(function() {
+                function ensureWatchStarted() {
+                    if (gen !== navGeneration) return;
                     cleanupBackdrops();
                     // Only auto-start on a real watch page, never when leaving it (that revived
                     // the hidden player and caused background audio) and never after a user pause.
                     if (window.location.pathname.indexOf('/watch') !== 0 || window.__mooziacUserPaused) return;
                     var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
+                    // Never restart an ended video or an old video whose player data hasn't swapped yet.
+                    if (v && v.ended) return;
+                    if (player && typeof player.getPlayerState === 'function') {
+                        try {
+                            if (player.getPlayerState() === 0) return;
+                        } catch(e) {}
+                    }
+                    if (expectedVid && player && typeof player.getVideoData === 'function') {
+                        try {
+                            var vdata = player.getVideoData();
+                            if (vdata && vdata.video_id && vdata.video_id !== expectedVid) return;
+                        } catch(e) {}
+                    }
                     if (player && typeof player.playVideo === 'function') {
                         player.playVideo();
                     }
-                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
-                    if (v && v.paused) {
+                    if (v && v.paused && !v.ended) {
                         v.play().catch(function() {});
                     }
-                }, 250);
-                setTimeout(function() {
-                    cleanupBackdrops();
-                    // Only auto-start on a real watch page, never when leaving it (that revived
-                    // the hidden player and caused background audio) and never after a user pause.
-                    if (window.location.pathname.indexOf('/watch') !== 0 || window.__mooziacUserPaused) return;
-                    var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-                    if (player && typeof player.playVideo === 'function') {
-                        player.playVideo();
-                    }
-                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
-                    if (v && v.paused) {
-                        v.play().catch(function() {});
-                    }
-                }, 750);
+                }
+                setTimeout(ensureWatchStarted, 250);
+                setTimeout(ensureWatchStarted, 750);
             });
 
             // 2. Clear and permanently suppress any "Experiencing interruptions" dialogs and anti-adblock modals

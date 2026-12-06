@@ -136,6 +136,8 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
     
     private var shouldRestoreSavedTime = false
     public var autoPlayOnHomeLoad = false
+    private var hasObservedSignedInSession = false
+    private var pendingSignOutEngineReloadWorkItem: DispatchWorkItem?
 
     /// Whether the "stealth" compact-mode CSS (hides video/backgrounds, forces album art
     /// full-screen) is currently applied. Defaults to true to match the mini-player's normal
@@ -733,12 +735,20 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         }
 
         NotificationCenter.default.addObserver(forName: LikedSongsManager.signInStatusChangedNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
             if LikedSongsManager.shared.isSignedIn {
+                self.hasObservedSignedInSession = true
+                self.pendingSignOutEngineReloadWorkItem?.cancel()
+                self.pendingSignOutEngineReloadWorkItem = nil
                 YouTubeSettings.shared.applySignedInDefaultsIfNeeded()
             } else {
                 YouTubeSettings.shared.restoreAdBlockDefaultOnSignOutIfNeeded()
+                if self.hasObservedSignedInSession {
+                    self.hasObservedSignedInSession = false
+                    self.handleSignOutReloadIfNeeded()
+                }
             }
-            self?.syncAdShieldRuntimeFlag()
+            self.syncAdShieldRuntimeFlag()
         }
     }
 
@@ -797,6 +807,31 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         }
     }
     
+    private func handleSignOutReloadIfNeeded() {
+        if StatusItemManager.shared?.currentMode == .youtube {
+            StatusItemManager.shared?.markPlayerEngineNeedsReloadOnResume()
+            return
+        }
+        guard NowPlayingManager.shared.engineMode == .online else { return }
+        if let host = webView.url?.host?.lowercased(), host.contains("accounts.google.com") {
+            return
+        }
+        pendingSignOutEngineReloadWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingSignOutEngineReloadWorkItem = nil
+            guard !LikedSongsManager.shared.isSignedIn else { return }
+            guard NowPlayingManager.shared.engineMode == .online else { return }
+            if let host = self.webView.url?.host?.lowercased(), host.contains("accounts.google.com") {
+                return
+            }
+            Log.web.info("Detected sign-out; reloading music player engine once")
+            self.reloadPlayerEngine(forceHome: false)
+        }
+        pendingSignOutEngineReloadWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
     public func reloadPlayerEngine(forceHome: Bool = false) {
         NowPlayingManager.shared.switchToOnlineMode()
         let currentUrl = webView.url?.absoluteString ?? ""

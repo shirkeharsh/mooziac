@@ -430,8 +430,11 @@ public final class ShortsWindowController: NSWindowController, NSWindowDelegate,
             wv.load(URLRequest(url: URL(string: "about:blank")!))
         }
         window?.orderOut(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSApp.activate(ignoringOtherApps: true)
         MainVideoWindowController.shared.showWindow(nil)
         MainVideoWindowController.shared.window?.makeKeyAndOrderFront(nil)
+        MainVideoWindowController.shared.ensureInitialFocus()
     }
 
     private func installScrollMonitor() {

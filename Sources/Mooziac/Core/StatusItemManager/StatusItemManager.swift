@@ -16,6 +16,7 @@ class StatusItemManager: NSObject {
     public private(set) var isDraggedFromDock: Bool = false
     public private(set) var isPinnedOnTop: Bool = UserDefaults.standard.bool(forKey: "YTM_isPlayerPinnedOnTop")
     public private(set) var currentMode: AppPlaybackMode = .music
+    private var needsPlayerEngineReloadOnResume: Bool = false
     
     private static let pinnedDefaultsKey = "YTM_isPlayerPinnedOnTop"
     
@@ -54,6 +55,32 @@ class StatusItemManager: NSObject {
         setupStatusItem()
         setupPanel()
         observeEngineModeChanges()
+        observeListenTogetherReactions()
+    }
+
+    private func observeListenTogetherReactions() {
+        NotificationCenter.default.addObserver(
+            forName: ListenTogetherManager.reactionReceivedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.shakeMenuBarIconIfDocked()
+        }
+    }
+
+    private func shakeMenuBarIconIfDocked() {
+        guard !panel.isVisible || panel.alphaValue <= 0.5 else { return }
+        guard let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        guard let layer = button.layer else { return }
+        layer.removeAnimation(forKey: "jamReactionShake")
+        let anim = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        anim.values = [0.0, -2.5, 2.5, -2.0, 2.0, -1.0, 1.0, 0.0]
+        anim.keyTimes = [0.0, 0.14, 0.28, 0.42, 0.56, 0.72, 0.86, 1.0]
+        anim.duration = 0.42
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        anim.isRemovedOnCompletion = true
+        layer.add(anim, forKey: "jamReactionShake")
     }
 
     private func observeEngineModeChanges() {
@@ -140,6 +167,40 @@ class StatusItemManager: NSObject {
                 button.image = image
             }
         }
+    }
+
+    func updateMenuBarListenTogetherIcon(isInRoom: Bool) {
+        guard let button = statusItem.button else { return }
+        guard isInRoom else {
+            restoreDefaultIcon(button)
+            return
+        }
+        let size = NSSize(width: 18, height: 16)
+        let composite = NSImage(size: size, flipped: false) { _ in
+            if let baseIcon = Bundle.main.image(forResource: "MenuBarIcon") ?? Bundle.main.image(forResource: "MOOZIAC_transparent") {
+                let iconRect = NSRect(x: 3, y: 1, width: 12, height: 12)
+                baseIcon.draw(in: iconRect)
+            }
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+            let band = NSBezierPath()
+            band.lineWidth = 1.6
+            band.lineCapStyle = .round
+            band.appendArc(withCenter: NSPoint(x: 9, y: 8), radius: 7.0, startAngle: 15, endAngle: 165)
+            band.stroke()
+            NSBezierPath(roundedRect: NSRect(x: 0.5, y: 4.0, width: 2.6, height: 5.2), xRadius: 1.1, yRadius: 1.1).fill()
+            NSBezierPath(roundedRect: NSRect(x: 14.9, y: 4.0, width: 2.6, height: 5.2), xRadius: 1.1, yRadius: 1.1).fill()
+            return true
+        }
+        composite.isTemplate = true
+        button.image = composite
+    }
+
+    func presentDynamicIslandForListenTogether() {
+        if let btn = statusItem.button, !panel.isVisible {
+            showPanel(btn)
+        }
+        mainViewController.dynamicIslandPlayer.expandUpNextForJamRoom()
     }
     
     private func setupPanel() {
@@ -245,6 +306,9 @@ class StatusItemManager: NSObject {
         let isDragged = distanceX > 20 || distanceY > 20
         if isDragged != self.isDraggedFromDock {
             self.isDraggedFromDock = isDragged
+            if !isDragged {
+                UserDefaults.standard.set(false, forKey: "YTM_isDraggedFromDock")
+            }
             mainViewController.dynamicIslandPlayer.setResetPositionButtonHidden(!isDragged)
             panel.level = preferredPanelLevel()
         }
@@ -456,6 +520,10 @@ class StatusItemManager: NSObject {
     private var wasPanelVisibleBeforeYouTube = false
     private var savedPanelFrameBeforeYouTube: NSRect?
 
+    public func markPlayerEngineNeedsReloadOnResume() {
+        needsPlayerEngineReloadOnResume = true
+    }
+
     public func suspendMooziacForYouTube() {
         // Remember where the player was located and whether it was open
         wasPanelVisibleBeforeYouTube = panel.isVisible
@@ -503,6 +571,13 @@ class StatusItemManager: NSObject {
         // Un-suppress playback flags and ensure play/pause button reflects paused state
         mainViewController.webViewContainer.webView.evaluateJavaScript("window.__mooziacPlaybackSuppressed = false; window.__mooziacBlockAutoplay = false;", completionHandler: nil)
         NowPlayingManager.shared.applyOptimisticPlayState(false)
+
+        if needsPlayerEngineReloadOnResume {
+            needsPlayerEngineReloadOnResume = false
+            if NowPlayingManager.shared.engineMode == .online {
+                mainViewController.webViewContainer.reloadPlayerEngine(forceHome: false)
+            }
+        }
 
         // Restore player at the exact location it was in when YouTube was opened
         if wasPanelVisibleBeforeYouTube, let button = statusItem.button {
@@ -609,7 +684,9 @@ class StatusItemManager: NSObject {
     
     func closePanel() {
         NowPlayingManager.shared.setPanelVisibility(false)
-        mainViewController.dynamicIslandPlayer.collapseSettings()
+        if !mainViewController.dynamicIslandPlayer.isListenAlongVisible {
+            mainViewController.dynamicIslandPlayer.collapseSettings()
+        }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.10
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)

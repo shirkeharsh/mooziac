@@ -47,7 +47,7 @@ public enum YouTubeHighlightManager {
                 return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
             }
 
-            function extractHeatmapPeak() {
+            function extractHeatmapData() {
                 try {
                     var player = getPlayer();
                     var pData = (player && typeof player.getPlayerResponse === 'function') ? player.getPlayerResponse() : null;
@@ -60,16 +60,19 @@ public enum YouTubeHighlightManager {
                                 var markers = payload.macroMarkersListEntity.markersList.markers || [];
                                 var maxScore = -1;
                                 var peak = null;
+                                var list = [];
                                 for (var m = 0; m < markers.length; m++) {
                                     var marker = markers[m];
                                     var score = marker.intensityScoreNormalized || 0;
+                                    var startSec = (marker.timeRangeStartMillis || 0) / 1000;
+                                    list.push({ time: startSec, intensity: score });
                                     if (score > maxScore) {
                                         maxScore = score;
-                                        peak = (marker.timeRangeStartMillis || 0) / 1000;
+                                        peak = startSec;
                                     }
                                 }
                                 if (peak !== null && maxScore > 0.1) {
-                                    return peak;
+                                    return { peak: peak, markers: list };
                                 }
                             }
                         }
@@ -92,14 +95,15 @@ public enum YouTubeHighlightManager {
                 postBridge({ event: 'bestPartReset' });
 
                 // 1. ALWAYS check YouTube's native Most Replayed Heatmap peak first
-                var peak = extractHeatmapPeak();
-                if (peak !== null && peak > 1.0) {
-                    bestPartTime = peak;
+                var heat = extractHeatmapData();
+                if (heat && heat.peak > 1.0) {
+                    bestPartTime = heat.peak;
                     postBridge({
                         event: 'bestPartFound',
-                        time: peak,
-                        formattedTime: formatTimestamp(peak),
-                        source: 'heatmap'
+                        time: heat.peak,
+                        formattedTime: formatTimestamp(heat.peak),
+                        source: 'heatmap',
+                        markers: heat.markers
                     });
                     return;
                 }
@@ -112,15 +116,16 @@ public enum YouTubeHighlightManager {
                         return;
                     }
                     attempts++;
-                    var p = extractHeatmapPeak();
-                    if (p !== null && p > 1.0) {
-                        bestPartTime = p;
+                    var h = extractHeatmapData();
+                    if (h && h.peak > 1.0) {
+                        bestPartTime = h.peak;
                         clearInterval(heatmapTimer);
                         postBridge({
                             event: 'bestPartFound',
-                            time: p,
-                            formattedTime: formatTimestamp(p),
-                            source: 'heatmap'
+                            time: h.peak,
+                            formattedTime: formatTimestamp(h.peak),
+                            source: 'heatmap',
+                            markers: h.markers
                         });
                         return;
                     }

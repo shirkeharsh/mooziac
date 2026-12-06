@@ -1134,4 +1134,47 @@ final class NativeLocalPlayerView: NSView, AVPictureInPictureControllerDelegate 
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
         return String(format: "%d:%02d", m, s)
     }
+
+    // MARK: - Smart Trimmer Support
+
+    func activeTrimContext() -> ActiveTrimContext? {
+        guard let url = currentURL else { return nil }
+        let dur = usingMPV ? mpvDuration : timelineSlider.maxValue
+        let key = TrimCutRecord.makeMediaKey(fileURL: url, title: titleLabel.stringValue)
+        return ActiveTrimContext(
+            mediaKey: key,
+            mediaKind: .localVideo,
+            title: titleLabel.stringValue.isEmpty ? url.deletingPathExtension().lastPathComponent : titleLabel.stringValue,
+            artist: "",
+            duration: max(0.0, dur),
+            sourceURL: url,
+            videoId: nil
+        )
+    }
+
+    func seekToTrimSeconds(_ seconds: Double) {
+        let clamped = max(0.0, seconds)
+        if usingMPV {
+            mpvLayer.seek(to: clamped)
+        } else {
+            player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    func currentTrimPlayheadTime() -> Double {
+        if usingMPV { return mpvTime }
+        let sec = CMTimeGetSeconds(player.currentTime())
+        return sec.isFinite ? sec : 0.0
+    }
+
+    func setTrimmerPlaybackPaused(_ paused: Bool) {
+        if usingMPV {
+            mpvLayer.setPaused(paused)
+        } else if paused {
+            player.pause()
+        } else {
+            player.play()
+            player.rate = playbackRate
+        }
+    }
 }

@@ -138,8 +138,8 @@ public final class KeyboardShortcutHandler {
 
         // Command shortcuts
         if isCmd {
-            // The native browse screen has no video, so video-only shortcuts stay out of the way
-            if MainVideoWindowController.shared.isNativeBrowseVisible, [2, 8, 124, 123].contains(event.keyCode) {
+            // The native browse screen and local video player handle their own controls without web video shortcuts
+            if (MainVideoWindowController.shared.isNativeBrowseVisible || MainVideoWindowController.shared.isLocalPlayerVisible), [2, 8, 124, 123].contains(event.keyCode) {
                 return false
             }
             switch event.keyCode {
@@ -191,8 +191,8 @@ public final class KeyboardShortcutHandler {
             }
         }
 
-        // Plain keys (Space, K, arrows...) would control a hidden player on the native browse screen
-        if MainVideoWindowController.shared.isNativeBrowseVisible { return false }
+        // Plain keys (Space, K, arrows...) would control a hidden web player on native browse or conflict with local player
+        if MainVideoWindowController.shared.isNativeBrowseVisible || MainVideoWindowController.shared.isLocalPlayerVisible { return false }
 
         // Shift shortcuts (without Cmd)
         if isShift && !isCmd {

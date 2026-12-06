@@ -305,6 +305,10 @@ extension StatusItemManager {
         openMusicItem.target = self
         menu.addItem(openMusicItem)
 
+        let openYouTubeItem = NSMenuItem(title: "Open YouTube", action: #selector(openYouTubeFromMenu), keyEquivalent: "y")
+        openYouTubeItem.target = self
+        menu.addItem(openYouTubeItem)
+
         let pinRes = makeCapsuleToggleMenuItem(
             title: "Pin Player on Top",
             isOn: isPinnedOnTop,

@@ -51,6 +51,15 @@ public enum YouTubeSponsorBlock {
                                     UUID: item.UUID
                                 };
                             });
+                            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.youtubeBridge) {
+                                window.webkit.messageHandlers.youtubeBridge.postMessage({
+                                    event: 'sponsorSegmentsLoaded',
+                                    videoId: videoId,
+                                    segments: segments.map(function(s) {
+                                        return { start: s.start, end: s.end, category: s.category };
+                                    })
+                                });
+                            }
                         }
                     })
                     .catch(function(err) {

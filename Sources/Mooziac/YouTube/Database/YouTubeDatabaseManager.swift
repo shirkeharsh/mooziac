@@ -241,6 +241,7 @@ public final class YouTubeDatabaseManager {
         }
 
         consolidateSingleAccountSchemaIfNeeded()
+        executeRaw(sql: TrimCutSQLiteStore.createTableSQL(tableName: "video_cuts"))
     }
 
     private func columnExists(table: String, column: String) -> Bool {
@@ -760,5 +761,40 @@ public final class YouTubeDatabaseManager {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Self.playlistsDidChangeNotification, object: nil)
         }
+    }
+
+    // MARK: - Smart Trimmer Video Cuts
+    @discardableResult
+    public func upsertVideoCut(_ cut: TrimCutRecord) -> Bool {
+        var success = false
+        dbQueue.sync {
+            success = TrimCutSQLiteStore.upsert(cut, into: db, tableName: "video_cuts")
+        }
+        return success
+    }
+
+    public func fetchVideoCut(mediaKey: String) -> TrimCutRecord? {
+        var result: TrimCutRecord?
+        dbQueue.sync {
+            result = TrimCutSQLiteStore.fetch(mediaKey: mediaKey, from: db, tableName: "video_cuts")
+        }
+        return result
+    }
+
+    public func fetchAllVideoCuts() -> [TrimCutRecord] {
+        var results: [TrimCutRecord] = []
+        dbQueue.sync {
+            results = TrimCutSQLiteStore.fetchAll(from: db, tableName: "video_cuts")
+        }
+        return results
+    }
+
+    @discardableResult
+    public func deleteVideoCut(mediaKey: String) -> Bool {
+        var success = false
+        dbQueue.sync {
+            success = TrimCutSQLiteStore.delete(mediaKey: mediaKey, from: db, tableName: "video_cuts")
+        }
+        return success
     }
 }

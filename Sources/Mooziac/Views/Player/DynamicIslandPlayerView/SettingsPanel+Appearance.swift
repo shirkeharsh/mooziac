@@ -424,11 +424,13 @@ extension DynamicIslandPlayerView {
         gestureMappingSectionLabel?.textColor = tone.primaryText
 
         let utilityMuted = tone.secondaryText.withAlphaComponent(0.6)
-        settingsVersionLabel?.textColor = utilityMuted
-        settingsRateButton?.normalColor = utilityMuted
-        settingsRateButton?.hoverColor = tone.primaryText
-        settingsSupportButton?.normalColor = utilityMuted
-        settingsSupportButton?.hoverColor = tone.primaryText
+        for label in [settingsVersionLabel, loungeVersionLabel].compactMap({ $0 }) {
+            label.textColor = utilityMuted
+        }
+        for btn in [settingsRateButton, settingsSupportButton, loungeRateButton, loungeSupportButton].compactMap({ $0 }) {
+            btn.normalColor = utilityMuted
+            btn.hoverColor = tone.primaryText
+        }
 
         playlistSearchField?.applyPlaylistContainerStyle(tone: tone)
         playlistSearchField?.layer?.shadowOpacity = (tone == .light) ? 0.04 : 0.22
@@ -438,15 +440,7 @@ extension DynamicIslandPlayerView {
         libraryNavContainer.layer?.borderWidth = 0
         libraryNavContainer.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let isDark = (PlayerDesign.current == .darkMode || tone == .dark)
-        let cyan: NSColor
-        if isGlass {
-            cyan = NSColor.lightThemeSelector
-        } else if isDark {
-            cyan = NSColor.darkThemeSelector
-        } else {
-            cyan = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
-        }
+        let cyan = settingsAccentColor(tone: tone)
         for btn in libraryNavButtons {
             btn.refresh(tone: tone, isGlass: isGlass, cyan: cyan)
         }
@@ -463,6 +457,7 @@ extension DynamicIslandPlayerView {
         historyPlayAllButton.contentTintColor = cyan
         historyShuffleButton.contentTintColor = cyan
 
+        upNextJamButton.contentTintColor = cyan
         upNextSaveButton.contentTintColor = cyan
         upNextRadioButton.contentTintColor = cyan
 

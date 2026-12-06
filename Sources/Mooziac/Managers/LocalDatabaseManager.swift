@@ -403,6 +403,10 @@ public final class LocalDatabaseManager {
         if userVersion < 8 {
             migrateToSingleAccountV8()
         }
+
+        if userVersion < 9 {
+            migrateToV9()
+        }
     }
 
     private func columnExists(table: String, column: String) -> Bool {
@@ -612,6 +616,12 @@ public final class LocalDatabaseManager {
 
         setUserVersion(8)
         Log.database.info("Schema migrated to v8 (clean single-account library)")
+    }
+
+    private func migrateToV9() {
+        executeRaw(sql: TrimCutSQLiteStore.createTableSQL(tableName: "track_cuts"))
+        setUserVersion(9)
+        Log.database.info("Schema migrated to v9 (track_cuts for Smart Trimmer)")
     }
 
     private func getUserVersion() -> Int32 {
@@ -1850,6 +1860,41 @@ public final class LocalDatabaseManager {
         var success = false
         dbQueue.sync {
             success = executeRaw(sql: "DELETE FROM listening_history;")
+        }
+        return success
+    }
+
+    // MARK: - Smart Trimmer Cuts
+    @discardableResult
+    public func upsertTrackCut(_ cut: TrimCutRecord) -> Bool {
+        var success = false
+        dbQueue.sync {
+            success = TrimCutSQLiteStore.upsert(cut, into: db, tableName: "track_cuts")
+        }
+        return success
+    }
+
+    public func fetchTrackCut(mediaKey: String) -> TrimCutRecord? {
+        var result: TrimCutRecord?
+        dbQueue.sync {
+            result = TrimCutSQLiteStore.fetch(mediaKey: mediaKey, from: db, tableName: "track_cuts")
+        }
+        return result
+    }
+
+    public func fetchAllTrackCuts() -> [TrimCutRecord] {
+        var results: [TrimCutRecord] = []
+        dbQueue.sync {
+            results = TrimCutSQLiteStore.fetchAll(from: db, tableName: "track_cuts")
+        }
+        return results
+    }
+
+    @discardableResult
+    public func deleteTrackCut(mediaKey: String) -> Bool {
+        var success = false
+        dbQueue.sync {
+            success = TrimCutSQLiteStore.delete(mediaKey: mediaKey, from: db, tableName: "track_cuts")
         }
         return success
     }

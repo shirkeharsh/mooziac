@@ -10,6 +10,7 @@ dev_server.js
 www/
 functions/
 mooziac-site/
+mooziac-jam-worker/
 
 # OS cruft
 .DS_Store

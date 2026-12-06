@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import WebKit
 import MediaPlayer
 
@@ -40,6 +41,14 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
     var isWebTextFieldFocused: Bool = false
 
     public func playOfflineTrack(_ track: LocalTrack, in queue: [LocalTrack] = []) {
+        if ListenTogetherManager.shared.isInRoom && NetworkMonitor.shared.isReachable {
+            ListenTogetherManager.shared.playAndPublishLocalTrackInRoom(track, fallbackQueue: queue)
+            return
+        }
+        playOfflineTrackDirect(track, in: queue)
+    }
+
+    public func playOfflineTrackDirect(_ track: LocalTrack, in queue: [LocalTrack] = []) {
         engineMode = .offline
         // Pause online WebKit playback cleanly and immediately
         evaluateJS("""
@@ -62,6 +71,95 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
             engineMode = .online
             NotificationCenter.default.post(name: NSNotification.Name("Mooziac_EngineModeChanged"), object: nil, userInfo: ["mode": engineMode.rawValue])
         }
+    }
+
+    /// Loads and starts playing a YouTube Music video by ID for Listen Together or remote sync.
+    public func playOnlineVideoId(_ videoId: String, title: String = "", artist: String = "", artworkUrl: String = "", autoplay: Bool = true) {
+        guard !videoId.isEmpty else { return }
+        switchToOnlineMode()
+        PlaylistManager.shared.clearActiveContext()
+
+        var next = currentState
+        if !title.isEmpty { next.title = title }
+        if !artist.isEmpty { next.artist = artist }
+        if !artworkUrl.isEmpty { next.artworkUrl = artworkUrl }
+        next.videoId = videoId
+        next.trackID = videoId
+        next.engineMode = .online
+        next.isPlaying = autoplay
+        next.currentTime = 0
+        next.hostTimestamp = CACurrentMediaTime()
+        currentState = next
+        currentVideoId = videoId
+        notifyObservers(next)
+
+        PlaylistManager.shared.playOnlineVideo(videoId: videoId)
+        if !autoplay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+                self?.setRemotePlayState(isPlaying: false)
+            }
+        }
+    }
+
+    public func setRemotePlayState(isPlaying: Bool) {
+        if isPlaying {
+            play()
+        } else {
+            pause()
+        }
+    }
+
+    public func seekRemote(to seconds: Double) {
+        seek(to: seconds)
+    }
+
+    public func playEphemeralDroppedFile(url: URL) {
+        let ephemeralID = "DROP_\(url.path)"
+        let initialTrack = LocalLibraryManager.shared.makeLocalTrack(
+            forFileAt: url,
+            fallbackID: ephemeralID
+        )
+        NativeAudioPlayer.shared.playEphemeralTrack(initialTrack)
+
+        // Enrich title, artist, album, and duration asynchronously from embedded audio tags
+        Task.detached(priority: .userInitiated) {
+            let asset = AVURLAsset(url: url)
+            let durationCM = (try? await asset.load(.duration)) ?? .zero
+            let durationSec = CMTimeGetSeconds(durationCM)
+            let safeDuration = (durationSec.isFinite && durationSec > 0) ? durationSec : 0.0
+            let metadata = (try? await asset.load(.commonMetadata)) ?? []
+
+            var parsedTitle = ""
+            var parsedArtist = ""
+            var parsedAlbum = ""
+            for item in metadata {
+                guard let key = item.commonKey else { continue }
+                let str = (try? await item.load(.stringValue))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !str.isEmpty else { continue }
+                switch key {
+                case .commonKeyTitle: parsedTitle = str
+                case .commonKeyArtist: parsedArtist = str
+                case .commonKeyAlbumName: parsedAlbum = str
+                default: break
+                }
+            }
+
+            DispatchQueue.main.async {
+                NativeAudioPlayer.shared.updateEphemeralTrackMetadata(
+                    id: ephemeralID,
+                    title: parsedTitle,
+                    artist: parsedArtist,
+                    album: parsedAlbum,
+                    duration: safeDuration
+                )
+            }
+        }
+    }
+
+    public func restoreOnlineStatePaused() {
+        engineMode = .online
+        NotificationCenter.default.post(name: NSNotification.Name("Mooziac_EngineModeChanged"), object: nil, userInfo: ["mode": engineMode.rawValue])
+        evaluateJS("if (typeof updateNowPlaying === 'function') { updateNowPlaying(true); }")
     }
 
     override init() {

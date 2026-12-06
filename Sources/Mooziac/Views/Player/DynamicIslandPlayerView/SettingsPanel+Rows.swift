@@ -11,13 +11,10 @@ class SettingsFlippedClipView: NSClipView {
 
 // MARK: - Color & Playing State Helpers
 func settingsAccentColor(tone: SettingsTone) -> NSColor {
-    if PlayerDesign.current == .glassMode {
+    if tone == .light || PlayerDesign.current == .glassMode {
         return NSColor.lightThemeSelector
     }
-    if tone == .dark || PlayerDesign.current == .darkMode {
-        return NSColor.darkThemeSelector
-    }
-    return NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
+    return NSColor.darkThemeSelector
 }
 
 func rowPlayIconColor(tone: SettingsTone) -> NSColor {

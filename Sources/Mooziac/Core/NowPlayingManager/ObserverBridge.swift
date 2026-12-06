@@ -483,6 +483,8 @@ extension NowPlayingManager {
                         playbackRate: playbackRate,
                         pageUrl: window.location.href,
                         videoId: cachedVideoId || "",
+                        playerTitle: livePlayerTitle || "",
+                        playerVideoId: livePlayerVideoId || "",
                         trackID: (cachedVideoId && cachedVideoId.length > 0) ? cachedVideoId : ((cachedTitle || "") + "_" + (cachedArtist || "")),
                         isLiked: currentIsLiked,
                         isShuffle: cachedShuffle,
@@ -688,6 +690,7 @@ extension NowPlayingManager {
                         video.addEventListener('playing', function() {
                             window.__mooziacAutoplayPending = false;
                             window.__mooziacAutoplayAttempts = 0;
+                            lastReportedErrorKey = "";
                         });
                         video.addEventListener('canplay', function() {
                             // Give natural browser autoplay 250ms to begin smoothly before checking if a recovery nudge is needed
@@ -737,6 +740,58 @@ extension NowPlayingManager {
                                 updateNowPlaying(true);
                             }
                         });
+                    }
+                    if (playerApi && typeof playerApi.addEventListener === 'function' && !playerApi.__mooziacErrorHooked) {
+                        playerApi.__mooziacErrorHooked = true;
+                        playerApi.addEventListener('onError', function(code) {
+                            reportPlaybackError(code, 'onError', '');
+                        });
+                    }
+                } catch(e) {}
+            }
+
+            var lastReportedErrorKey = "";
+            function reportPlaybackError(code, reasonText, vidHint) {
+                var vid = vidHint || "";
+                if (!vid) {
+                    try {
+                        var p = document.getElementById('movie_player') || (document.querySelector('ytmusic-player') && document.querySelector('ytmusic-player').playerApi);
+                        if (p && typeof p.getVideoData === 'function') {
+                            var vd = p.getVideoData();
+                            if (vd && vd.video_id) vid = vd.video_id;
+                        }
+                    } catch(e) {}
+                }
+                if (!vid) {
+                    try {
+                        var m = window.location.href.match(/[?&]v=([^&]+)/);
+                        if (m && m[1]) vid = m[1];
+                    } catch(e) {}
+                }
+                if (!vid) vid = cachedVideoId || "";
+                var key = vid + "|" + String(code || 0);
+                if (!vid || key === lastReportedErrorKey) return;
+                lastReportedErrorKey = key;
+                try {
+                    window.webkit.messageHandlers.nowPlayingHandler.postMessage({
+                        event: 'playbackError',
+                        code: Number(code) || 0,
+                        videoId: vid,
+                        reason: reasonText || ''
+                    });
+                } catch(e) {}
+            }
+
+            function checkPlayerErrorUI() {
+                try {
+                    var errEl = document.querySelector('#movie_player.ytp-error .ytp-error-content-wrap-reason') ||
+                                document.querySelector('ytmusic-player yt-player-error-message-renderer #reason') ||
+                                document.querySelector('yt-player-error-message-renderer .reason');
+                    if (errEl && errEl.offsetParent !== null) {
+                        var txt = (errEl.innerText || errEl.textContent || '').trim();
+                        if (txt.length > 0) {
+                            reportPlaybackError(150, txt, '');
+                        }
                     }
                 } catch(e) {}
             }
@@ -814,7 +869,8 @@ extension NowPlayingManager {
 
             setInterval(function() {
                 bindVideoEvents();
-            }, 4000);
+                checkPlayerErrorUI();
+            }, 2500);
             setInterval(bypassAdsAndPopups, 250);
             setInterval(dismissPromoDialogs, 3500);
         })();
@@ -864,6 +920,13 @@ extension NowPlayingManager {
             return
         }
 
+        // Listen Together shared room queue takes precedence when connected
+        if ListenTogetherManager.shared.isInRoom {
+            if ListenTogetherManager.shared.skipToNextInRoom() {
+                return
+            }
+        }
+
         // Search additions are consumed before playlist continuation or YouTube autoplay.
         if PlaylistManager.shared.playNextSearchQueuedTrack() {
             return
@@ -909,6 +972,14 @@ extension NowPlayingManager {
             return
         }
 
+        if let event = dict["event"] as? String, event == "playbackError" {
+            let errVid = (dict["videoId"] as? String) ?? ""
+            let errCode = (dict["code"] as? Int) ?? 0
+            let reason = (dict["reason"] as? String) ?? ""
+            ListenTogetherManager.shared.handlePlaybackFailure(videoId: errVid, code: errCode, reason: reason)
+            return
+        }
+
         let isAd = (dict["isAd"] as? Bool) ?? false
         let isPlaying = (dict["isPlaying"] as? Bool) ?? false
         let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -931,6 +1002,7 @@ extension NowPlayingManager {
         }
 
         if isAd {
+            ListenTogetherManager.shared.handleAdStateTransition(isAd: true)
             // An ad is playing: update time and play status so background keepalive runs,
             // but keep the current track metadata and do NOT notify trackChanged or fetch lyrics.
             var adState = currentState
@@ -949,6 +1021,7 @@ extension NowPlayingManager {
         if engineMode == .offline {
             if isPlaying && !title.isEmpty && title != "Not Playing" {
                 Log.playback.info("WebKit started playing '\(title)' while offline player was active. Pausing offline player and switching to online mode")
+                NativeAudioPlayer.shared.clearEphemeralState()
                 NativeAudioPlayer.shared.pause()
                 engineMode = .online
                 NotificationCenter.default.post(name: NSNotification.Name("Mooziac_EngineModeChanged"), object: nil, userInfo: ["mode": engineMode.rawValue])
@@ -1127,6 +1200,7 @@ extension NowPlayingManager {
         )
         
         currentState = newState
+        ListenTogetherManager.shared.handleAdStateTransition(isAd: false)
         domHealthMonitor.recordSuccessfulUpdate()
         
         if !title.isEmpty && title != "Not Playing" {
@@ -1158,6 +1232,10 @@ extension NowPlayingManager {
                 
                 // Trigger native macOS track change notification
                 notificationManager.notifyTrackChange(title: title, artist: artist, artworkUrl: artworkUrl)
+
+                if !resolvedVid.isEmpty {
+                    ListenTogetherManager.shared.handleOnlineTrackLoaded(videoId: resolvedVid)
+                }
             } else if isPlaying && currentTime > 1.0 {
                 // Throttle time updates to every 5 seconds to minimize disk operations
                 if abs(currentTime - UserDefaults.standard.double(forKey: "YTM_lastTime")) >= 5.0 {
@@ -1175,10 +1253,42 @@ extension NowPlayingManager {
                     duration: duration
                 )
             }
+
+            if !resolvedVid.isEmpty && ListenTogetherManager.shared.shouldPublishTrackForRoom(videoId: resolvedVid) {
+                let playerTitle = (dict["playerTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let playerVideoId = (dict["playerVideoId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let normDom = title.lowercased()
+                let normPlayer = playerTitle.lowercased()
+                let titleConsistent = normPlayer.isEmpty || normDom == normPlayer || normDom.contains(normPlayer) || normPlayer.contains(normDom)
+                let videoConsistent = playerVideoId.isEmpty || playerVideoId == resolvedVid
+                if titleConsistent && videoConsistent {
+                    let isSkipTransition = (now - lastOptimisticSkipTime) < 3.0
+                    ListenTogetherManager.shared.publishLocalTrackChange(
+                        videoId: resolvedVid,
+                        title: title,
+                        artist: artist,
+                        artworkUrl: artworkUrl,
+                        duration: duration,
+                        positionSec: currentTime,
+                        isPlaying: isPlaying || isSkipTransition
+                    )
+                }
+            }
         }
         
         let isPlayingChanged = (lastIsPlayingState != isPlaying)
         lastIsPlayingState = isPlaying
+
+        if isPlayingChanged && !trackChanged && ListenTogetherManager.shared.isInRoom && !ListenTogetherManager.shared.isSuppressingOutbound {
+            let inSkipOrLoadTransientPause = !isPlaying && ((now - lastOptimisticSkipTime) < 2.2 || (now - lastTrackChangeTime) < 1.8)
+            if !inSkipOrLoadTransientPause && ListenTogetherManager.shared.roomState?.isPlaying != isPlaying {
+                if isPlaying {
+                    ListenTogetherManager.shared.publishPlay(at: currentTime)
+                } else {
+                    ListenTogetherManager.shared.publishPause(at: currentTime)
+                }
+            }
+        }
         
         if trackChanged || isPlayingChanged {
             updateSystemNowPlayingInfo(newState)

@@ -292,7 +292,15 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    private var suggestionsQuery: String = ""
+    var isSearchFieldFocused: Bool { searchField.currentEditor() != nil }
+
     func setQuery(_ text: String) {
+        suggestWorkItem?.cancel()
+        suggestTask?.cancel()
+        if searchField.stringValue != text {
+            suggestions = []
+        }
         searchField.stringValue = text
         hideSuggestions()
     }
@@ -315,17 +323,41 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        guard let host = superview, suggestionsView.superview !== host else { return }
+        mountSuggestionsViewIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        mountSuggestionsViewIfNeeded()
+    }
+
+    private func mountSuggestionsViewIfNeeded() {
+        // Mount in window.contentView when available so suggestions float above both
+        // NativeShellView (browse/local player) and the sibling YouTubeWebView.
+        guard let targetHost = window?.contentView ?? superview else { return }
+        if suggestionsView.superview === targetHost {
+            bringSuggestionsToFront()
+            return
+        }
+        suggestionsView.removeFromSuperview()
         suggestionsView.translatesAutoresizingMaskIntoConstraints = false
         suggestionsView.isHidden = true
         suggestionsView.wantsLayer = true
         suggestionsView.layer?.zPosition = 999
         suggestionsView.onSelect = { [weak self] query in
-            self?.searchField.stringValue = query
-            self?.hideSuggestions()
-            self?.onSearch?(query)
+            guard let self else { return }
+            self.suggestWorkItem?.cancel()
+            self.suggestTask?.cancel()
+            self.searchField.stringValue = query
+            self.hideSuggestions()
+            self.window?.makeFirstResponder(self.superview)
+            self.onSearch?(query)
         }
-        host.addSubview(suggestionsView)
+        if let header = targetHost.subviews.first(where: { $0 is MooziacHeaderBarView }) {
+            targetHost.addSubview(suggestionsView, positioned: .below, relativeTo: header)
+        } else {
+            targetHost.addSubview(suggestionsView)
+        }
         NSLayoutConstraint.activate([
             suggestionsView.topAnchor.constraint(equalTo: pill.bottomAnchor, constant: 8),
             suggestionsView.leadingAnchor.constraint(equalTo: pill.leadingAnchor),
@@ -333,11 +365,35 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
         ])
     }
 
+    private func bringSuggestionsToFront() {
+        guard let host = suggestionsView.superview else { return }
+        // Keep suggestions above NativeShellView and YouTubeWebView, below MooziacHeaderBarView.
+        host.sortSubviews({ viewA, viewB, ctx in
+            let suggestions = Unmanaged<NSView>.fromOpaque(ctx!).takeUnretainedValue()
+            let aIsHeader = viewA is MooziacHeaderBarView
+            let bIsHeader = viewB is MooziacHeaderBarView
+            if aIsHeader != bIsHeader { return aIsHeader ? .orderedDescending : .orderedAscending }
+            if viewA === suggestions { return .orderedDescending }
+            if viewB === suggestions { return .orderedAscending }
+            return .orderedSame
+        }, context: Unmanaged.passUnretained(suggestionsView).toOpaque())
+    }
+
+    private func showSuggestions() {
+        mountSuggestionsViewIfNeeded()
+        guard !isHidden, window != nil else { return }
+        bringSuggestionsToFront()
+        suggestionsView.isHidden = false
+    }
+
     func controlTextDidBeginEditing(_ obj: Notification) {
         (obj.userInfo?["NSFieldEditor"] as? NSTextView)?.insertionPointColor = .white
         let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty && !suggestions.isEmpty {
-            suggestionsView.isHidden = false
+        guard !q.isEmpty else { return }
+        if !suggestions.isEmpty && suggestionsQuery == q {
+            showSuggestions()
+        } else {
+            fetchSuggestions(for: q)
         }
     }
 
@@ -347,6 +403,8 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
         suggestTask?.cancel()
         selectedSuggestionIndex = -1
         guard !query.isEmpty else {
+            suggestions = []
+            suggestionsQuery = ""
             hideSuggestions()
             return
         }
@@ -359,14 +417,15 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ obj: Notification) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.hideSuggestions()
+            guard let self, self.searchField.currentEditor() == nil else { return }
+            self.hideSuggestions()
         }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.moveDown(_:)) {
             guard !suggestions.isEmpty else { return false }
-            suggestionsView.isHidden = false
+            showSuggestions()
             selectedSuggestionIndex = min(suggestions.count - 1, selectedSuggestionIndex + 1)
             suggestionsView.setHighlighted(index: selectedSuggestionIndex)
             return true
@@ -387,8 +446,11 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             if selectedSuggestionIndex >= 0 && selectedSuggestionIndex < suggestions.count {
                 let picked = suggestions[selectedSuggestionIndex]
+                suggestWorkItem?.cancel()
+                suggestTask?.cancel()
                 searchField.stringValue = picked
                 hideSuggestions()
+                window?.makeFirstResponder(superview)
                 onSearch?(picked)
                 return true
             }
@@ -404,6 +466,8 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
         comps?.queryItems = [
             URLQueryItem(name: "client", value: "firefox"),
             URLQueryItem(name: "ds", value: "yt"),
+            URLQueryItem(name: "ie", value: "utf-8"),
+            URLQueryItem(name: "oe", value: "utf-8"),
             URLQueryItem(name: "q", value: query)
         ]
         guard let url = comps?.url else { return }
@@ -414,23 +478,28 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
                   let list = arr[1] as? [String] else { return }
             let trimmed = Array(list.prefix(8))
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.isHidden, self.window != nil,
+                      self.searchField.currentEditor() != nil else { return }
                 let current = self.searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !current.isEmpty else { self.hideSuggestions(); return }
+                guard !current.isEmpty, current == query else {
+                    if current.isEmpty { self.hideSuggestions() }
+                    return
+                }
                 self.suggestions = trimmed
+                self.suggestionsQuery = query
                 self.selectedSuggestionIndex = -1
                 if trimmed.isEmpty {
                     self.hideSuggestions()
                 } else {
                     self.suggestionsView.configure(items: trimmed)
-                    self.suggestionsView.isHidden = false
+                    self.showSuggestions()
                 }
             }
         }
         suggestTask?.resume()
     }
 
-    private func hideSuggestions() {
+    func hideSuggestions() {
         suggestionsView.isHidden = true
         selectedSuggestionIndex = -1
     }
@@ -439,9 +508,12 @@ final class NativeTopBarView: NSView, NSTextFieldDelegate {
     @objc private func avatarTapped() { onAvatarTap?(avatar) }
 
     @objc private func submitTapped() {
+        suggestWorkItem?.cancel()
+        suggestTask?.cancel()
         hideSuggestions()
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
+        window?.makeFirstResponder(superview)
         onSearch?(query)
     }
 }

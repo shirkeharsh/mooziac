@@ -1041,6 +1041,10 @@ public final class PlaylistManager: NSObject {
     }
 
     public func playNext(item: PlaylistItemRecord) {
+        if ListenTogetherManager.shared.isInRoom {
+            enqueueItemInListenTogether(item, playNext: true)
+            return
+        }
         if var ctx = activeContext {
             // If item is already in queue after currentIndex, remove it so it moves to next
             let currentID = (ctx.currentIndex >= 0 && ctx.currentIndex < ctx.items.count) ? ctx.items[ctx.currentIndex].id : ""
@@ -1062,6 +1066,10 @@ public final class PlaylistManager: NSObject {
     }
 
     public func addToQueue(item: PlaylistItemRecord) {
+        if ListenTogetherManager.shared.isInRoom {
+            enqueueItemInListenTogether(item, playNext: false)
+            return
+        }
         if var ctx = activeContext {
             ctx.items.append(item)
             rebuildLocalQueue(for: &ctx)
@@ -1079,6 +1087,20 @@ public final class PlaylistManager: NSObject {
             }
         case .unavailable:
             break
+        }
+    }
+
+    private func enqueueItemInListenTogether(_ item: PlaylistItemRecord, playNext: Bool) {
+        let candidateVid = item.ytVideoId ?? ((item.refType == "yt" || item.refType == "online") ? item.refID : nil)
+        Task { @MainActor in
+            if let track = await ListenTogetherManager.shared.resolveTrackForRoom(
+                title: item.title,
+                artist: item.artist,
+                videoId: candidateVid,
+                artworkUrl: item.artworkUrl
+            ) {
+                ListenTogetherManager.shared.enqueueTrack(track, playNext: playNext)
+            }
         }
     }
 

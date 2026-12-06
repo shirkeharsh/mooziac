@@ -3,7 +3,7 @@ import AppKit
 extension DynamicIslandPlayerView {
 
 
-    private func selectLibraryTab(_ tab: LibraryTab) {
+    func selectLibraryTab(_ tab: LibraryTab) {
         guard tab != activeLibraryTab else { return }
         activeLibraryTab = tab
         isPlaylistSearchActive = true
@@ -27,6 +27,68 @@ extension DynamicIslandPlayerView {
         selectLibraryTab(sender.libraryTab)
     }
 
+    @objc func handleHistorySubTabTapped(_ sender: NSButton) {
+        let next: HistorySubTab = (sender.tag == HistorySubTab.downloads.rawValue) ? .downloads : .history
+        guard next != activeHistorySubTab else { return }
+        activeHistorySubTab = next
+        resetPlaylistSectionChrome()
+        refreshPlaylistsSection(filterQuery: playlistSearchField?.stringValue ?? "")
+    }
+
+    func makeHistoryDownloadsSwitcherRow(tone: SettingsTone) -> NSView {
+        let accent = settingsAccentColor(tone: tone)
+        let bar = NSView()
+        bar.identifier = NSUserInterfaceItemIdentifier("history-subtab-switcher")
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.wantsLayer = true
+        bar.layer?.cornerRadius = 10
+        bar.layer?.backgroundColor = (tone == .light ? NSColor.black.withAlphaComponent(0.05) : NSColor.white.withAlphaComponent(0.06)).cgColor
+
+        func makePill(title: String, tag: HistorySubTab) -> NSButton {
+            let selected = (activeHistorySubTab == tag)
+            let btn = NSButton(title: title, target: self, action: #selector(handleHistorySubTabTapped(_:)))
+            btn.tag = tag.rawValue
+            btn.bezelStyle = .inline
+            btn.isBordered = false
+            btn.wantsLayer = true
+            let font = NSFont.systemFont(ofSize: 11, weight: selected ? .semibold : .medium)
+            let fg: NSColor = selected ? (tone == .light ? .white : .black) : tone.secondaryText
+            btn.font = font
+            btn.contentTintColor = fg
+            btn.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .foregroundColor: fg,
+                    .font: font
+                ]
+            )
+            btn.layer?.cornerRadius = 8
+            btn.layer?.backgroundColor = selected ? accent.cgColor : NSColor.clear.cgColor
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            return btn
+        }
+
+        let histBtn = makePill(title: "History", tag: .history)
+        let dlBtn = makePill(title: "Downloads", tag: .downloads)
+        let stack = NSStackView(views: [histBtn, dlBtn])
+        stack.orientation = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            bar.heightAnchor.constraint(equalToConstant: 32),
+            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 3),
+            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -3),
+            stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 3),
+            stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -3),
+            histBtn.heightAnchor.constraint(equalToConstant: 26),
+            dlBtn.heightAnchor.constraint(equalToConstant: 26)
+        ])
+        return bar
+    }
+
     func resetPlaylistSectionChrome() {
         if let playlist = playlistDetailMode {
             playlistSectionLabel.isHidden = false
@@ -41,12 +103,15 @@ extension DynamicIslandPlayerView {
             playlistBulkDeleteButton.isHidden = true
             playlistSelectionDoneButton.isHidden = true
             playlistActionRowStack?.isHidden = false
+            playlistDedicatedActionRow?.isHidden = false
+            loungePinnedHeaderStack.isHidden = true
             downloadsPlayAllButton.isHidden = true
             downloadsShuffleButton.isHidden = true
             likedPlayAllButton.isHidden = true
             likedShuffleButton.isHidden = true
             historyPlayAllButton.isHidden = true
             historyShuffleButton.isHidden = true
+            upNextJamButton.isHidden = true
             upNextSaveButton.isHidden = true
             upNextRadioButton.isHidden = true
 
@@ -93,6 +158,8 @@ extension DynamicIslandPlayerView {
             playlistDetailAddButton.isHidden = true
             playlistDetailExportButton.isHidden = true
             playlistActionRowStack?.isHidden = false
+            playlistDedicatedActionRow?.isHidden = false
+            loungePinnedHeaderStack.isHidden = true
 
             switch activeLibraryTab {
             case .playlists:
@@ -127,36 +194,21 @@ extension DynamicIslandPlayerView {
                     search.placeholderString = "Search liked songs..."
                 }
 
-            case .downloads:
-                playlistDetailCreateButton.isHidden = true
-                playlistImportButton.isHidden = true
-                playlistSearchToggleButton.isHidden = false
-                playlistBulkDeleteButton.isHidden = true
-                playlistSelectionDoneButton.isHidden = true
-                downloadsPlayAllButton.isHidden = false
-                downloadsShuffleButton.isHidden = false
-                likedPlayAllButton.isHidden = true
-                likedShuffleButton.isHidden = true
-                historyPlayAllButton.isHidden = true
-                historyShuffleButton.isHidden = true
-                if let search = playlistSearchField {
-                    search.placeholderString = "Search downloaded tracks..."
-                }
-
             case .history:
+                let isDownloads = (activeHistorySubTab == .downloads)
                 playlistDetailCreateButton.isHidden = true
                 playlistImportButton.isHidden = true
                 playlistSearchToggleButton.isHidden = false
                 playlistBulkDeleteButton.isHidden = true
                 playlistSelectionDoneButton.isHidden = true
-                downloadsPlayAllButton.isHidden = true
-                downloadsShuffleButton.isHidden = true
+                downloadsPlayAllButton.isHidden = !isDownloads
+                downloadsShuffleButton.isHidden = !isDownloads
                 likedPlayAllButton.isHidden = true
                 likedShuffleButton.isHidden = true
-                historyPlayAllButton.isHidden = false
-                historyShuffleButton.isHidden = false
+                historyPlayAllButton.isHidden = isDownloads
+                historyShuffleButton.isHidden = isDownloads
                 if let search = playlistSearchField {
-                    search.placeholderString = "Search listening history..."
+                    search.placeholderString = isDownloads ? "Search downloaded tracks..." : "Search listening history..."
                 }
 
             case .upNext:
@@ -174,7 +226,27 @@ extension DynamicIslandPlayerView {
                 if let search = playlistSearchField {
                     search.placeholderString = "Search up next..."
                 }
+
+            case .listenAlong:
+                playlistDetailCreateButton.isHidden = true
+                playlistImportButton.isHidden = true
+                playlistSearchToggleButton.isHidden = true
+                playlistBulkDeleteButton.isHidden = true
+                playlistSelectionDoneButton.isHidden = true
+                downloadsPlayAllButton.isHidden = true
+                downloadsShuffleButton.isHidden = true
+                likedPlayAllButton.isHidden = true
+                likedShuffleButton.isHidden = true
+                historyPlayAllButton.isHidden = true
+                historyShuffleButton.isHidden = true
+                playlistActionRowStack?.isHidden = true
+                playlistDedicatedActionRow?.isHidden = true
+                loungePinnedHeaderStack.isHidden = false
             }
+            if activeLibraryTab != .listenAlong {
+                loungePinnedHeaderStack.isHidden = true
+            }
+            upNextJamButton.isHidden = true
             upNextSaveButton.isHidden = (activeLibraryTab != .upNext)
             upNextRadioButton.isHidden = (activeLibraryTab != .upNext)
 
@@ -184,10 +256,15 @@ extension DynamicIslandPlayerView {
         }
         updatePlaylistSearchToggleIcon()
         updatePlaylistCreateButtonIcon(isCreating: isPlaylistCreateOpen)
+        updateLoungeFooterBarState()
     }
 
     func applySearchCreateFieldState(animated: Bool) {
-        expandSearchField(animated: animated)
+        if activeLibraryTab == .listenAlong && playlistDetailMode == nil {
+            collapseSearchField(animated: false)
+        } else {
+            expandSearchField(animated: animated)
+        }
         collapseCreateField(animated: false)
     }
 
@@ -408,12 +485,13 @@ extension DynamicIslandPlayerView {
             librarySectionHeaderLabel.stringValue = trimmedQuery.isEmpty ? "YOUR PLAYLISTS" : "SEARCH RESULTS"
         case .likedSongs:
             librarySectionHeaderLabel.stringValue = trimmedQuery.isEmpty ? "LIKED SONGS" : "SEARCH RESULTS"
-        case .downloads:
-            librarySectionHeaderLabel.stringValue = trimmedQuery.isEmpty ? "DOWNLOADS" : "SEARCH RESULTS"
         case .history:
-            librarySectionHeaderLabel.stringValue = trimmedQuery.isEmpty ? "LISTENING HISTORY" : "SEARCH RESULTS"
+            let defaultTitle = (activeHistorySubTab == .downloads) ? "DOWNLOADS" : "LISTENING HISTORY"
+            librarySectionHeaderLabel.stringValue = trimmedQuery.isEmpty ? defaultTitle : "SEARCH RESULTS"
         case .upNext:
             librarySectionHeaderLabel.stringValue = upNextHeaderText(query: trimmedQuery)
+        case .listenAlong:
+            librarySectionHeaderLabel.stringValue = listenAlongHeaderText(query: trimmedQuery)
         }
 
         var builders: [() -> NSView] = []
@@ -452,44 +530,76 @@ extension DynamicIslandPlayerView {
                 }
             }
 
-        case .downloads:
-            var tracks = LocalLibraryManager.shared.allTracks
-            if !isLibrarySearchActive {
-                tracks = applyCustomOrder(tracks, storedOrder: storedOrder(for: downloadsOrderKey)) { $0.id }
-            }
-            let all = tracks
-            if !trimmedQuery.isEmpty {
-                tracks = tracks.filter { $0.title.lowercased().contains(trimmedQuery) || $0.artist.lowercased().contains(trimmedQuery) }
-            }
-            if tracks.isEmpty {
-                emptyText = trimmedQuery.isEmpty ? "No downloaded songs yet." : "No matching downloaded songs found"
-            } else {
-                itemIDs = tracks.map { "download-\($0.id)" }
-                builders = tracks.map { track in
-                    { [weak self] in self?.makeDownloadRow(track: track, allTracks: all, tone: tone) ?? NSView() }
-                }
-            }
-
         case .history:
-            var history = HistoryManager.shared.fetchHistory(limit: 100)
-            if !isLibrarySearchActive {
-                history = applyCustomOrder(history, storedOrder: storedOrder(for: historyOrderKey)) { $0.id }
-            }
-            if !trimmedQuery.isEmpty {
-                history = history.filter { $0.title.lowercased().contains(trimmedQuery) || $0.artist.lowercased().contains(trimmedQuery) }
-            }
-            if history.isEmpty {
-                emptyText = trimmedQuery.isEmpty ? "No listening history yet." : "No matching history found"
+            itemIDs.append("history-subtab-switcher")
+            builders.append { [weak self] in self?.makeHistoryDownloadsSwitcherRow(tone: tone) ?? NSView() }
+            if activeHistorySubTab == .downloads {
+                var tracks = LocalLibraryManager.shared.allTracks
+                if !isLibrarySearchActive {
+                    tracks = applyCustomOrder(tracks, storedOrder: storedOrder(for: downloadsOrderKey)) { $0.id }
+                }
+                let all = tracks
+                if !trimmedQuery.isEmpty {
+                    tracks = tracks.filter { $0.title.lowercased().contains(trimmedQuery) || $0.artist.lowercased().contains(trimmedQuery) }
+                }
+                if tracks.isEmpty {
+                    let msg = trimmedQuery.isEmpty ? "No downloaded songs yet." : "No matching downloaded songs found"
+                    itemIDs.append("history-empty-downloads")
+                    builders.append { [weak self] in
+                        _ = self
+                        let lbl = NSTextField(labelWithString: msg)
+                        lbl.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+                        lbl.textColor = tone.secondaryText
+                        lbl.isEditable = false
+                        lbl.isSelectable = false
+                        lbl.refusesFirstResponder = true
+                        return lbl
+                    }
+                } else {
+                    itemIDs.append(contentsOf: tracks.map { "download-\($0.id)" })
+                    builders.append(contentsOf: tracks.map { track in
+                        { [weak self] in self?.makeDownloadRow(track: track, allTracks: all, tone: tone) ?? NSView() }
+                    })
+                }
             } else {
-                itemIDs = history.map { "history-\($0.id)" }
-                builders = history.map { record in
-                    { [weak self] in self?.makeHistoryRow(record: record, tone: tone) ?? NSView() }
+                var history = HistoryManager.shared.fetchHistory(limit: 100)
+                if !isLibrarySearchActive {
+                    history = applyCustomOrder(history, storedOrder: storedOrder(for: historyOrderKey)) { $0.id }
+                }
+                if !trimmedQuery.isEmpty {
+                    history = history.filter { $0.title.lowercased().contains(trimmedQuery) || $0.artist.lowercased().contains(trimmedQuery) }
+                }
+                if history.isEmpty {
+                    let msg = trimmedQuery.isEmpty ? "No listening history yet." : "No matching history found"
+                    itemIDs.append("history-empty-history")
+                    builders.append { [weak self] in
+                        _ = self
+                        let lbl = NSTextField(labelWithString: msg)
+                        lbl.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+                        lbl.textColor = tone.secondaryText
+                        lbl.isEditable = false
+                        lbl.isSelectable = false
+                        lbl.refusesFirstResponder = true
+                        return lbl
+                    }
+                } else {
+                    itemIDs.append(contentsOf: history.map { "history-\($0.id)" })
+                    builders.append(contentsOf: history.map { record in
+                        { [weak self] in self?.makeHistoryRow(record: record, tone: tone) ?? NSView() }
+                    })
                 }
             }
 
         case .upNext:
             ensureUpNextLive()
             let built = upNextRowBuilders(query: trimmedQuery, tone: tone)
+            builders = built.builders
+            itemIDs = built.ids
+            emptyText = built.empty
+
+        case .listenAlong:
+            rebuildLoungePinnedHeader(tone: tone)
+            let built = listenAlongRowBuilders(query: trimmedQuery, tone: tone)
             builders = built.builders
             itemIDs = built.ids
             emptyText = built.empty
@@ -518,6 +628,18 @@ extension DynamicIslandPlayerView {
         stack.subviews.forEach { $0.removeFromSuperview() }
         playlistRowHeight = (stack === playlistsStackView) ? 44 : 40
         playlistActiveStackTopConstraint = (stack === playlistsStackView) ? playlistsStackTopConstraint : detailStackTopConstraint
+        if stack === playlistsStackView && activeLibraryTab == .listenAlong && playlistDetailMode == nil {
+            for (idx, builder) in builders.enumerated() {
+                let view = builder()
+                playlistMountedRows[idx] = view
+                stack.addArrangedSubview(view)
+                view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            stack.layoutSubtreeIfNeeded()
+            setPlaylistDocViewHeight(stack.fittingSize.height + 16)
+            playlistScrollView?.contentView.scroll(to: .zero)
+            return
+        }
         setPlaylistDocViewHeight(CGFloat(builders.count) * (playlistRowHeight + 5) + 46)
         playlistScrollView?.contentView.scroll(to: .zero)
         updateMountedPlaylistWindow()
@@ -530,6 +652,7 @@ extension DynamicIslandPlayerView {
     }
 
     private func updateMountedPlaylistWindow() {
+        if activeLibraryTab == .listenAlong && playlistDetailMode == nil { return }
         guard let stack = playlistBuildStack, !pendingRowBuilders.isEmpty else { return }
         if playlistIsReordering { return }
         guard let clipView = playlistScrollView?.contentView else {
@@ -721,6 +844,8 @@ extension DynamicIslandPlayerView {
                 if location.y >= otherFrame.minY && location.y <= otherFrame.maxY {
                     if targetArrangedIndex != currentArrangedIndex {
                         guard let targetID = (otherView as? SwipeToDeleteContainerView)?.identifier?.rawValue ?? otherView.identifier?.rawValue,
+                              targetID != "jam-banner",
+                              targetID != "jam-empty",
                               let targetMasterIndex = pendingRowItemIDs.firstIndex(of: targetID) else { break }
 
                         let movedID = pendingRowItemIDs.remove(at: currentMasterIndex)
@@ -1418,12 +1543,18 @@ extension DynamicIslandPlayerView {
 
     @objc func handlePlayLikedSong(_ sender: ReactiveIconButton) {
         guard let record = sender.representedObject as? LikedSongRecord else { return }
+        if enqueueIntoLoungeIfLocked(videoId: record.videoId, title: record.title, artist: record.artist, artworkUrl: record.artworkUrl, duration: record.duration) {
+            return
+        }
         let records = likedSongsForPlayback()
         PlaylistManager.shared.startLikedSongsPlayback(records: records, startingAt: record.videoId, shuffle: false)
     }
 
     @objc func handlePlayDownloadedTrack(_ sender: ReactiveIconButton) {
         guard let track = sender.representedObject as? LocalTrack else { return }
+        if enqueueIntoLoungeIfLocked(videoId: track.ytVideoId ?? "", title: track.title, artist: track.artist, duration: track.duration) {
+            return
+        }
         let tracks = downloadedTracksForPlayback()
         PlaylistManager.shared.startDownloadsPlayback(tracks: tracks, startingAt: track.id, shuffle: false)
     }

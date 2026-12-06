@@ -413,10 +413,26 @@ extension DynamicIslandPlayerView {
 
     private func selectSearchResult(_ track: YTMClient.Track) {
         window?.makeFirstResponder(nil)
+        if enqueueIntoLoungeIfLocked(videoId: track.videoId, title: track.title, artist: track.artist, artworkUrl: track.artworkUrl) {
+            return
+        }
         delegate?.dynamicIslandDidSelectTrack(videoId: track.videoId, title: track.title, artist: track.artist)
     }
 
     private func queueSearchResult(_ track: YTMClient.Track) {
+        if ListenTogetherManager.shared.isInRoom {
+            let jamTrack = JamTrackInfo(
+                videoId: track.videoId,
+                title: track.title,
+                artist: track.artist,
+                artworkUrl: track.artworkUrl,
+                duration: 0,
+                addedBy: ListenTogetherManager.shared.preferredDisplayName
+            )
+            ListenTogetherManager.shared.enqueueTrack(jamTrack)
+            showToastBanner(message: "🎧 Added to Jam Room Queue")
+            return
+        }
         let item = PlaylistItemRecord(playlistID: "search-results", sortOrder: 0, refType: "yt", refID: track.videoId,
                                       ytVideoId: track.videoId, title: track.title, artist: track.artist,
                                       artworkUrl: track.artworkUrl, duration: "", isLiked: false)

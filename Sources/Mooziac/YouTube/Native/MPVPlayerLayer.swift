@@ -243,6 +243,7 @@ final class MPVVideoLayer: CAOpenGLLayer {
         lib.observeProperty(handle, 1, "time-pos", MPVLibrary.formatDouble)
         lib.observeProperty(handle, 2, "duration", MPVLibrary.formatDouble)
         lib.observeProperty(handle, 3, "pause", MPVLibrary.formatFlag)
+        lib.observeProperty(handle, 4, "eof-reached", MPVLibrary.formatFlag)
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         lib.setWakeupCallback(handle, mpvWakeupCallback, selfPtr)
@@ -382,6 +383,11 @@ final class MPVVideoLayer: CAOpenGLLayer {
                     } else if ev.reply_userdata == 3, prop.format == MPVLibrary.formatFlag, let d = prop.data {
                         let paused = d.assumingMemoryBound(to: Int32.self).pointee != 0
                         DispatchQueue.main.async { self.onPauseChange?(paused) }
+                    } else if ev.reply_userdata == 4, prop.format == MPVLibrary.formatFlag, let d = prop.data {
+                        let eof = d.assumingMemoryBound(to: Int32.self).pointee != 0
+                        if eof {
+                            DispatchQueue.main.async { self.onEndReached?() }
+                        }
                     }
                 default:
                     break

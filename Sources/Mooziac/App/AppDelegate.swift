@@ -151,7 +151,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let code = ListenTogetherManager.extractRoomCode(from: url.absoluteString) {
+                let handleJoin = {
+                    StatusItemManager.shared?.presentDynamicIslandForListenTogether()
+                    ListenTogetherManager.shared.joinRoom(code: code)
+                }
+                if StatusItemManager.shared != nil {
+                    handleJoin()
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: handleJoin)
+                }
+                break
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        ListenTogetherManager.shared.leaveRoom()
         backgroundMediaController.stopMonitoring()
         if let observer = signInObserver {
             NotificationCenter.default.removeObserver(observer)

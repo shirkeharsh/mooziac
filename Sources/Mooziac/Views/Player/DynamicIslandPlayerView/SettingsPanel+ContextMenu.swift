@@ -634,6 +634,9 @@ extension DynamicIslandPlayerView {
 
     @objc func handlePlayHistoryRecord(_ sender: ReactiveIconButton) {
         guard let record = sender.representedObject as? HistoryRecord else { return }
+        if enqueueIntoLoungeIfLocked(videoId: record.ytVideoId ?? "", title: record.title, artist: record.artist, artworkUrl: record.artworkUrl, duration: record.duration) {
+            return
+        }
         let records = historyForPlayback()
         let tracks = resolveHistoryTracks(records)
         if let path = record.filePath, FileManager.default.fileExists(atPath: path),
@@ -761,6 +764,9 @@ extension DynamicIslandPlayerView {
     @objc func handlePlayItemFromDetail(_ sender: ReactiveIconButton) {
         guard let item = sender.representedObject as? PlaylistItemRecord,
               let playlist = playlistDetailMode else { return }
+        if enqueueIntoLoungeIfLocked(videoId: item.ytVideoId ?? item.refID, title: item.title, artist: item.artist, artworkUrl: item.artworkUrl) {
+            return
+        }
         PlaylistManager.shared.startPlaylist(playlistID: playlist.id, startingAt: item.id, shuffle: false)
     }
 

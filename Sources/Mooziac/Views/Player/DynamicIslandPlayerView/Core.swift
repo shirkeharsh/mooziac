@@ -37,11 +37,13 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     let heroWebHostView = NSView()
     let heroOverlayView = ViewOnlyOverlayView()
     let heroLyricsView = HeroLyricsView()
+    let heroTrimmerOverlay = HeroArtworkTrimmerOverlay()
     private var lastLyricsTrackKey: String = ""
 
     var collapsedHeroConstraints: [NSLayoutConstraint] = []
     var expandedHeroConstraints: [NSLayoutConstraint] = []
     public var isHeroArtworkExpanded: Bool = false
+    public var isHeroTrimmerActive: Bool = false
     public private(set) var isHeroControlsHidden: Bool = false
     private var heroIdleTimer: Timer?
     private var heroTrackingArea: NSTrackingArea?
@@ -53,6 +55,8 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     let titleLabel = NSTextField(labelWithString: "Not Playing")
     let artistLabel = NSTextField(labelWithString: "YouTube Music")
     let textStack = NSStackView()
+    let jamBadgeButton = ReactiveIconButton()
+    let jamTopButton = ReactiveIconButton()
     let hqBadgeLabel = NSTextField(labelWithString: "HQ")
     
     let addToPlaylistButton = ReactiveIconButton()
@@ -83,17 +87,17 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     public enum LibraryTab: Int, CaseIterable {
         case playlists = 0
         case likedSongs = 1
-        case downloads = 2
-        case history = 3
-        case upNext = 4
+        case history = 2
+        case upNext = 3
+        case listenAlong = 4
 
         public var title: String {
             switch self {
             case .playlists: return "Playlists"
             case .likedSongs: return "Liked Songs"
-            case .downloads: return "Downloads"
             case .history: return "History"
             case .upNext: return "Up Next"
+            case .listenAlong: return "Lounge"
             }
         }
 
@@ -101,13 +105,20 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
             switch self {
             case .playlists: return "music.note"
             case .likedSongs: return "heart"
-            case .downloads: return "arrow.down.circle"
             case .history: return "clock"
             case .upNext: return "list.bullet"
+            case .listenAlong: return "headphones"
             }
         }
     }
+
+    public enum HistorySubTab: Int {
+        case history = 0
+        case downloads = 1
+    }
+
     public var activeLibraryTab: LibraryTab = .playlists
+    public var activeHistorySubTab: HistorySubTab = .history
 
     var containerPillBottomCollapsedConstraint: NSLayoutConstraint?
     var containerPillBottomSettingsConstraint: NSLayoutConstraint?
@@ -135,12 +146,30 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     let likedShuffleButton = ReactiveIconButton()
     let historyPlayAllButton = ReactiveIconButton()
     let historyShuffleButton = ReactiveIconButton()
+    let upNextJamButton = ReactiveIconButton()
     let upNextSaveButton = ReactiveIconButton()
     let upNextRadioButton = ReactiveIconButton()
     var upNextEntries: [UpNextEntry] = []
     var upNextRenderedSignature: String = ""
     var upNextLoadToken: Int = 0
     var upNextTimer: Timer?
+    var isJamSetupExpanded: Bool = false
+    var isJamCreatingRoom: Bool = false
+    var jamSetupErrorText: String? = nil
+    weak var jamJoinInputField: NSTextField?
+    weak var jamNameInputField: NSTextField?
+    weak var jamQueueSearchField: NSTextField?
+    var jamQueueSearchQuery: String = ""
+    var jamQueueSearchResults: [YTMClient.Track] = []
+    var jamQueueSearchDebounce: DispatchWorkItem?
+    var jamQueueSearchRequest: YTMClient.RequestToken?
+    var jamQueueSearchToken: Int = 0
+    let loungeFooterBar = NSView()
+    let loungeFooterStack = NSStackView()
+    let loungePinnedHeaderStack = NSStackView()
+    var loungeFooterSkipButton: NSButton?
+    var playlistScrollBottomToSubView: NSLayoutConstraint?
+    var playlistScrollBottomToFooter: NSLayoutConstraint?
     let playlistsStackView = NSStackView()
     let detailStackView = NSStackView()
     let playlistDetailBackButton = ReactiveIconButton()
@@ -184,6 +213,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     var playlistSearchField: GlassSearchField?
     var playlistScrollView: NSScrollView?
     var playlistActionRowStack: NSStackView?
+    var playlistDedicatedActionRow: NSView?
     var playlistHeaderStack: NSStackView?
     var playlistDetailMode: PlaylistRecord?
     var playlistAddMode: Bool = false
@@ -203,6 +233,10 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     var settingsVersionLabel: NSTextField?
     var settingsRateButton: SettingsLinkButton?
     var settingsSupportButton: SettingsLinkButton?
+    var loungeLobbyUtilityBar: NSView?
+    var loungeVersionLabel: NSTextField?
+    var loungeRateButton: SettingsLinkButton?
+    var loungeSupportButton: SettingsLinkButton?
     var themeToggle = NativeCapsuleStepToggleView()
     var progressToggle = NativeCapsuleStepToggleView()
     var progressDescLabel: NSTextField?
@@ -229,10 +263,8 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         if repeatMode != .off {
             if isLight {
                 repeatButton.contentTintColor = NSColor.lightThemeSelector
-            } else if PlayerDesign.current == .darkMode {
-                repeatButton.contentTintColor = NSColor.darkThemeSelector
             } else {
-                repeatButton.contentTintColor = NSColor(red: 0.0, green: 0.80, blue: 1.0, alpha: 1.0)
+                repeatButton.contentTintColor = NSColor.darkThemeSelector
             }
         } else {
             repeatButton.contentTintColor = SystemAppearanceHelper.controlButtonTint(for: PlayerDesign.current)
@@ -272,6 +304,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: NSNotification.Name("YTM_playerDesignChanged"), object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(appearanceChangedNotification), name: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(networkStatusChanged(_:)), name: NetworkMonitor.statusChangedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherStateChanged), name: ListenTogetherManager.stateDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherReaction(_:)), name: ListenTogetherManager.reactionReceivedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherToast(_:)), name: ListenTogetherManager.toastNotification, object: nil)
         applyTheme()
         checkPostUpdateNotice()
     }
@@ -283,6 +318,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         NotificationCenter.default.addObserver(self, selector: #selector(applyTheme), name: NSNotification.Name("YTM_playerDesignChanged"), object: nil)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(appearanceChangedNotification), name: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(networkStatusChanged(_:)), name: NetworkMonitor.statusChangedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherStateChanged), name: ListenTogetherManager.stateDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherReaction(_:)), name: ListenTogetherManager.reactionReceivedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherToast(_:)), name: ListenTogetherManager.toastNotification, object: nil)
         applyTheme()
         checkPostUpdateNotice()
     }
@@ -407,6 +445,10 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         containerPill.onMouseMove = { [weak self] in
             self?.handleHeroMouseActivity()
         }
+        containerPill.onAudioFilesDropped = { [weak self] urls in
+            self?.handleDroppedAudioFiles(urls)
+        }
+        registerForDraggedTypes([.fileURL])
 
         visualEffectBackdrop.translatesAutoresizingMaskIntoConstraints = false
         visualEffectBackdrop.material = .underWindowBackground
@@ -456,6 +498,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         heroAmbientImageView.imageScaling = .scaleAxesIndependently
         heroAmbientImageView.alphaValue = 0.88
         heroAmbientImageView.isHidden = true
+        heroAmbientImageView.unregisterDraggedTypes()
         heroVisualContainer.addSubview(heroAmbientImageView)
 
         artworkImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -465,9 +508,13 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         artworkImageView.layer?.contentsGravity = .resizeAspect
         artworkImageView.imageScaling = .scaleProportionallyUpOrDown
         artworkImageView.image = AppArtworkHelper.defaultArtwork
-        artworkImageView.toolTip = "Toggle Expanded Video & Artwork View"
+        artworkImageView.toolTip = "Click: Expand Artwork · 2-Finger Tap: Smart Trimmer"
+        artworkImageView.unregisterDraggedTypes()
         artworkImageView.onClick = { [weak self] in
             self?.handleArtworkTapped()
+        }
+        artworkImageView.onTwoFingerTap = { [weak self] in
+            self?.expandTrimmerMode()
         }
         artworkImageView.onMouseMove = { [weak self] in
             self?.handleHeroMouseActivity()
@@ -491,16 +538,31 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         heroOverlayView.onClick = { [weak self] in
             self?.handleArtworkTapped()
         }
+        heroOverlayView.onTwoFingerTap = { [weak self] in
+            self?.expandTrimmerMode()
+        }
         heroOverlayView.onMouseMove = { [weak self] in
             self?.handleHeroMouseActivity()
         }
         heroVisualContainer.addSubview(heroOverlayView)
+
+        heroTrimmerOverlay.translatesAutoresizingMaskIntoConstraints = false
+        heroTrimmerOverlay.wantsLayer = true
+        heroTrimmerOverlay.isHidden = true
+        heroTrimmerOverlay.onClose = { [weak self] in
+            self?.collapseHeroStage()
+        }
+        heroTrimmerOverlay.onStatusMessage = { [weak self] msg in
+            self?.showToastBanner(message: msg)
+        }
+        heroVisualContainer.addSubview(heroTrimmerOverlay)
 
         heroAmbientImageView.layer?.zPosition = 4
         heroWebHostView.layer?.zPosition = 2
         artworkImageView.layer?.zPosition = 5
         heroLyricsView.layer?.zPosition = 6
         heroOverlayView.layer?.zPosition = 20
+        heroTrimmerOverlay.layer?.zPosition = 25
 
         NSLayoutConstraint.activate([
             heroAmbientImageView.topAnchor.constraint(equalTo: heroVisualContainer.topAnchor),
@@ -527,6 +589,11 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
             heroOverlayView.leadingAnchor.constraint(equalTo: heroVisualContainer.leadingAnchor),
             heroOverlayView.trailingAnchor.constraint(equalTo: heroVisualContainer.trailingAnchor),
             heroOverlayView.bottomAnchor.constraint(equalTo: heroVisualContainer.bottomAnchor),
+
+            heroTrimmerOverlay.topAnchor.constraint(equalTo: heroVisualContainer.topAnchor),
+            heroTrimmerOverlay.leadingAnchor.constraint(equalTo: heroVisualContainer.leadingAnchor),
+            heroTrimmerOverlay.trailingAnchor.constraint(equalTo: heroVisualContainer.trailingAnchor),
+            heroTrimmerOverlay.bottomAnchor.constraint(equalTo: heroVisualContainer.bottomAnchor),
         ])
         
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -580,6 +647,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         downloadButton.action = #selector(downloadCurrentTrackTapped)
         downloadButton.toolTip = "Download Song"
 
+        setupIconButton(jamTopButton, systemName: "headphones.circle.fill", toolTip: "Listen Together", action: #selector(jamTopButtonTapped), pointSize: 12.2)
         setupIconButton(fullScreenButton, systemName: "play.rectangle.fill", toolTip: "Open YouTube", action: #selector(fullScreenTapped), pointSize: 12.0)
         fullScreenButton.image = Self.makeCurvyYouTubeIcon()
         setupIconButton(browserButton, systemName: "ellipsis.circle.fill", toolTip: "Player Settings & Options", action: #selector(browserTapped), pointSize: 12.2)
@@ -591,6 +659,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         repeatButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         likeButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         searchIconButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
+        jamTopButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         fullScreenButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         browserButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         
@@ -600,7 +669,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         controlsStack.alignment = .centerY
         controlsStack.translatesAutoresizingMaskIntoConstraints = false
         
-        [addToPlaylistButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, searchIconButton, downloadButton, fullScreenButton, browserButton].forEach { btn in
+        [addToPlaylistButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, searchIconButton, jamTopButton, downloadButton, fullScreenButton, browserButton].forEach { btn in
             btn.setContentCompressionResistancePriority(.required, for: .horizontal)
             btn.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -624,8 +693,29 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
             hqBadgeLabel.widthAnchor.constraint(equalToConstant: 24),
             hqBadgeLabel.heightAnchor.constraint(equalToConstant: 16)
         ])
+
+        jamBadgeButton.translatesAutoresizingMaskIntoConstraints = false
+        jamBadgeButton.isBordered = false
+        jamBadgeButton.wantsLayer = true
+        jamBadgeButton.layer?.cornerRadius = 8
+        jamBadgeButton.layer?.masksToBounds = true
+        jamBadgeButton.layer?.borderWidth = 0.5
+        jamBadgeButton.layer?.borderColor = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 0.45).cgColor
+        jamBadgeButton.layer?.backgroundColor = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 0.16).cgColor
+        jamBadgeButton.font = NSFont.monospacedDigitSystemFont(ofSize: 9.0, weight: .bold)
+        jamBadgeButton.contentTintColor = NSColor(red: 0.55, green: 0.93, blue: 1.0, alpha: 1.0)
+        jamBadgeButton.target = self
+        jamBadgeButton.action = #selector(jamBadgeTapped)
+        jamBadgeButton.isHidden = true
+        jamBadgeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        jamBadgeButton.setContentHuggingPriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            jamBadgeButton.heightAnchor.constraint(equalToConstant: 16),
+            jamBadgeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32)
+        ])
         
-        topRightStack.setViews([hqBadgeLabel, downloadButton, fullScreenButton, browserButton], in: .center)
+        topRightStack.setViews([jamBadgeButton, hqBadgeLabel, downloadButton, jamTopButton, browserButton], in: .center)
+        fullScreenButton.isHidden = true
         topRightStack.orientation = .horizontal
         topRightStack.spacing = 6
         topRightStack.alignment = .centerY
@@ -678,6 +768,11 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         
         waveformProgressView.translatesAutoresizingMaskIntoConstraints = false
         waveformProgressView.onSeek = { [weak self] ratio in
+            if ListenTogetherManager.shared.isGuestControlLocked {
+                self?.showToastBanner(message: "🎧 Locked in Lounge · Leave room to seek")
+                return
+            }
+            self?.handleHeroMouseActivity(force: true)
             let duration = NowPlayingManager.shared.currentState.duration
             if duration > 0 {
                 self?.delegate?.dynamicIslandDidSeek(to: ratio * duration)
@@ -848,6 +943,27 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
     
     func controlTextDidChange(_ obj: Notification) {
+        if let field = obj.object as? NSTextField, field === jamQueueSearchField {
+            handleJamQueueSearchTextChanged(field.stringValue)
+            return
+        }
+        if let field = obj.object as? NSTextField, field === jamNameInputField {
+            let raw = field.stringValue
+            if raw.count > 24 {
+                field.stringValue = String(raw.prefix(24))
+            }
+            return
+        }
+        if let field = obj.object as? NSTextField, field === jamJoinInputField {
+            let raw = field.stringValue
+            if !raw.contains("://") && !raw.contains("/") {
+                let trimmed = String(raw.uppercased().prefix(6))
+                if trimmed != raw {
+                    field.stringValue = trimmed
+                }
+            }
+            return
+        }
         guard let field = obj.object as? NSSearchField, field == searchField else { return }
         searchTextChanged()
     }
@@ -918,6 +1034,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
 
         waveformProgressView.isPlaying = state.isPlaying
         waveformProgressView.duration = state.duration
+        if isHeroTrimmerActive {
+            heroTrimmerOverlay.refreshIfTrackChanged()
+        }
 
         if !waveformProgressView.isUserScrubbing {
             let accurateTime = state.getAccurateTime()
@@ -937,7 +1056,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         }
 
         if NowPlayingManager.shared.engineMode == .offline {
-            if let offlineTrack = NativeAudioPlayer.shared.currentTrack {
+            if let offlineTrack = NativeAudioPlayer.shared.activeDisplayTrack {
                 if let cached = AppArtworkHelper.shared.getCachedThumbnail(for: offlineTrack) {
                     if self.artworkImageView.image != cached {
                         self.artworkImageView.image = cached
@@ -1173,6 +1292,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     public func collapseHeroStage() {
         guard isHeroArtworkExpanded else { return }
         isHeroArtworkExpanded = false
+        isHeroTrimmerActive = false
+        heroTrimmerOverlay.isHidden = true
+        heroTrimmerOverlay.deactivate()
         stopHeroIdleTimer()
         if isHeroControlsHidden {
             isHeroControlsHidden = false
@@ -1222,13 +1344,28 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
 
     public func startHeroIdleTimer() {
         stopHeroIdleTimer()
-        guard isHeroArtworkExpanded else { return }
+        guard isHeroArtworkExpanded, !isHeroTrimmerActive else { return }
         let timer = Timer(timeInterval: 10.0, repeats: false) { [weak self] _ in
             guard let self = self, self.isHeroArtworkExpanded else { return }
+            if self.isPointerOverHeroControls() {
+                self.startHeroIdleTimer()
+                return
+            }
             self.setHeroControlsHidden(true, animated: true)
         }
         heroIdleTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func isPointerOverHeroControls() -> Bool {
+        guard let window else { return false }
+        let mouseScreen = NSEvent.mouseLocation
+        let mouseWin = window.convertPoint(fromScreen: mouseScreen)
+        let mouseInSelf = convert(mouseWin, from: nil)
+        let activeZones: [NSView] = [controlsStack, waveformProgressView]
+        return activeZones.contains { view in
+            !view.isHidden && view.alphaValue > 0.1 && view.frame.insetBy(dx: -10, dy: -10).contains(mouseInSelf)
+        }
     }
 
     public func stopHeroIdleTimer() {
@@ -1330,6 +1467,275 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         }
     }
 
+    public func expandUpNextForJamRoom() {
+        playlistDetailMode = nil
+        playlistAddMode = false
+        if activeLibraryTab != .listenAlong {
+            selectLibraryTab(.listenAlong)
+        } else {
+            refreshPlaylistsSection(filterQuery: playlistSearchField?.stringValue ?? "")
+        }
+        expandAddToPlaylist()
+    }
+
+    @objc func jamTopButtonTapped() {
+        jamTopButton.animatePop()
+        if isListenAlongVisible {
+            collapseSettings()
+            return
+        }
+        if ListenTogetherManager.shared.isInRoom {
+            isJamSetupExpanded = false
+            expandUpNextForJamRoom()
+            if let code = ListenTogetherManager.shared.connectionState.activeCode {
+                showToastBanner(message: "🎧 Room \(code)")
+            }
+        } else {
+            isJamSetupExpanded = true
+            jamSetupErrorText = nil
+            expandUpNextForJamRoom()
+        }
+    }
+
+    @objc func jamBadgeTapped() {
+        jamBadgeButton.animatePop()
+        ListenTogetherManager.shared.forceResyncNow()
+        showToastBanner(message: "🎧 Synced with room")
+        if !isListenAlongVisible {
+            expandUpNextForJamRoom()
+        } else {
+            refreshPlaylistsSection(filterQuery: playlistSearchField?.stringValue ?? "")
+        }
+    }
+
+    @objc func handleListenTogetherStateChanged() {
+        if ListenTogetherManager.shared.isInRoom {
+            isJamSetupExpanded = false
+            isJamCreatingRoom = false
+            jamSetupErrorText = nil
+        } else if case .failed(let msg) = ListenTogetherManager.shared.connectionState {
+            isJamCreatingRoom = false
+            isJamSetupExpanded = true
+            jamSetupErrorText = msg
+        }
+        updateJamBadge()
+        updateLoungeFooterBarState()
+        if isListenAlongVisible {
+            refreshPlaylistsSection(filterQuery: playlistSearchField?.stringValue ?? "")
+        }
+        if isUpNextVisible {
+            reloadUpNext(force: true, preserveScroll: true)
+        }
+    }
+
+    func enqueueIntoLoungeIfLocked(videoId: String, title: String, artist: String, artworkUrl: String = "", duration: Double = 0) -> Bool {
+        guard ListenTogetherManager.shared.isGuestControlLocked else { return false }
+        guard !videoId.isEmpty else {
+            showToastBanner(message: "🎧 Locked in Lounge · Only online songs can be queued")
+            return true
+        }
+        let jamTrack = JamTrackInfo(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            artworkUrl: artworkUrl,
+            duration: duration,
+            addedBy: ListenTogetherManager.shared.preferredDisplayName
+        )
+        ListenTogetherManager.shared.enqueueTrack(jamTrack)
+        showToastBanner(message: "🎧 Added to Lounge queue")
+        return true
+    }
+
+    @objc func handleListenTogetherReaction(_ notification: Notification) {
+        let info = notification.userInfo ?? [:]
+        let emoji = info["emoji"] as? String ?? "❤️"
+        let kind = info["kind"] as? String ?? "emoji"
+        let fromName = info["fromName"] as? String ?? "Listener"
+        spawnFloatingReactions(emoji: emoji, kind: kind, fromName: fromName)
+    }
+
+    @objc func handleListenTogetherToast(_ notification: Notification) {
+        guard let info = notification.userInfo,
+              let message = info["message"] as? String, !message.isEmpty else { return }
+        let isWarning = (info["isWarning"] as? Bool) ?? false
+        showToastBanner(message: message, isWarning: isWarning)
+    }
+
+    func spawnFloatingReactions(emoji: String, kind: String, fromName: String) {
+        if kind == "nudge" {
+            let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+            pulse.values = [1.0, 1.08, 1.0]
+            pulse.keyTimes = [0.0, 0.4, 1.0]
+            pulse.duration = 0.35
+            artworkImageView.wantsLayer = true
+            artworkImageView.layer?.add(pulse, forKey: "jamNudgePulse")
+            showToastBanner(message: "👋 \(fromName) nudged the room")
+        }
+        let hostView = containerPill
+        let count = (kind == "like" || kind == "nudge") ? 9 : 8
+        let pillWidth = hostView.bounds.width
+        let startOriginX = min(max(pillWidth * 0.5, 60), pillWidth - 40)
+        let halfSpread = max(56, pillWidth * 0.38)
+        let startOriginY: CGFloat = 22
+
+        for i in 0..<count {
+            let symbol: String
+            if kind == "like" {
+                symbol = (i % 2 == 0) ? "❤️" : "✨"
+            } else if kind == "nudge" {
+                symbol = (i % 2 == 0) ? "✨" : "👋"
+            } else {
+                symbol = emoji
+            }
+
+            let label = NSTextField(labelWithString: symbol)
+            label.font = NSFont.systemFont(ofSize: CGFloat.random(in: 14...20))
+            label.isBezeled = false
+            label.drawsBackground = false
+            label.isEditable = false
+            label.isSelectable = false
+            label.refusesFirstResponder = true
+            label.wantsLayer = true
+            label.sizeToFit()
+            let xJitter = CGFloat.random(in: -halfSpread...halfSpread)
+            let clampedX = min(max(startOriginX + xJitter, 16), max(24, pillWidth - 30))
+            label.frame.origin = NSPoint(x: clampedX, y: startOriginY)
+            label.alphaValue = 0
+            hostView.addSubview(label)
+
+            guard let layer = label.layer else {
+                label.removeFromSuperview()
+                continue
+            }
+
+            let delay = Double(i) * 0.08
+            let dur = Double.random(in: 1.45...1.95)
+            let riseY = CGFloat.random(in: 68...124)
+            let swayX = CGFloat.random(in: -38...38)
+
+            let posAnim = CAKeyframeAnimation(keyPath: "position")
+            let p0 = layer.position
+            let p1 = NSPoint(x: p0.x + swayX * 0.6, y: p0.y + riseY * 0.35)
+            let p2 = NSPoint(x: p0.x - swayX * 0.5, y: p0.y + riseY * 0.7)
+            let p3 = NSPoint(x: p0.x + swayX * 0.3, y: p0.y + riseY)
+            posAnim.values = [NSValue(point: p0), NSValue(point: p1), NSValue(point: p2), NSValue(point: p3)]
+            posAnim.keyTimes = [0.0, 0.33, 0.66, 1.0]
+
+            let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+            opacityAnim.values = [0.0, 0.72, 0.62, 0.0]
+            opacityAnim.keyTimes = [0.0, 0.14, 0.72, 1.0]
+
+            let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
+            scaleAnim.values = [0.5, 1.15, 1.0, 0.85]
+            scaleAnim.keyTimes = [0.0, 0.18, 0.6, 1.0]
+
+            let group = CAAnimationGroup()
+            group.animations = [posAnim, opacityAnim, scaleAnim]
+            group.duration = dur
+            group.beginTime = CACurrentMediaTime() + delay
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            group.isRemovedOnCompletion = false
+            group.fillMode = .forwards
+            layer.add(group, forKey: "floatReaction")
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + dur + 0.08) {
+                label.removeFromSuperview()
+            }
+        }
+    }
+
+    func updateJamBadge() {
+        let manager = ListenTogetherManager.shared
+        let inRoom = manager.isInRoom
+        let locked = manager.isGuestControlLocked
+        jamBadgeButton.isHidden = true
+
+        playPauseButton.alphaValue = locked ? 0.38 : 1.0
+        previousButton.alphaValue = locked ? 0.38 : 1.0
+        nextButton.alphaValue = locked ? 0.38 : 1.0
+        waveformProgressView.alphaValue = locked ? 0.45 : 1.0
+
+        playPauseButton.toolTip = locked ? "Listening in Lounge · Leave room to control" : "Play/Pause"
+        previousButton.toolTip = locked ? "Listening in Lounge · Leave room to control" : "Previous"
+        nextButton.toolTip = locked ? "Listening in Lounge · Leave room to control" : "Next"
+
+        [jamTopButton, upNextJamButton].forEach { btn in
+            btn.wantsLayer = true
+            btn.layer?.removeAnimation(forKey: "jamHeartbeat")
+            btn.layer?.removeAnimation(forKey: "jamGlowPulse")
+            btn.layer?.shadowOpacity = 0
+        }
+
+        StatusItemManager.shared?.updateMenuBarListenTogetherIcon(isInRoom: inRoom)
+    }
+
+    public func expandTrimmerMode() {
+        guard let ctx = SmartTrimmerCoordinator.shared.currentMusicContext() else {
+            showToastBanner(message: "Play a track first to open Smart Trimmer")
+            return
+        }
+        isHeroTrimmerActive = true
+        if isHeroArtworkExpanded {
+            stopHeroIdleTimer()
+            if isHeroControlsHidden {
+                setHeroControlsHidden(false, animated: true)
+            }
+            delegate?.dynamicIslandDidToggleVisualStage(isActive: false, hostView: nil)
+            updateVisualStageContent(state: NowPlayingManager.shared.currentState)
+            heroTrimmerOverlay.isHidden = false
+            heroTrimmerOverlay.activate(with: ctx)
+            return
+        }
+
+        if isSettingsExpanded {
+            collapseSettings()
+        }
+        if isSearchFieldActive || !searchField.isHidden {
+            collapseSearchField()
+            searchField.isHidden = true
+            searchField.alphaValue = 0.0
+            window?.makeFirstResponder(nil)
+        }
+        cancelLiveSearch()
+        hideSearchResultsPanel()
+
+        isHeroArtworkExpanded = true
+        isHeroControlsHidden = false
+        activeSettingsMode = .visual
+        settingsContainerView.isHidden = true
+
+        topRightStack.isHidden = true
+        addToPlaylistButton.isHidden = true
+        searchIconButton.isHidden = true
+        controlsStack.spacing = 16
+
+        textStack.alphaValue = 1.0
+        waveformProgressView.alphaValue = 1.0
+        controlsStack.alphaValue = 1.0
+
+        updateVisualStageContent(state: NowPlayingManager.shared.currentState)
+        heroTrimmerOverlay.isHidden = false
+        heroTrimmerOverlay.activate(with: ctx)
+        delegate?.dynamicIslandDidToggleExpanded(expanded: true)
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+
+            NSLayoutConstraint.deactivate(self.collapsedHeroConstraints)
+            NSLayoutConstraint.activate(self.expandedHeroConstraints)
+            self.heroIdleBottomConstraint?.isActive = false
+            self.heroExpandedBottomConstraint?.isActive = true
+
+            self.heroVisualContainer.animator().layer?.cornerRadius = 20
+            self.containerPill.layoutSubtreeIfNeeded()
+        }
+
+        updateArtworkHighlight()
+    }
+
     func expandSettingsPanel() {
         if isSettingsExpanded {
             updateArtworkHighlight()
@@ -1387,6 +1793,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
 
     @objc func repeatTapped() {
+        handleHeroMouseActivity(force: true)
         repeatButton.animatePop()
         repeatMode = (repeatMode == .off) ? .one : .off
         updateRepeatButtonColor()
@@ -1395,11 +1802,21 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
 
     @objc func previousTapped() {
+        if ListenTogetherManager.shared.isGuestControlLocked {
+            showToastBanner(message: "🎧 Locked in Lounge · Leave room to control")
+            return
+        }
+        handleHeroMouseActivity(force: true)
         previousButton.animateBounce(direction: -1.0)
         delegate?.dynamicIslandDidTapPrevious()
     }
     
     @objc func nextTapped() {
+        if ListenTogetherManager.shared.isGuestControlLocked {
+            showToastBanner(message: "🎧 Locked in Lounge · Leave room to control")
+            return
+        }
+        handleHeroMouseActivity(force: true)
         nextButton.animateBounce(direction: 1.0)
         delegate?.dynamicIslandDidTapNext()
     }
@@ -1567,6 +1984,11 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
     
     @objc func playPauseTapped() {
+        if ListenTogetherManager.shared.isGuestControlLocked {
+            showToastBanner(message: "🎧 Locked in Lounge · Leave room to control")
+            return
+        }
+        handleHeroMouseActivity(force: true)
         playPauseButton.animatePop()
         let isPlaying = NowPlayingManager.shared.currentState.isPlaying
         let nextPlayState = !isPlaying
@@ -1580,6 +2002,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
     
     @objc func likeTapped() {
+        handleHeroMouseActivity(force: true)
         isLiked.toggle()
         lastLikeState = isLiked
         likeButton.animateHeartPop()
@@ -1590,6 +2013,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         }
         updateLikeButtonColor()
         NowPlayingManager.shared.toggleLike()
+        if isLiked && ListenTogetherManager.shared.isInRoom {
+            ListenTogetherManager.shared.sendReaction(emoji: "❤️", kind: "like")
+        }
     }
     
     public func updateDownloadButtonState() {
@@ -1722,29 +2148,32 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     }
     
     func updateBrowserButtonColor() {
-        if isSettingsExpanded && activeSettingsMode == .preferences {
-            let isLight = (PlayerDesign.current == .glassMode || (PlayerDesign.current == .liquidFluid && !SystemAppearanceHelper.isDarkSystemAppearance))
-            let isDark = (PlayerDesign.current == .darkMode)
-            browserButton.contentTintColor = isLight ? NSColor.lightThemeSelector : (isDark ? NSColor.darkThemeSelector : NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0))
-        } else {
-            switch PlayerDesign.current {
-            case .glassMode:
-                browserButton.contentTintColor = NSColor(red: 0.082, green: 0.082, blue: 0.082, alpha: 1.0)
-            case .liquidFluid:
-                browserButton.contentTintColor = SystemAppearanceHelper.controlButtonTint(for: .liquidFluid)
-            case .adaptive:
-                browserButton.contentTintColor = NSColor(white: 0.80, alpha: 1.0)
-            case .darkMode:
-                browserButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
-            }
+        let isLight = (PlayerDesign.current == .glassMode || (PlayerDesign.current == .liquidFluid && !SystemAppearanceHelper.isDarkSystemAppearance))
+        let activeTint = isLight ? NSColor.lightThemeSelector : NSColor.darkThemeSelector
+        let baseTint: NSColor
+        switch PlayerDesign.current {
+        case .glassMode:
+            baseTint = NSColor(red: 0.082, green: 0.082, blue: 0.082, alpha: 1.0)
+        case .liquidFluid:
+            baseTint = SystemAppearanceHelper.controlButtonTint(for: .liquidFluid)
+        case .adaptive:
+            baseTint = NSColor(white: 0.80, alpha: 1.0)
+        case .darkMode:
+            baseTint = NSColor(white: 0.85, alpha: 1.0)
         }
+
+        if isSettingsExpanded && activeSettingsMode == .preferences {
+            browserButton.contentTintColor = activeTint
+        } else {
+            browserButton.contentTintColor = baseTint
+        }
+        jamTopButton.contentTintColor = isListenAlongVisible ? activeTint : baseTint
     }
 
     func updateAddToPlaylistButtonColor() {
         if isSettingsExpanded && activeSettingsMode == .playlist {
             let isLight = (PlayerDesign.current == .glassMode || (PlayerDesign.current == .liquidFluid && !SystemAppearanceHelper.isDarkSystemAppearance))
-            let isDark = (PlayerDesign.current == .darkMode)
-            addToPlaylistButton.contentTintColor = isLight ? NSColor.lightThemeSelector : (isDark ? NSColor.darkThemeSelector : NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0))
+            addToPlaylistButton.contentTintColor = isLight ? NSColor.lightThemeSelector : NSColor.darkThemeSelector
         } else {
             switch PlayerDesign.current {
             case .glassMode:
@@ -1883,12 +2312,97 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         applyTheme()
         updateSettingsThemeHighlight()
     }
+
+    // MARK: - Drag-and-Drop Audio Playback on Popped-Out Player
+
+    private func handleDroppedAudioFiles(_ urls: [URL]) {
+        guard let firstURL = urls.first else { return }
+        NowPlayingManager.shared.playEphemeralDroppedFile(url: firstURL)
+        let title = firstURL.deletingPathExtension().lastPathComponent
+        showToastBanner(message: "▶ \(title)")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return containerPill.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return containerPill.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        containerPill.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        containerPill.draggingEnded(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        return containerPill.performDragOperation(sender)
+    }
 }
 
 final class PillContainerView: NSView {
     var onBackgroundClick: (() -> Void)?
     var onMouseMove: (() -> Void)?
+    var onAudioFilesDropped: (([URL]) -> Void)?
     private var trackingArea: NSTrackingArea?
+    private var savedBorderWidth: CGFloat = 1.0
+    private var savedBorderColor: CGColor?
+    private var isDragHighlightActive: Bool = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    private func setDropHighlight(_ active: Bool) {
+        guard isDragHighlightActive != active else { return }
+        isDragHighlightActive = active
+        if active {
+            savedBorderWidth = layer?.borderWidth ?? 1.0
+            savedBorderColor = layer?.borderColor
+            layer?.borderWidth = 2.0
+            layer?.borderColor = NSColor(red: 0.98, green: 0.25, blue: 0.35, alpha: 0.95).cgColor
+        } else {
+            layer?.borderWidth = savedBorderWidth
+            layer?.borderColor = savedBorderColor ?? NSColor(white: 1.0, alpha: 0.15).cgColor
+        }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = AudioDropValidator.extractAudioURLs(from: sender.draggingPasteboard)
+        guard !urls.isEmpty else { return [] }
+        setDropHighlight(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = AudioDropValidator.extractAudioURLs(from: sender.draggingPasteboard)
+        return urls.isEmpty ? [] : .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        setDropHighlight(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        setDropHighlight(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        setDropHighlight(false)
+        let urls = AudioDropValidator.extractAudioURLs(from: sender.draggingPasteboard)
+        guard !urls.isEmpty else { return false }
+        onAudioFilesDropped?(urls)
+        return true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

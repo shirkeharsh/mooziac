@@ -3,6 +3,7 @@ import QuartzCore
 
 final class ViewOnlyOverlayView: NSView {
     var onClick: (() -> Void)?
+    var onTwoFingerTap: (() -> Void)?
     var onMouseMove: (() -> Void)?
     private var trackingArea: NSTrackingArea?
 
@@ -46,7 +47,10 @@ final class ViewOnlyOverlayView: NSView {
     override func mouseDragged(with event: NSEvent) {
         onMouseMove?()
     }
-    override func rightMouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {
+        onMouseMove?()
+        onTwoFingerTap?()
+    }
     override func rightMouseUp(with event: NSEvent) {}
     override func otherMouseDown(with event: NSEvent) {}
     override func otherMouseUp(with event: NSEvent) {}
@@ -511,7 +515,7 @@ extension DynamicIslandPlayerView {
         if currentArt == nil, !current.artworkUrl.isEmpty {
             currentArt = AppArtworkHelper.shared.getMemoryCachedImage(forKey: current.artworkUrl)
         }
-        if currentArt == nil, isOffline, let offlineTrack = NativeAudioPlayer.shared.currentTrack {
+        if currentArt == nil, isOffline, let offlineTrack = NativeAudioPlayer.shared.activeDisplayTrack {
             currentArt = AppArtworkHelper.shared.getCachedThumbnail(for: offlineTrack)
         }
         let artToBlur = currentArt ?? artworkImageView.image ?? AppArtworkHelper.defaultArtwork
@@ -524,6 +528,17 @@ extension DynamicIslandPlayerView {
         heroLyricsView.updateAccentColor(accent)
 
         if isHeroArtworkExpanded {
+            if isHeroTrimmerActive {
+                heroOverlayView.isHidden = true
+                heroWebHostView.isHidden = true
+                heroLyricsView.isHidden = true
+                heroLyricsView.stopTimer()
+                artworkImageView.isHidden = false
+                heroAmbientImageView.isHidden = false
+                heroTrimmerOverlay.isHidden = false
+                return
+            }
+            heroTrimmerOverlay.isHidden = true
             heroOverlayView.isHidden = false
             if hasLiveVideo {
                 heroWebHostView.isHidden = false
@@ -554,6 +569,7 @@ extension DynamicIslandPlayerView {
         } else {
             heroWebHostView.isHidden = true
             heroOverlayView.isHidden = true
+            heroTrimmerOverlay.isHidden = true
             heroLyricsView.isHidden = true
             heroLyricsView.stopTimer()
             artworkImageView.isHidden = false

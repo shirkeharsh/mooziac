@@ -195,7 +195,7 @@ extension DynamicIslandPlayerView {
                 repeatButton.contentTintColor = (repeatMode != .off) ? NSColor.white : btnTint
                 likeButton.contentTintColor = isLiked ? NSColor.red : btnTint
                 searchIconButton.contentTintColor = btnTint
-                fullScreenButton.contentTintColor = btnTint
+                jamTopButton.contentTintColor = btnTint
                 browserButton.contentTintColor = btnTint
 
 
@@ -224,7 +224,7 @@ extension DynamicIslandPlayerView {
                 repeatButton.contentTintColor = (repeatMode != .off) ? NSColor.white : darkBtnTint
                 likeButton.contentTintColor = isLiked ? NSColor.red : darkBtnTint
                 searchIconButton.contentTintColor = darkBtnTint
-                fullScreenButton.contentTintColor = darkBtnTint
+                jamTopButton.contentTintColor = darkBtnTint
                 browserButton.contentTintColor = darkBtnTint
 
             case .glassMode:
@@ -259,7 +259,7 @@ extension DynamicIslandPlayerView {
                 repeatButton.contentTintColor = (repeatMode != .off) ? pitchBlack : glassBtnTint
                 likeButton.contentTintColor = isLiked ? NSColor(red: 0.98, green: 0.25, blue: 0.35, alpha: 1.0) : glassBtnTint
                 searchIconButton.contentTintColor = glassBtnTint
-                fullScreenButton.contentTintColor = glassBtnTint
+                jamTopButton.contentTintColor = glassBtnTint
                 browserButton.contentTintColor = glassBtnTint
 
             case .liquidFluid:
@@ -341,7 +341,7 @@ extension DynamicIslandPlayerView {
                 repeatButton.contentTintColor = (repeatMode != .off) ? primaryColor : fluidBtnTint
                 likeButton.contentTintColor = isLiked ? NSColor(red: 1.0, green: 0.28, blue: 0.38, alpha: 1.0) : fluidBtnTint
                 searchIconButton.contentTintColor = fluidBtnTint
-                fullScreenButton.contentTintColor = fluidBtnTint
+                jamTopButton.contentTintColor = fluidBtnTint
                 browserButton.contentTintColor = fluidBtnTint
 
             }
