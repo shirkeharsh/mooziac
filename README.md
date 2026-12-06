@@ -310,29 +310,36 @@ Mooziac/
 ├── build_app.sh                          # Universal build & packaging pipeline
 ├── Sources/Mooziac/                      # Main application target
 │   ├── App/                              # Application lifecycle, AppDelegate, background media keys
-│   ├── Audio/                            # CoreAudio volume hooks, AVFoundation audio player
+│   ├── Audio/                            # CoreAudio volume hooks, AVFoundation audio player, AudioDropValidator
 │   ├── Core/                             # Central coordinators, NowPlaying, StatusItemManager
 │   ├── Input/                            # MultiTouch gesture engine & global keyboard shortcuts
-│   ├── Managers/                         # Local SQLite3, YTMClient, synced lyrics, yt-dlp downloader, Last.fm & ListenBrainz scrobbling
-│   ├── Models/                           # State representations, playlist records, audio configs
-│   ├── Views/                            # Dynamic Island player UI, waveform, floating lyrics HUD
+│   ├── Managers/                         # SQLite3, YTMClient, ListenTogetherManager, Trimmer/, yt-dlp, Scrobbling
+│   ├── Models/                           # State models, ListenTogetherModels, TrimCutRecord, playlist records
+│   ├── Views/                            # Dynamic Island UI, Listen Along drawers, TrimmerStageSubView, lyrics HUD
 │   ├── Web/                              # WebKit bridge for YouTube Music streaming
 │   └── YouTube/                          # Native YouTube video player subsystem
 │       ├── Core/                         # MainVideoWindowController, VideoPlayerCoordinator
-│       ├── Database/                     # YouTubeDatabaseManager local watch history & likes
+│       ├── Database/                     # YouTubeDatabaseManager local watch history, likes, & video_cuts
 │       ├── Extensions/                   # WebExtensionHost, WebExtensionManager
 │       ├── Input/                        # KeyboardShortcutHandler for fullscreen & playback
 │       ├── Models/                       # VideoQuality, VideoPlaybackState, PlayerTheme
 │       ├── Services/                     # YouTubeDownloadService via yt-dlp
 │       ├── Settings/                     # YouTubeSettings (clutter filters, distraction-free)
-│       ├── Views/                        # MooziacHeaderBarView, FloatingHUD, DownloadSheet
+│       ├── Views/                        # MooziacHeaderBarView, VideoTrimmerOverlayView, FloatingHUD, DownloadSheet
 │       └── Web/                          # YouTubeWebView, QualityManager, SponsorBlock, Highlight
 └── Tests/MooziacTests/                   # Parallelized unit test suite
     ├── DownloadManagerURLTests.swift     # URL & YouTube shorts ID extraction tests
     ├── DownloadQueuePersistenceTests.swift# Download queue SQLite/JSON persistence tests
+    ├── HeroPlayerTests.swift             # Hero stage & playback layout tests
+    ├── ListenTogetherTests.swift         # Listen Along room code parsing & playback anchor math tests
+    ├── MenuBarTruncationTests.swift      # Menu bar title truncation tests
     ├── MooziacTests.swift                # Hotkeys, seek modifiers, and playlist advancing tests
     ├── PlaylistFileCodecTests.swift      # JSON & M3U8 import/export codec tests
+    ├── PlaylistOrderPlannerTests.swift   # Custom playlist order persistence tests
     ├── PlaylistReorderTests.swift        # Drag-and-drop playlist reordering tests
+    ├── RatingPromptManagerTests.swift    # Rating prompt cadence & gate tests
+    ├── ScrobbleTests.swift               # Last.fm & ListenBrainz metadata cleaning tests
+    ├── SmartTrimmerTests.swift           # Smart Trimmer cut persistence & range validation tests
     ├── SyncedLyricsParserTests.swift     # LRC line-by-line timestamp parser tests
     ├── URLFilterTests.swift              # Link recognition & streaming domain tests
     ├── YouTubeVideoTests.swift           # Video quality, thermal defaults, state, & settings tests
