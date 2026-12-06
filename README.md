@@ -27,7 +27,7 @@
   </a>
 </p>
 
-**Mooziac** delivers a native desktop home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built in pure Swift and AppKit with direct hardware decoding via Apple VideoToolbox, live 3D synchronized lyrics, an invisible 1mm trackpad edge volume slider, and native SponsorBlock ad-skipping.
+**Mooziac** delivers a native desktop home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built in pure Swift and AppKit with direct hardware decoding via Apple VideoToolbox, live 3D synchronized lyrics, private **Listen Along** rooms, a built-in **Smart Audio & Video Trimmer**, an invisible 1mm trackpad edge volume slider, and native SponsorBlock ad-skipping.
 
 </div>
 
@@ -89,6 +89,7 @@
 - Scrobbling to Last.fm and ListenBrainz, so your listening history is saved on both
 - Built-in yt-dlp downloader with automatic tagging and artwork embedding
 - Interactive waveform scrub bar with real-time seeking
+- **Drag & Drop Instant Play:** Drop local audio files onto the Dynamic Island to play immediately without disturbing your queue
 
 </td>
 <td width="50%" valign="top">
@@ -112,9 +113,10 @@
 - Dedicated native window with Apple VideoToolbox GPU acceleration
 - Hardware decode for VP9, AV1, and H.264
 - Built-in SponsorBlock: automatically skips sponsors and intros
+- **Smart Trimmer:** Trim & export segments of Music (two-finger tap/right-click in Hero Mode) or YouTube videos (Scissors button) with saved cuts
 - Distraction-free clean focus mode
 - Native macOS edge-to-edge fullscreen toggle (`F` key) and PiP
-- Instant slash command video search (`/ query`)
+- Instant slash command video search (`/ query`) in both main search and Listen Along queue
 
 </td>
 <td valign="top">
@@ -139,6 +141,7 @@
 - Import and export M3U, M3U8, and versioned JSON playlists
 - Instant live search that previews tracks as you type
 - Direct shuffle, repeat one, and repeat all modes
+- **Listen Along (Private Rooms):** Host or join synchronized rooms via 6-character code or `mooziac://jam/<code>` link with host approvals, Queue-Only mode, Vote-Skip, emoji reactions, and regional block fallback
 
 </td>
 <td valign="top">
@@ -176,6 +179,9 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 | **Media Keys** | **Native macOS NowPlaying integration** | Requires active browser focus |
 | **Discord Status** | **Native Unix socket (0 dependencies)** | Third-party plugin required |
 | **Scrobbling** | **Built-in Last.fm & ListenBrainz** | Needs a third-party plugin |
+| **Listen Together** | **Private synced rooms (No account needed)** | Paid subscription or third-party extension |
+| **Audio & Video Trimmer** | **Built-in Smart Trimmer & Fade Export** | External editor required |
+| **Drag & Drop Audio** | **Instant play without touching your queue** | Not supported |
 | **Privacy & Telemetry** | **100% Local-First (Zero tracking SDKs)** | Extensive Google tracking |
 
 ---
@@ -186,6 +192,7 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 - **Isolated WebKit Engine:** When loading YouTube Music, macOS automatically runs the `WKWebView` web content inside its own isolated Apple process, so YouTube's web scripts cannot access your personal files.
 - **Zero Telemetry / Zero Tracking:** All playlists, cache, and history are stored locally in an on-device SQLite database with zero external analytics servers.
 - **Scrobbling is opt-in:** Nothing is sent to Last.fm or ListenBrainz unless you connect your own account.
+- **Listen Along is opt-in & ephemeral:** Nothing leaves your Mac until you create or join a room. Only your chosen display name, active track, queue, and reactions sync via Mooziac’s Cloudflare relay while connected, and room state is wiped automatically when everyone leaves.
 
 ---
 
