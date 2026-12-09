@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [1.2.9] - 2026-12-09
 
 ### Security
-- **JavaScript Escaping & Input Validation**: Properly JSON-escaped all video IDs interpolated into YouTube / YouTube Music WebView scripts (`String.jsStringLiteral`), dropped untrusted video IDs not matching `[A-Za-z0-9_-]{11}`, removed the unused `setEQPreset` script injection sink, and added unit tests (`JSStringLiteralTests`). Thanks to **Anees Iqbal ([@steelbrain](https://github.com/steelbrain))** for tracking down and reporting these vulnerabilities in [#9](https://github.com/shirkeharsh/mooziac/pull/9)!
+- **JavaScript Escaping & Input Validation**: Properly JSON-escaped all video IDs interpolated into YouTube / YouTube Music WebView scripts (`String.jsStringLiteral`), dropped untrusted video IDs not matching `[A-Za-z0-9_-]{11}`, removed the unused `setEQPreset` script injection sink, and added unit tests (`JSStringLiteralTests`).
 - **Safe Listen Along Invites**: Opening a `mooziac://` Listen Along link now fetches live room details and asks for confirmation before joining, showing who hosted the room and who shared the link.
 
 ### Added & Improved

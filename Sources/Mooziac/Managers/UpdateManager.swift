@@ -200,18 +200,30 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     }
 
     private func formatCompactReleaseNotes(_ raw: String) -> String {
-        let lines = raw.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { line in
-                !line.isEmpty &&
-                !line.starts(with: "##") &&
-                !line.starts(with: "###") &&
-                !line.starts(with: "---") &&
-                !line.starts(with: "|") &&
-                !line.contains("Minimum System Requirements") &&
-                !line.lowercased().contains("buymeacoffee.com")
+        var filteredLines: [String] = []
+        var skippingCreditsSection = false
+
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.starts(with: "#") {
+                let lower = line.lowercased()
+                skippingCreditsSection = lower.contains("special thanks")
+                    || lower.contains("contributors")
+                    || lower.contains("full changelog")
+                continue
             }
-        let bulletLines = lines.map { line -> String in
+            if skippingCreditsSection { continue }
+            guard !line.isEmpty,
+                  !line.starts(with: "---"),
+                  !line.starts(with: "|"),
+                  !line.contains("Minimum System Requirements"),
+                  !line.lowercased().contains("buymeacoffee.com") else {
+                continue
+            }
+            filteredLines.append(line)
+        }
+
+        let bulletLines = filteredLines.map { line -> String in
             var l = line
             if l.starts(with: "- ") {
                 l = "• " + l.dropFirst(2)
