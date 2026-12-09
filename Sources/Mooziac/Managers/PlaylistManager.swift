@@ -1082,7 +1082,7 @@ public final class PlaylistManager: NSObject {
         case .online:
             if let vid = item.ytVideoId ?? (item.refType == "yt" ? item.refID : nil), !vid.isEmpty {
                 // Online queue append simulation
-                let js = "try { document.querySelector('ytmusic-player-bar').dispatchEvent(new CustomEvent('addToQueue', { detail: { videoId: '\(vid)' } })); } catch(e){}"
+                let js = "try { document.querySelector('ytmusic-player-bar').dispatchEvent(new CustomEvent('addToQueue', { detail: { videoId: \(vid.jsStringLiteral) } })); } catch(e){}"
                 NowPlayingManager.shared.evaluateJS(js)
             }
         case .unavailable:

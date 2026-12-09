@@ -1513,7 +1513,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         }
         let js = """
         (function() {
-            var vid = '\(videoId)';
+            var vid = \(videoId.jsStringLiteral);
 
             // If already on this video, seek to start and play cleanly
             if (window.location.href.includes(vid)) {

@@ -63,6 +63,18 @@ extension NSColor {
     public static let lightThemeSelector = NSColor(hex: "434343")
 }
 
+// MARK: - JavaScript Literal Encoding
+extension String {
+    /// This string as a quoted JavaScript string literal, safe to splice into generated
+    /// script source. Use it for every runtime value interpolated into JS: a value carrying
+    /// its own quote or backslash would otherwise close the literal and run as code.
+    var jsStringLiteral: String {
+        // A JSON string is a valid JS string literal, with quotes, backslashes and
+        // line breaks escaped.
+        (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+    }
+}
+
 // MARK: - System Appearance & macOS 27 Contrast-Safe Engine
 public enum SystemAppearanceHelper {
     /// True if running on macOS 27 (or newer developer beta / release)

@@ -331,6 +331,7 @@ Mooziac/
     ├── DownloadManagerURLTests.swift     # URL & YouTube shorts ID extraction tests
     ├── DownloadQueuePersistenceTests.swift# Download queue SQLite/JSON persistence tests
     ├── HeroPlayerTests.swift             # Hero stage & playback layout tests
+    ├── JSStringLiteralTests.swift        # Injected-JS string escaping (no script breakout) tests
     ├── ListenTogetherTests.swift         # Listen Along room code parsing & playback anchor math tests
     ├── MenuBarTruncationTests.swift      # Menu bar title truncation tests
     ├── MooziacTests.swift                # Hotkeys, seek modifiers, and playlist advancing tests
