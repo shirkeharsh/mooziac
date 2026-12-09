@@ -632,20 +632,10 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
             opacity: 0 !important;
         }
         """
-        // JSON-encode the CSS so the injected JS string literal is always valid
-        // (multi-line CSS embedded directly would break the script).
-        let cssJSON: String
-        do {
-            let data = try JSONEncoder().encode(cssString)
-            cssJSON = String(data: data, encoding: .utf8) ?? "\"\""
-        } catch {
-            Log.web.error("Failed to encode custom CSS string: \(error.localizedDescription)")
-            cssJSON = "\"\""
-        }
         let cssScript = WKUserScript(
             source: """
             var style = document.createElement('style');
-            style.innerHTML = \(cssJSON);
+            style.innerHTML = \(cssString.jsStringLiteral);
             (document.head || document.documentElement).appendChild(style);
             // Default to compact mode on every fresh document load; native code calls
             // window.__mooziacSetCompactMode(false) right after if the browse window is
