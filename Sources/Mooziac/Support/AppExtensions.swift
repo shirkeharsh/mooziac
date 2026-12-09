@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 
 // MARK: - Vector Floppy Disk Icon Template
 extension NSImage {
@@ -158,6 +159,29 @@ public enum SystemAppearanceHelper {
             return isDarkSystemAppearance ? NSColor(white: 0.90, alpha: 1.0) : NSColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1.0)
         case .adaptive, .darkMode:
             return NSColor(white: 0.90, alpha: 1.0)
+        }
+    }
+}
+
+// MARK: - Safe JavaScript string literals / video ID validation
+extension String {
+    /// JSON-encodes the string into a fully escaped JavaScript string literal
+    /// (including the surrounding double quotes). Safe to splice into generated
+    /// JS no matter what the value contains (quotes, backslashes, line breaks).
+    var jsStringLiteral: String {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8) else { return "\"\"" }
+        // JSON allows raw U+2028/U+2029; escape them so the literal is valid in every JS engine.
+        return json
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
+    /// True for a well-formed 11-character YouTube video ID (`[A-Za-z0-9_-]{11}`).
+    var isValidYouTubeVideoID: Bool {
+        guard utf8.count == 11 else { return false }
+        return utf8.allSatisfy { c in
+            (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F || c == 0x2D
         }
     }
 }

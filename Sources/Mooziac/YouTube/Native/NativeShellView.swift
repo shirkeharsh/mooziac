@@ -6,21 +6,24 @@ import AVFoundation
 final class NativeShellView: NSView {
     // MARK: Callbacks (wired up by MainVideoWindowController)
     var onOpenVideo: ((NativeVideo) -> Void)?
+    var onOpenWebURL: ((URL) -> Void)?
     var onOpenShorts: (() -> Void)?
     var onAvatarTap: ((NSView) -> Void)?
     var onNavigationStateChange: (() -> Void)?
     var onWillNavigateNative: (() -> Void)?
+    var onWillOpenLocalPlayer: (() -> Void)?
 
     // MARK: State
     private enum Source: Equatable {
         case browse(String)
+        case channel(id: String, name: String, params: String?, fallbackURL: URL?)
         case search(String)
         case downloads
         case watchHistory
 
         var continuationEndpoint: String {
             switch self {
-            case .browse, .downloads, .watchHistory: return "browse"
+            case .browse, .channel, .downloads, .watchHistory: return "browse"
             case .search: return "search"
             }
         }
@@ -63,6 +66,8 @@ final class NativeShellView: NSView {
     private var contentLeadingToSidebar: NSLayoutConstraint!
     private var contentLeadingToEdge: NSLayoutConstraint!
     private var contentLeadingFlush: NSLayoutConstraint!
+    private var browseLeadingToSidebar: NSLayoutConstraint!
+    private var browseLeadingToEdge: NSLayoutConstraint!
     private var contentTrailingNormal: NSLayoutConstraint!
     private var contentTrailingFlush: NSLayoutConstraint!
     private var contentBottomNormal: NSLayoutConstraint!
@@ -71,6 +76,8 @@ final class NativeShellView: NSView {
 
     private var current: Source?
     private var history: [Source] = []
+    private var currentChannelHeader: NativeChannelHeader?
+    private var currentChannelTabs: [NativeChannelTab] = []
     private var historyObserver: NSObjectProtocol?
     private var chips: [NativeChip] = []
     private var selectedChip: String?
@@ -119,6 +126,8 @@ final class NativeShellView: NSView {
         contentLeadingToSidebar = contentArea.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 14)
         contentLeadingToEdge = contentArea.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
         contentLeadingFlush = contentArea.leadingAnchor.constraint(equalTo: leadingAnchor)
+        browseLeadingToSidebar = browse.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 8)
+        browseLeadingToEdge = browse.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
         contentTrailingNormal = contentArea.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
         contentTrailingFlush = contentArea.trailingAnchor.constraint(equalTo: trailingAnchor)
         contentBottomNormal = contentArea.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
@@ -146,7 +155,7 @@ final class NativeShellView: NSView {
             contentBottomNormal,
 
             browse.topAnchor.constraint(equalTo: sidebar.topAnchor),
-            browse.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 8),
+            browseLeadingToSidebar,
             browse.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             browse.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
@@ -165,6 +174,20 @@ final class NativeShellView: NSView {
                 self.openLocalVideo(video, url: localURL)
             } else {
                 self.onOpenVideo?(video)
+            }
+        }
+        browse.onOpenChannel = { [weak self] video in
+            self?.openChannel(for: video)
+        }
+        browse.onSelectChannelTab = { [weak self] tab in
+            self?.selectChannelTab(tab)
+        }
+        browse.onToggleSubscribe = { [weak self] header in
+            self?.toggleSubscribe(header: header)
+        }
+        browse.onOpenChannelWeb = { [weak self] header in
+            if let url = URL(string: "https://www.youtube.com/channel/\(header.channelId)") {
+                self?.onOpenWebURL?(url)
             }
         }
         browse.onRevealInFinder = { video in
@@ -291,6 +314,19 @@ final class NativeShellView: NSView {
 
     // MARK: Navigation
 
+    private func syncSidebarLeadingConstraints() {
+        let showSidebar = !sidebar.isHidden
+        contentLeadingToEdge.isActive = false
+        contentLeadingToSidebar.isActive = false
+        contentLeadingToSidebar.isActive = showSidebar
+        contentLeadingToEdge.isActive = !showSidebar
+
+        browseLeadingToEdge.isActive = false
+        browseLeadingToSidebar.isActive = false
+        browseLeadingToSidebar.isActive = showSidebar
+        browseLeadingToEdge.isActive = !showSidebar
+    }
+
     func setLocalPlayerFullscreen(_ fullscreen: Bool) {
         if fullscreen { hideSearchSuggestions() }
         topBar.isHidden = fullscreen
@@ -316,8 +352,7 @@ final class NativeShellView: NSView {
             contentTopToSidebar.isActive = true
             contentTrailingNormal.isActive = true
             contentBottomNormal.isActive = true
-            contentLeadingToSidebar.isActive = !browse.isHidden
-            contentLeadingToEdge.isActive = browse.isHidden
+            syncSidebarLeadingConstraints()
         }
         localPlayer.setFullscreenUI(fullscreen)
         layoutSubtreeIfNeeded()
@@ -325,13 +360,14 @@ final class NativeShellView: NSView {
 
     func setBrowseVisible(_ visible: Bool) {
         browse.isHidden = !visible
-        // Give the web player full width when watching a video so YouTube's
-        // two-column layout (related videos on the side) has enough room and nothing is clipped.
+        if visible {
+            topBar.isHidden = false
+            sidebarWidth.constant = isSidebarCollapsed ? 76 : 224
+            sidebar.setCollapsed(isSidebarCollapsed)
+        }
+        // Give the web player full width when watching a video when not on Home.
         sidebar.isHidden = !visible
-        contentLeadingToEdge.isActive = false
-        contentLeadingToSidebar.isActive = false
-        contentLeadingToSidebar.isActive = visible
-        contentLeadingToEdge.isActive = !visible
+        syncSidebarLeadingConstraints()
         layoutSubtreeIfNeeded()
     }
 
@@ -345,6 +381,7 @@ final class NativeShellView: NSView {
     }
 
     private func openLocalVideo(_ video: NativeVideo, url: URL) {
+        onWillOpenLocalPlayer?()
         if MPVLibrary.shared.isAvailable {
             self.currentLocalIndex = self.localDownloads.firstIndex(where: { $0.id == video.id }) ?? -1
             self.setBrowseVisible(false)
@@ -580,30 +617,83 @@ final class NativeShellView: NSView {
         load(source)
     }
 
+    private func openChannel(for video: NativeVideo) {
+        onWillNavigateNative?()
+        if let channelId = video.channelBrowseId, !channelId.isEmpty {
+            currentChannelHeader = nil
+            currentChannelTabs = []
+            let source = Source.channel(id: channelId, name: video.channel, params: nil, fallbackURL: video.channelURL)
+            if history.last != source { history.append(source) }
+            load(source)
+            return
+        }
+        if !video.channel.isEmpty {
+            search(video.channel)
+            return
+        }
+        if let url = video.channelURL {
+            onOpenWebURL?(url)
+        }
+    }
+
+    private func selectChannelTab(_ tab: NativeChannelTab) {
+        guard case .channel(_, let name, _, let fallbackURL)? = current else { return }
+        currentChannelTabs = currentChannelTabs.map {
+            NativeChannelTab(title: $0.title, browseId: $0.browseId, params: $0.params, isSelected: $0.title == tab.title && $0.params == tab.params)
+        }
+        let source = Source.channel(id: tab.browseId, name: name, params: tab.params, fallbackURL: fallbackURL)
+        if history.last != source { history.append(source) }
+        load(source)
+    }
+
+    private func toggleSubscribe(header: NativeChannelHeader) {
+        guard header.canSubscribe else {
+            let alert = NSAlert()
+            alert.messageText = "Sign in to subscribe"
+            alert.informativeText = "Click the profile icon in the top-right corner to sign in to YouTube."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        let targetState = !header.isSubscribed
+        var optimistic = header
+        optimistic.isSubscribed = targetState
+        currentChannelHeader = optimistic
+        browse.updateChannelHeader(optimistic, tabs: currentChannelTabs)
+
+        let params = targetState ? header.subscribeParams : header.unsubscribeParams
+        InnerTubeClient.shared.setChannelSubscribed(targetState, channelId: header.channelId, params: params) { [weak self] result in
+            guard let self else { return }
+            if case .failure = result {
+                var reverted = optimistic
+                reverted.isSubscribed = !targetState
+                self.currentChannelHeader = reverted
+                self.browse.updateChannelHeader(reverted, tabs: self.currentChannelTabs)
+            }
+        }
+    }
+
     private func toggleSidebar() {
         if browse.isHidden {
-            let show = sidebar.isHidden
-            sidebar.isHidden = !show
-            contentLeadingToEdge.isActive = !show
-            contentLeadingToSidebar.isActive = show
+            sidebar.isHidden.toggle()
+            syncSidebarLeadingConstraints()
             layoutSubtreeIfNeeded()
             return
         }
         isSidebarCollapsed.toggle()
+        sidebar.isHidden = false
         sidebar.setCollapsed(isSidebarCollapsed)
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
-            context.allowsImplicitAnimation = true
-            sidebarWidth.animator().constant = isSidebarCollapsed ? 76 : 224
-            layoutSubtreeIfNeeded()
-        }
+        sidebarWidth.constant = isSidebarCollapsed ? 76 : 224
+        syncSidebarLeadingConstraints()
+        layoutSubtreeIfNeeded()
     }
 
     private func selectChip(_ chip: NativeChip) {
         selectedChip = chip.title
-        // The first chip ("All") has no token: it simply means the normal home feed.
+        let activeSource = current ?? .browse(Self.homeID)
+        // The first chip ("All") has no token: it simply means reloading the active feed.
         guard let token = chip.token else {
-            load(.browse(Self.homeID), keepChips: true)
+            load(activeSource, keepChips: true)
             return
         }
 
@@ -620,7 +710,7 @@ final class NativeShellView: NSView {
             case .failure(let error):
                 self.browse.showMessage(error.localizedDescription, canRetry: true)
             case .success(let page):
-                self.finishPage(page, source: .browse(Self.homeID), showHero: false, keepChips: true)
+                self.finishPage(page, source: activeSource, showHero: false, keepChips: true)
             }
         }
     }
@@ -644,6 +734,10 @@ final class NativeShellView: NSView {
         case .browse(let id):
             browse.isHistoryMode = false
             sidebar.setSelected(NativeDestination.allCases.first { $0.browseId == id })
+        case .channel:
+            browse.isHistoryMode = false
+            sidebar.setSelected(nil)
+            topBar.setQuery("")
         case .search(let query):
             browse.isHistoryMode = false
             sidebar.setSelected(nil)
@@ -672,14 +766,53 @@ final class NativeShellView: NSView {
                     self.loadLoggedOutHomeFallback(generation: gen, keepChips: keepChips)
                     return
                 }
+                if case .channel(let id, let name, let params, let fallbackURL) = source,
+                   params == nil, page.videos.isEmpty {
+                    if let hdr = page.channelHeader { self.currentChannelHeader = hdr }
+                    if !page.channelTabs.isEmpty { self.currentChannelTabs = page.channelTabs }
+                    self.loadChannelFallback(id: id, name: name, fallbackURL: fallbackURL, generation: gen)
+                    return
+                }
                 self.finishPage(page, source: source, showHero: isHome && self.isAllChipSelected(for: page), keepChips: keepChips)
             }
         }
 
         switch source {
         case .browse(let id): InnerTubeClient.shared.browse(id: id, completion: handler)
+        case .channel(let id, _, let params, _):
+            InnerTubeClient.shared.browse(id: id, params: params, completion: handler)
         case .search(let query): InnerTubeClient.shared.search(query: query, completion: handler)
         case .downloads, .watchHistory: break
+        }
+    }
+
+    private func loadChannelFallback(id: String, name: String, fallbackURL: URL?, generation gen: Int) {
+        browse.setLoading(true)
+        let videosTabParam = id.hasPrefix("UC") ? "EgZ2aWRlb3PyBgQKAjoA" : nil
+        InnerTubeClient.shared.browse(id: id, params: videosTabParam) { [weak self] result in
+            guard let self, gen == self.generation else { return }
+            self.browse.setLoading(false)
+            if case .success(let page) = result, !page.videos.isEmpty {
+                self.finishPage(page, source: .channel(id: id, name: name, params: videosTabParam, fallbackURL: fallbackURL), showHero: false, keepChips: false)
+                return
+            }
+            if let header = self.currentChannelHeader {
+                self.browse.setContent(
+                    hero: nil,
+                    channelHeader: header,
+                    channelTabs: self.currentChannelTabs,
+                    videos: [],
+                    chips: [],
+                    selectedChip: nil
+                )
+                self.onNavigationStateChange?()
+            } else if !name.isEmpty {
+                self.search(name)
+            } else if let fallbackURL {
+                self.onOpenWebURL?(fallbackURL)
+            } else {
+                self.browse.showMessage(self.emptyMessage(for: .channel(id: id, name: name, params: nil, fallbackURL: fallbackURL)), canRetry: true)
+            }
         }
     }
 
@@ -716,20 +849,41 @@ final class NativeShellView: NSView {
         continuationEndpoint = source.continuationEndpoint
         page.videos.forEach { seenIDs.insert($0.id) }
 
-        guard !page.videos.isEmpty else {
+        let isChannel: Bool
+        if case .channel = source { isChannel = true } else { isChannel = false }
+
+        if isChannel {
+            if let hdr = page.channelHeader { currentChannelHeader = hdr }
+            if !page.channelTabs.isEmpty { currentChannelTabs = page.channelTabs }
+        } else {
+            currentChannelHeader = nil
+            currentChannelTabs = []
+        }
+
+        guard !page.videos.isEmpty || currentChannelHeader != nil else {
             browse.showMessage(emptyMessage(for: source), canRetry: true)
             return
         }
 
-        if source == .browse(Self.homeID) {
+        if source == .browse(Self.homeID) || isChannel {
             if !keepChips || chips.isEmpty { chips = page.chips }
+            if selectedChip == nil {
+                selectedChip = chips.first(where: { $0.isSelected })?.title
+            }
         } else {
             chips = []
         }
 
         let hero = showHero ? page.videos.first : nil
         let grid = showHero ? Array(page.videos.dropFirst()) : page.videos
-        browse.setContent(hero: hero, videos: grid, chips: chips, selectedChip: selectedChip)
+        browse.setContent(
+            hero: hero,
+            channelHeader: currentChannelHeader,
+            channelTabs: currentChannelTabs,
+            videos: grid,
+            chips: chips,
+            selectedChip: selectedChip
+        )
         onNavigationStateChange?()
         DispatchQueue.main.async { [weak self] in
             self?.browse.checkNeedMore()
@@ -744,6 +898,8 @@ final class NativeShellView: NSView {
         case .browse(let id):
             if id == Self.homeID { return "Nothing to show yet.\nTry again in a moment." }
             return "Nothing here yet.\nIf you expected videos, sign in with the profile button."
+        case .channel(_, let name, _, _):
+            return name.isEmpty ? "No videos found for this channel." : "No videos found for \(name)."
         }
     }
 

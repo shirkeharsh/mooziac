@@ -118,6 +118,7 @@ final class ProgressBarView: NSView {
 
 /// Aspect-fill image view backed by a layer (NSImageView can't aspect-fill).
 final class ThumbnailView: NSView {
+    var onHoverChanged: ((Bool) -> Void)?
     private let imageLayer = CALayer()
     private(set) var representedURL: URL?
 
@@ -140,6 +141,24 @@ final class ThumbnailView: NSView {
         CATransaction.setDisableActions(true)
         imageLayer.frame = bounds
         CATransaction.commit()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) { return }
+        onHoverChanged?(false)
     }
 
     func setURL(_ url: URL?, fallbackURL: URL? = nil, maxPixelSize: Int = 960) {

@@ -131,9 +131,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private func setupMainMenu() {
         let mainMenu = NSMenu()
+
+        // App menu (gives macOS a real menu bar when YouTube window uses .regular activation policy)
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Mooziac")
+        appMenu.addItem(withTitle: "About Mooziac", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: "Hide Mooziac", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthersItem = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: "Quit Mooziac", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit menu
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
-        
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(NSMenuItem.separator())
@@ -141,22 +156,53 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
+
+        // Window menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let fsItem = windowMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fsItem.keyEquivalentModifierMask = [.command, .control]
+        windowMenu.addItem(NSMenuItem.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
         NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if StatusItemManager.shared?.currentMode == .youtube {
+            MainVideoWindowController.shared.restoreWindowFromMinimizeOrHidden()
+        }
+        return true
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            if let code = ListenTogetherManager.extractRoomCode(from: url.absoluteString) {
-                let handleJoin = {
-                    StatusItemManager.shared?.presentDynamicIslandForListenTogether()
-                    ListenTogetherManager.shared.joinRoom(code: code)
+            if let info = ListenTogetherManager.extractInviteLinkInfo(from: url.absoluteString) {
+                let handleJoin: () -> Void = {
+                    Task { @MainActor in
+                        let preview = await ListenTogetherManager.shared.fetchRoomPreview(code: info.code)
+                        // A link can come from anywhere, so ask before joining a room.
+                        NSApp.activate(ignoringOtherApps: true)
+                        let alert = NSAlert()
+                        alert.messageText = "Join Listen Along room \(info.code)?"
+                        alert.informativeText = Self.buildInviteConfirmationText(info: info, preview: preview)
+                        alert.addButton(withTitle: "Join")
+                        alert.addButton(withTitle: "Cancel")
+                        guard alert.runModal() == .alertFirstButtonReturn else { return }
+                        StatusItemManager.shared?.presentDynamicIslandForListenTogether()
+                        ListenTogetherManager.shared.joinRoom(code: info.code)
+                    }
                 }
                 if StatusItemManager.shared != nil {
                     handleJoin()
@@ -166,6 +212,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 break
             }
         }
+    }
+
+    private static func buildInviteConfirmationText(
+        info: ListenTogetherManager.JamInviteLinkInfo,
+        preview: JamRoomState?
+    ) -> String {
+        var lines: [String] = []
+        let hostName = preview?.participants.first(where: { $0.isHost })?.displayName
+
+        if let hostName, !hostName.isEmpty {
+            lines.append("Host: \(hostName)")
+        } else {
+            lines.append("Host: Unavailable (room offline or unreachable)")
+        }
+
+        if let sharedBy = info.sharedBy {
+            if let hostName, sharedBy == hostName {
+                lines.append("Shared by: \(sharedBy) (Host)")
+            } else if preview?.participants.contains(where: { $0.displayName == sharedBy }) == true {
+                lines.append("Shared by: \(sharedBy) (in room)")
+            } else {
+                lines.append("Shared by: \(sharedBy) (from link)")
+            }
+        }
+
+        if let track = preview?.currentTrack, !track.title.isEmpty {
+            let trackLabel = track.artist.isEmpty ? track.title : "\(track.title) — \(track.artist)"
+            lines.append("Playing: \(trackLabel)")
+        }
+
+        lines.append("")
+        lines.append("Only join rooms from people you trust.")
+        return lines.joined(separator: "\n")
     }
 
     func applicationWillTerminate(_ notification: Notification) {

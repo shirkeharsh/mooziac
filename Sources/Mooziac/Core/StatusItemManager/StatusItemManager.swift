@@ -499,7 +499,8 @@ class StatusItemManager: NSObject {
         currentMode = .youtube
         animateMenuBarIcon(to: .youtube)
 
-        // 3. Keep activation policy as .accessory so YouTube stays strictly in the menu bar with NO Dock icon
+        // 3. Keep .accessory activation policy in windowed YouTube mode so Mooziac stays out of
+        // the Dock; MainVideoWindowController temporarily enables .regular only during fullscreen.
         NSApp.setActivationPolicy(.accessory)
 
         // 4. Precompile ad rules & show YouTube window

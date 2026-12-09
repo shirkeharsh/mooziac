@@ -30,6 +30,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private var pendingWebRevealTimeoutWorkItem: DispatchWorkItem?
     private var isYouTubeDownloadActive = false
     private var webViewIdleTeardownWorkItem: DispatchWorkItem?
+    /// How long the hidden YouTube web view (and its WebContent process) is kept warm before it is
+    /// torn down. Re-creating it means re-booting the whole YouTube page, which is the slow part
+    /// of opening a video. Raise for faster opens, lower to free memory sooner.
+    private static let webViewIdleTeardownDelay: TimeInterval = 600
     private var lastVisitedURL: URL? = URL(string: "https://www.youtube.com")
     private var webViewConstraints: [NSLayoutConstraint] = []
     private let playerBridge: YouTubePlayerBridge
@@ -43,6 +47,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private var canGoBackObserver: NSKeyValueObservation?
     private var canGoForwardObserver: NSKeyValueObservation?
     private var headerBarHeightConstraint: NSLayoutConstraint?
+    private var headerBarTopConstraint: NSLayoutConstraint?
+    private var headerBarConstraints: [NSLayoutConstraint] = []
+    private var fullscreenTitlebarAccessory: NSTitlebarAccessoryViewController?
     private var webViewTopConstraint: NSLayoutConstraint?
     private var nativeShellTopConstraint: NSLayoutConstraint?
     private var mouseCheckTimer: Timer?
@@ -55,6 +62,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     private var pendingCloseAfterFullScreenExit: Bool = false
     private var pendingMinimizeAfterFullScreenExit: Bool = false
     private var wasInPictureInPicture: Bool = false
+    public private(set) var isWebMiniplayerActive: Bool = false
+    private var miniplayerOverlayView: NSView?
+    private var miniplayerOverlayConstraints: [NSLayoutConstraint] = []
 
     private var videoTrimmerOverlay: VideoTrimmerOverlayView?
     private var latestHeatmapMarkers: [(time: Double, intensity: Double)] = []
@@ -77,6 +87,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         window.title = "Mooziac"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = false
         window.acceptsMouseMovedEvents = true
         window.isOpaque = true
@@ -119,32 +130,28 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         visualEffectBackdrop.translatesAutoresizingMaskIntoConstraints = false
 
         headerBarView.translatesAutoresizingMaskIntoConstraints = false
-        headerBarView.onHoverStateChanged = { [weak self] isHovered in
-            guard let self = self, let win = self.window, win.styleMask.contains(.fullScreen) else { return }
-            if isHovered {
-                self.showOverlayHeaderBar()
-            } else {
-                self.scheduleHeaderBarHide()
-            }
-        }
 
         container.addSubview(visualEffectBackdrop)
         container.addSubview(headerBarView)
 
         let heightConstraint = headerBarView.heightAnchor.constraint(equalToConstant: 44)
         self.headerBarHeightConstraint = heightConstraint
+        let topConstraint = headerBarView.topAnchor.constraint(equalTo: container.topAnchor)
+        self.headerBarTopConstraint = topConstraint
+        let barConstraints = [
+            topConstraint,
+            headerBarView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            headerBarView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            heightConstraint
+        ]
+        self.headerBarConstraints = barConstraints
 
         NSLayoutConstraint.activate([
             visualEffectBackdrop.topAnchor.constraint(equalTo: container.topAnchor),
             visualEffectBackdrop.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             visualEffectBackdrop.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            visualEffectBackdrop.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-
-            headerBarView.topAnchor.constraint(equalTo: container.topAnchor),
-            headerBarView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            headerBarView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            heightConstraint
-        ])
+            visualEffectBackdrop.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ] + barConstraints)
 
         if YouTubeSettings.shared.isNativeUIEnabled {
             installNativeShell(in: container)
@@ -199,6 +206,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             guard let url = video.watchURL else { return }
             self?.loadURL(url)
         }
+        shell.onOpenWebURL = { [weak self] url in
+            self?.loadURL(url)
+        }
         shell.onOpenShorts = { [weak self] in self?.headerBarDidTapShorts() }
         shell.onAvatarTap = { [weak self] view in self?.showAccountMenu(from: view) }
         shell.onNavigationStateChange = { [weak self] in self?.refreshNavigationButtons() }
@@ -207,12 +217,19 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             self.pendingWebReveal = false
             self.pendingWebRevealTimeoutWorkItem?.cancel()
             self.pendingWebRevealTimeoutWorkItem = nil
-            if self.webView?.isHidden == false {
-                self.stopHiddenWebPlayer()
+            if self.webView?.isHidden == false && !self.isWebMiniplayerActive {
+                if VideoPlayerCoordinator.shared.currentState.isPlaying {
+                    self.enterWebMiniplayer()
+                } else {
+                    self.stopHiddenWebPlayer()
+                }
                 self.lastVisitedURL = URL(string: "https://www.youtube.com")
                 self.refreshNavigationButtons()
             }
             shell.setBrowseVisible(true)
+        }
+        shell.onWillOpenLocalPlayer = { [weak self] in
+            self?.stopHiddenWebPlayer()
         }
 
         nativeShell = shell
@@ -220,11 +237,14 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     /// Stops any playing video/Shorts audio and hides the web player.
-    /// Schedules WebContent process teardown after 45s if the user stays on Native Home.
+    /// Schedules WebContent process teardown after `webViewIdleTeardownDelay` if the user stays on Native Home.
     private func stopHiddenWebPlayer() {
+        HoverPreviewManager.shared.stopImmediately()
+        isWebMiniplayerActive = false
+        miniplayerOverlayView?.isHidden = true
         VideoPlayerCoordinator.shared.pause()
         if let wv = webView {
-            wv.evaluateJavaScript("document.querySelectorAll('video, audio').forEach(function(m){ try { m.pause(); m.muted = true; } catch(e){} });", completionHandler: nil)
+            wv.evaluateJavaScript("document.documentElement.classList.remove('mooziac-mini-embed'); document.querySelectorAll('video, audio').forEach(function(m){ try { m.pause(); m.muted = true; } catch(e){} });", completionHandler: nil)
             wv.stopLoading()
             wv.isHidden = true
             wv.alphaValue = 1.0
@@ -236,7 +256,142 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             self.teardownWebView()
         }
         webViewIdleTeardownWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45.0, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.webViewIdleTeardownDelay, execute: item)
+    }
+
+    /// Ensures `nativeShell.topAnchor` stays anchored cleanly when switching back to Home/miniplayer
+    /// whether the window is currently in macOS fullscreen or windowed mode.
+    private func syncNativeShellTopConstraint() {
+        guard let container = containerView, let shell = nativeShell else { return }
+        let isFullscreen = window?.styleMask.contains(.fullScreen) == true
+        nativeShellTopConstraint?.isActive = false
+        nativeShellTopConstraint = isFullscreen
+            ? shell.topAnchor.constraint(equalTo: container.topAnchor)
+            : shell.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+        nativeShellTopConstraint?.isActive = true
+    }
+
+    /// Drops the currently playing web video into a floating bottom-right miniplayer over Native Browse.
+    public func minimizePlayingVideoToMiniplayer() {
+        guard let shell = nativeShell else { return }
+        if isPlayerFullscreen { handleBridgeFullscreenRequest(wantsFullscreen: false) }
+        syncNativeShellTopConstraint()
+        enterWebMiniplayer()
+        lastVisitedURL = URL(string: "https://www.youtube.com")
+        shell.isHidden = false
+        shell.alphaValue = 1.0
+        shell.setBrowseVisible(true)
+        shell.activate()
+        refreshNavigationButtons()
+    }
+
+    private func enterWebMiniplayer() {
+        guard let container = containerView, let shell = nativeShell, let wv = webView else { return }
+        pendingWebReveal = false
+        pendingWebRevealTimeoutWorkItem?.cancel()
+        pendingWebRevealTimeoutWorkItem = nil
+        webViewIdleTeardownWorkItem?.cancel()
+        webViewIdleTeardownWorkItem = nil
+        if isPlayerFullscreen { handleBridgeFullscreenRequest(wantsFullscreen: false) }
+
+        isWebMiniplayerActive = true
+        wv.isHidden = false
+        wv.alphaValue = 1.0
+        wv.wantsLayer = true
+        wv.layer?.cornerRadius = 14
+        wv.layer?.masksToBounds = true
+        wv.layer?.borderWidth = 1.0
+        wv.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
+
+        NSLayoutConstraint.deactivate(webViewConstraints)
+        webViewTopConstraint?.isActive = false
+        let anchorView = shell.contentArea
+        let w = wv.widthAnchor.constraint(equalToConstant: 360)
+        let h = wv.heightAnchor.constraint(equalToConstant: 202.5)
+        let trailing = wv.trailingAnchor.constraint(equalTo: anchorView.trailingAnchor, constant: -16)
+        let bottom = wv.bottomAnchor.constraint(equalTo: anchorView.bottomAnchor, constant: -16)
+        self.webViewTopConstraint = nil
+        self.webViewConstraints = [w, h, trailing, bottom]
+        NSLayoutConstraint.activate(self.webViewConstraints)
+
+        ensureMiniplayerOverlay(in: container, anchoredTo: wv)
+        miniplayerOverlayView?.isHidden = false
+        wv.evaluateJavaScript("document.documentElement.classList.add('mooziac-mini-embed'); window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+        container.layoutSubtreeIfNeeded()
+        refreshNavigationButtons()
+    }
+
+    private func ensureMiniplayerOverlay(in container: NSView, anchoredTo wv: YouTubeWebView) {
+        if let existing = miniplayerOverlayView {
+            container.addSubview(existing, positioned: .above, relativeTo: wv)
+            NSLayoutConstraint.deactivate(miniplayerOverlayConstraints)
+            miniplayerOverlayConstraints = [
+                existing.topAnchor.constraint(equalTo: wv.topAnchor, constant: 8),
+                existing.trailingAnchor.constraint(equalTo: wv.trailingAnchor, constant: -8)
+            ]
+            NSLayoutConstraint.activate(miniplayerOverlayConstraints)
+            return
+        }
+
+        let pill = NSView()
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.wantsLayer = true
+        pill.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.78).cgColor
+        pill.layer?.cornerRadius = 12
+        pill.layer?.borderWidth = 0.75
+        pill.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
+
+        let expandBtn = NSButton()
+        expandBtn.translatesAutoresizingMaskIntoConstraints = false
+        expandBtn.bezelStyle = .inline
+        expandBtn.isBordered = false
+        expandBtn.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Expand Player")
+        expandBtn.contentTintColor = .white
+        expandBtn.toolTip = "Return to Full Player"
+        expandBtn.target = self
+        expandBtn.action = #selector(expandMiniplayerTapped)
+
+        let closeBtn = NSButton()
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.bezelStyle = .inline
+        closeBtn.isBordered = false
+        closeBtn.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Miniplayer")
+        closeBtn.contentTintColor = .white
+        closeBtn.toolTip = "Close Miniplayer"
+        closeBtn.target = self
+        closeBtn.action = #selector(closeMiniplayerTapped)
+
+        pill.addSubview(expandBtn)
+        pill.addSubview(closeBtn)
+        NSLayoutConstraint.activate([
+            pill.heightAnchor.constraint(equalToConstant: 24),
+            expandBtn.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+            expandBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            expandBtn.widthAnchor.constraint(equalToConstant: 16),
+            expandBtn.heightAnchor.constraint(equalToConstant: 16),
+            closeBtn.leadingAnchor.constraint(equalTo: expandBtn.trailingAnchor, constant: 8),
+            closeBtn.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
+            closeBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            closeBtn.widthAnchor.constraint(equalToConstant: 16),
+            closeBtn.heightAnchor.constraint(equalToConstant: 16)
+        ])
+
+        container.addSubview(pill, positioned: .above, relativeTo: wv)
+        miniplayerOverlayConstraints = [
+            pill.topAnchor.constraint(equalTo: wv.topAnchor, constant: 8),
+            pill.trailingAnchor.constraint(equalTo: wv.trailingAnchor, constant: -8)
+        ]
+        NSLayoutConstraint.activate(miniplayerOverlayConstraints)
+        self.miniplayerOverlayView = pill
+    }
+
+    @objc private func expandMiniplayerTapped() {
+        revealWebView()
+    }
+
+    @objc private func closeMiniplayerTapped() {
+        stopHiddenWebPlayer()
+        refreshNavigationButtons()
     }
 
     /// Back to the native Home/search screen (pauses whatever was playing).
@@ -246,6 +401,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         shell.setLoadingIndicator(false)
         if isPlayerFullscreen { handleBridgeFullscreenRequest(wantsFullscreen: false) }
         stopHiddenWebPlayer()
+        syncNativeShellTopConstraint()
         lastVisitedURL = URL(string: "https://www.youtube.com")
         shell.isHidden = false
         shell.alphaValue = 1.0
@@ -256,6 +412,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     /// Switch from the native screen to the web player (watching, Shorts, sign-in).
     private func revealWebView() {
+        HoverPreviewManager.shared.stopImmediately()
         pendingWebRevealTimeoutWorkItem?.cancel()
         pendingWebRevealTimeoutWorkItem = nil
         webViewIdleTeardownWorkItem?.cancel()
@@ -265,18 +422,32 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         shell.setLoadingIndicator(false)
         shell.isHidden = false
         shell.setBrowseVisible(false)
-        if let wv = webView, wv.isHidden {
-            sessionBackBase = wv.url == nil ? 0 : wv.backForwardList.backList.count + 1
-            wv.alphaValue = 0.0
-            wv.isHidden = false
-            wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak wv] in
-                wv?.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+        if let wv = webView, (wv.isHidden || isWebMiniplayerActive) {
+            let wasMini = isWebMiniplayerActive
+            isWebMiniplayerActive = false
+            miniplayerOverlayView?.isHidden = true
+            wv.layer?.borderWidth = 0
+            wv.layer?.borderColor = nil
+            let isWindowFullscreen = window?.styleMask.contains(.fullScreen) == true
+            if wasMini {
+                wv.evaluateJavaScript("document.documentElement.classList.remove('mooziac-mini-embed'); window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+                updateFullscreenLayout(isFullscreen: isWindowFullscreen)
+            } else {
+                sessionBackBase = wv.url == nil ? 0 : wv.backForwardList.backList.count + 1
+                wv.alphaValue = 0.0
+                wv.isHidden = false
+                updateFullscreenLayout(isFullscreen: isWindowFullscreen)
+                wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak wv] in
+                    wv?.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+                }
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.22
+                    wv.animator().alphaValue = 1.0
+                }
             }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
-                wv.animator().alphaValue = 1.0
-            }
+        } else {
+            updateFullscreenLayout(isFullscreen: window?.styleMask.contains(.fullScreen) == true)
         }
         refreshNavigationButtons()
         if let wv = webView, !wv.isHidden, shell.isSearchFieldFocused != true {
@@ -285,11 +456,11 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     private func refreshNavigationButtons() {
-        if let shell = nativeShell, webView?.isHidden != false {
+        if let shell = nativeShell, (webView?.isHidden != false || isWebMiniplayerActive) {
             headerBarView.updateNavigationState(canGoBack: shell.canGoBack || shell.isLocalPlayerVisible, canGoForward: false)
             return
         }
-        let webVisible = webView?.isHidden == false
+        let webVisible = webView?.isHidden == false && !isWebMiniplayerActive
         let back = (webView?.canGoBack ?? false) || (nativeShell != nil && webVisible)
         headerBarView.updateNavigationState(canGoBack: back, canGoForward: webView?.canGoForward ?? false)
     }
@@ -322,15 +493,22 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
                 container.addSubview(wv, positioned: .above, relativeTo: shell)
             } else {
                 container.addSubview(wv)
-                container.addSubview(headerBarView, positioned: .above, relativeTo: wv)
+                if fullscreenTitlebarAccessory == nil {
+                    container.addSubview(headerBarView, positioned: .above, relativeTo: wv)
+                }
             }
             headerBarView.wantsLayer = true
             headerBarView.layer?.zPosition = 1000
 
             let anchorView: NSView = nativeShell?.contentArea ?? container
-            let topConstraint = nativeShell != nil
-                ? wv.topAnchor.constraint(equalTo: anchorView.topAnchor)
-                : wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+            let topConstraint: NSLayoutConstraint
+            if nativeShell != nil {
+                topConstraint = wv.topAnchor.constraint(equalTo: anchorView.topAnchor)
+            } else if fullscreenTitlebarAccessory != nil {
+                topConstraint = wv.topAnchor.constraint(equalTo: container.topAnchor)
+            } else {
+                topConstraint = wv.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+            }
             self.webViewTopConstraint = topConstraint
             if nativeShell != nil {
                 wv.wantsLayer = true
@@ -446,8 +624,11 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         // show the native Home instead.
         urlObserver = wv.observe(\.url, options: [.new]) { [weak self] webView, _ in
             DispatchQueue.main.async {
-                guard let self, self.nativeShell != nil, !webView.isHidden,
+                guard let self, self.nativeShell != nil, !webView.isHidden, !self.isWebMiniplayerActive,
                       Self.isYouTubeHome(webView.url) else { return }
+                if VideoPlayerCoordinator.shared.currentState.isPlaying {
+                    return
+                }
                 self.showNativeBrowse()
             }
         }
@@ -511,7 +692,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     @objc public func goBack() {
-        if let shell = nativeShell, webView?.isHidden != false {
+        if let shell = nativeShell, (webView?.isHidden != false || isWebMiniplayerActive) {
             if shell.isLocalPlayerVisible {
                 shell.closeLocalPlayer()
             } else {
@@ -521,8 +702,11 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         }
         if nativeShell != nil {
             // Web player in native mode: step back inside this viewing session, then return to the native screen
+            // (dropping into miniplayer if a video is actively playing).
             if let wv = webView, wv.backForwardList.backList.count > sessionBackBase {
                 wv.goBack()
+            } else if VideoPlayerCoordinator.shared.currentState.isPlaying {
+                minimizePlayingVideoToMiniplayer()
             } else {
                 showNativeBrowse()
             }
@@ -717,10 +901,18 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         KeyboardShortcutHandler.shared.stopMonitoring()
         nativeShell?.hideSearchSuggestions()
         VideoPlayerCoordinator.shared.pause()
-        teardownWebView()
+        HoverPreviewManager.shared.teardown()
+        if nativeShell != nil {
+            // Keep the (blank, silent) web view warm for a while so the next open is fast.
+            // It is still torn down automatically after `webViewIdleTeardownDelay`.
+            stopHiddenWebPlayer()
+        } else {
+            teardownWebView()
+        }
         InnerTubeClient.shared.shutdown()
         isPlayerFullscreen = false
         wasWindowAlreadyInFullScreenBeforePlayer = false
+        NSApp.presentationOptions = []
         window?.alphaValue = 1.0
         window?.ignoresMouseEvents = false
         window?.orderOut(nil)
@@ -749,6 +941,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             if windowExitsWithPlayer { return }
         }
         wasWindowAlreadyInFullScreenBeforePlayer = false
+        if !win.styleMask.contains(.fullScreen) {
+            NSApp.setActivationPolicy(.regular)
+        }
         win.collectionBehavior = [.fullScreenPrimary]
         win.toggleFullScreen(nil)
     }
@@ -773,6 +968,12 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     public func updateFullscreenLayout(isFullscreen: Bool) {
         guard let container = self.containerView else { return }
+        stopFullscreenMouseMonitoring()
+        if isFullscreen {
+            attachHeaderBarAsFullscreenTitlebarAccessory()
+        } else {
+            detachHeaderBarFromFullscreenTitlebarAccessory()
+        }
         guard let wv = self.webView else {
             if let shell = nativeShell {
                 nativeShellTopConstraint?.isActive = false
@@ -782,13 +983,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
                 nativeShellTopConstraint?.isActive = true
                 shell.setLocalPlayerFullscreen(isFullscreen && shell.isLocalPlayerVisible)
             }
-            if isFullscreen {
-                headerBarView.alphaValue = 0.0
-                headerBarView.isHidden = true
-            } else {
-                headerBarView.alphaValue = 1.0
-                headerBarView.isHidden = false
-            }
+            headerBarTopConstraint?.constant = 0
+            headerBarView.alphaValue = 1.0
+            headerBarView.isHidden = false
             container.layoutSubtreeIfNeeded()
             return
         }
@@ -797,35 +994,47 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         webViewTopConstraint?.isActive = false
         if isFullscreen {
             nativeShell?.hideSearchSuggestions()
-            if nativeShell?.isLocalPlayerVisible == true {
-                nativeShell?.isHidden = false
+            if let shell = nativeShell, (wv.isHidden || isWebMiniplayerActive) {
+                shell.isHidden = false
                 nativeShellTopConstraint?.isActive = false
-                if let shell = nativeShell {
-                    nativeShellTopConstraint = shell.topAnchor.constraint(equalTo: container.topAnchor)
-                    nativeShellTopConstraint?.isActive = true
+                nativeShellTopConstraint = shell.topAnchor.constraint(equalTo: container.topAnchor)
+                nativeShellTopConstraint?.isActive = true
+                shell.setLocalPlayerFullscreen(shell.isLocalPlayerVisible)
+                if isWebMiniplayerActive {
+                    enterWebMiniplayer()
                 }
-                nativeShell?.setLocalPlayerFullscreen(true)
             } else {
                 nativeShell?.isHidden = true
+                wv.layer?.cornerRadius = 0
+                let topConstraint = wv.topAnchor.constraint(equalTo: container.topAnchor)
+                self.webViewTopConstraint = topConstraint
+                let constraints = [
+                    topConstraint,
+                    wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                    wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                    wv.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+                ]
+                self.webViewConstraints = constraints
+                NSLayoutConstraint.activate(constraints)
             }
-            wv.layer?.cornerRadius = 0
-            let topConstraint = wv.topAnchor.constraint(equalTo: container.topAnchor)
-            self.webViewTopConstraint = topConstraint
-            let constraints = [
-                topConstraint,
-                wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                wv.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-            ]
-            self.webViewConstraints = constraints
-            NSLayoutConstraint.activate(constraints)
-            headerBarHeightConstraint?.constant = 44
-            headerBarView.layer?.zPosition = 1000
-            headerBarView.alphaValue = 0.0
-            headerBarView.isHidden = true
-            startFullscreenMouseMonitoring()
+            headerBarTopConstraint?.constant = 0
+            headerBarView.alphaValue = 1.0
+            headerBarView.isHidden = false
         } else {
-            stopFullscreenMouseMonitoring()
+            headerBarTopConstraint?.constant = 0
+            if isWebMiniplayerActive, let shell = nativeShell {
+                shell.isHidden = false
+                nativeShellTopConstraint?.isActive = false
+                nativeShellTopConstraint = shell.topAnchor.constraint(equalTo: headerBarView.bottomAnchor)
+                nativeShellTopConstraint?.isActive = true
+                shell.setBrowseVisible(true)
+                enterWebMiniplayer()
+                headerBarHeightConstraint?.constant = 44
+                headerBarView.alphaValue = 1.0
+                headerBarView.isHidden = false
+                container.layoutSubtreeIfNeeded()
+                return
+            }
             nativeShell?.isHidden = false
             if let shell = nativeShell {
                 nativeShellTopConstraint?.isActive = false
@@ -848,10 +1057,78 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             self.webViewConstraints = constraints
             NSLayoutConstraint.activate(constraints)
             headerBarHeightConstraint?.constant = 44
+            headerBarTopConstraint?.constant = 0
             headerBarView.alphaValue = 1.0
             headerBarView.isHidden = false
         }
         container.layoutSubtreeIfNeeded()
+    }
+
+    /// Places `headerBarView` directly inside `NSTitlebarView` (`layoutAttribute = .trailing`, full
+    /// window width) during macOS fullscreen so macOS slides down BOTH the real Menu Bar and
+    /// Mooziac's navbar together with zero empty titlebar bar in between.
+    private func attachHeaderBarAsFullscreenTitlebarAccessory() {
+        guard fullscreenTitlebarAccessory == nil, let win = window else { return }
+        nativeShellTopConstraint?.isActive = false
+        webViewTopConstraint?.isActive = false
+        NSLayoutConstraint.deactivate(headerBarConstraints)
+
+        let targetWidth = max(600, win.screen?.frame.width ?? win.frame.width)
+        headerBarView.removeFromSuperview()
+        let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: targetWidth, height: 32))
+        wrapper.translatesAutoresizingMaskIntoConstraints = true
+        wrapper.autoresizingMask = [.width, .height]
+        headerBarView.translatesAutoresizingMaskIntoConstraints = false
+        headerBarView.isHidden = false
+        headerBarView.alphaValue = 1.0
+        wrapper.addSubview(headerBarView)
+        NSLayoutConstraint.activate([
+            headerBarView.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            headerBarView.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+            headerBarView.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
+            headerBarView.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor)
+        ])
+
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = wrapper
+        accessory.layoutAttribute = .trailing
+        accessory.fullScreenMinHeight = 0
+        fullscreenTitlebarAccessory = accessory
+        win.addTitlebarAccessoryViewController(accessory)
+    }
+
+    private func syncFullscreenAccessoryWidth() {
+        guard let win = window, let accessory = fullscreenTitlebarAccessory else { return }
+        let targetWidth = max(600, win.frame.width)
+        if abs(accessory.view.frame.width - targetWidth) > 0.5 {
+            var f = accessory.view.frame
+            f.size.width = targetWidth
+            accessory.view.frame = f
+        }
+    }
+
+    private func detachHeaderBarFromFullscreenTitlebarAccessory() {
+        guard let container = containerView else { return }
+        if let accessory = fullscreenTitlebarAccessory {
+            if let win = window, let idx = win.titlebarAccessoryViewControllers.firstIndex(of: accessory) {
+                win.removeTitlebarAccessoryViewController(at: idx)
+            }
+            fullscreenTitlebarAccessory = nil
+        }
+        if headerBarView.superview !== container {
+            headerBarView.removeFromSuperview()
+            headerBarView.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(headerBarView, positioned: .above, relativeTo: nil)
+            NSLayoutConstraint.activate(headerBarConstraints)
+        }
+    }
+
+    /// Leaves room above `headerBarView` in fullscreen so the auto-hidden macOS menu bar
+    /// slides down cleanly above our navbar without covering it.
+    private func fullscreenHeaderTopOffset() -> CGFloat {
+        let menuThickness = NSStatusBar.system.thickness
+        let safeTop = containerView?.safeAreaInsets.top ?? 0
+        return max(menuThickness, safeTop)
     }
 
     public func startFullscreenMouseMonitoring() {
@@ -872,48 +1149,13 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func handleMouseMovementForTopEdge() {
-        guard let win = window, win.styleMask.contains(.fullScreen) else { return }
-        let mouseLoc = NSEvent.mouseLocation
-        let screen = win.screen ?? NSScreen.main
-        let screenFrame = screen?.frame ?? win.frame
-
-        // Check if mouse is horizontally within the window's screen
-        guard mouseLoc.x >= screenFrame.minX && mouseLoc.x <= screenFrame.maxX else { return }
-        guard mouseLoc.y >= screenFrame.minY && mouseLoc.y <= screenFrame.maxY else { return }
-
-        let distanceFromTop = screenFrame.maxY - mouseLoc.y
-
-        // Top edge detection: mouse touches within 20 points of the top edge
-        if distanceFromTop <= 20 {
-            showOverlayHeaderBar()
-        } else if distanceFromTop <= 52 {
-            // Mouse is interacting with or hovering directly over the header bar (44pt)
-            // Cancel any pending hide countdown so it stays steady
-            if headerBarHideTimer != nil {
-                headerBarHideTimer?.invalidate()
-                headerBarHideTimer = nil
-            }
-        } else if distanceFromTop > 65 {
-            // Mouse moved down into video content
-            if !headerBarView.isHidden && headerBarView.alphaValue > 0.05 && headerBarHideTimer == nil {
-                scheduleHeaderBarHide()
-            }
-        }
+        // Navbar stays hidden in fullscreen; macOS menu bar handles top-edge hover cleanly.
     }
 
     public func showOverlayHeaderBar() {
+        // Intentionally kept hidden in fullscreen.
         headerBarHideTimer?.invalidate()
         headerBarHideTimer = nil
-        guard let win = window, win.styleMask.contains(.fullScreen) else { return }
-        if headerBarView.isHidden || headerBarView.alphaValue < 0.95 {
-            NSLog("[Mooziac FS] showOverlayHeaderBar: revealing header bar")
-            headerBarView.isHidden = false
-            headerBarView.layer?.zPosition = 1000
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
-                self.headerBarView.animator().alphaValue = 1.0
-            }
-        }
     }
 
     public func scheduleHeaderBarHide() {
@@ -927,8 +1169,8 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             let screenFrame = screen?.frame ?? win.frame
             let distanceFromTop = screenFrame.maxY - mouseLoc.y
 
-            // Safeguard: do not hide if mouse returned to or is hovering over the header bar
-            if distanceFromTop <= 52 {
+            // Safeguard: do not hide if mouse returned to or is hovering over the menu bar or header bar
+            if distanceFromTop <= self.fullscreenHeaderTopOffset() + 52 {
                 NSLog("[Mooziac FS] scheduleHeaderBarHide cancelled: cursor is at top (dist=\(distanceFromTop))")
                 return
             }
@@ -971,6 +1213,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             if targetPlayerFs {
                 wasWindowAlreadyInFullScreenBeforePlayer = false
                 isPlayerFullscreen = true
+                NSApp.setActivationPolicy(.regular)
                 win.collectionBehavior = [.fullScreenPrimary]
                 win.toggleFullScreen(nil)
             } else {
@@ -1513,7 +1756,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         }
         let js = """
         (function() {
-            var vid = '\(videoId)';
+            var vid = \(videoId.jsStringLiteral);
 
             // If already on this video, seek to start and play cleanly
             if (window.location.href.includes(vid)) {
@@ -2042,10 +2285,14 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     // MARK: - NSWindowDelegate Fullscreen Hooks
     public func windowWillEnterFullScreen(_ notification: Notification) {
         isTransitioningFullScreen = true
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
         if let win = window {
             hideDefaultTrafficLights(window: win)
         }
         updateFullscreenLayout(isFullscreen: true)
+        syncFullscreenAccessoryWidth()
         headerBarView.updateFullscreenState(isFullscreen: true)
         window?.contentView?.needsLayout = true
         window?.contentView?.layoutSubtreeIfNeeded()
@@ -2059,7 +2306,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
             hideDefaultTrafficLights(window: win)
         }
         updateFullscreenLayout(isFullscreen: true)
-        startFullscreenMouseMonitoring()
+        syncFullscreenAccessoryWidth()
         headerBarView.updateFullscreenState(isFullscreen: true)
         window?.contentView?.needsLayout = true
         window?.contentView?.layoutSubtreeIfNeeded()
@@ -2081,6 +2328,8 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         isTransitioningFullScreen = false
         isPlayerFullscreen = false
         wasWindowAlreadyInFullScreenBeforePlayer = false
+        NSApp.presentationOptions = []
+        NSApp.setActivationPolicy(.accessory)
         updateFullscreenLayout(isFullscreen: false)
         headerBarView.updateFullscreenState(isFullscreen: false)
         runPendingWindowActionAfterFullScreen()
@@ -2105,6 +2354,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     public func windowWillExitFullScreen(_ notification: Notification) {
         isTransitioningFullScreen = true
+        NSApp.presentationOptions = []
         stopFullscreenMouseMonitoring()
         if let win = window {
             hideDefaultTrafficLights(window: win)
@@ -2132,8 +2382,10 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         webView?.needsLayout = true
         webView?.layoutSubtreeIfNeeded()
 
-        // Explicitly clear macOS presentation options so system menu bar & icons are never stuck hidden
+        // Explicitly clear macOS presentation options and return to .accessory (no Dock icon)
         NSApp.presentationOptions = []
+        NSApp.setActivationPolicy(.accessory)
+        restoreSystemChromeAfterFullScreen()
 
         webView?.evaluateJavaScript("window.__mooziacSetFullscreenState && window.__mooziacSetFullscreenState(false);", completionHandler: nil)
 
@@ -2141,7 +2393,9 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
-        return [.hideMenuBar, .hideDock, .fullScreen]
+        // Auto-hide macOS menu bar & Dock while YouTube window is in .regular mode so hovering
+        // the top edge reveals the real macOS menu bar directly above Mooziac's navbar.
+        return [.fullScreen, .autoHideMenuBar, .autoHideDock]
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -2158,13 +2412,33 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func windowDidResize(_ notification: Notification) {
+        syncFullscreenAccessoryWidth()
         if let win = window {
             hideDefaultTrafficLights(window: win)
         }
     }
 
+    /// After leaving full screen (or restoring the window) the menu bar and Dock can stay
+    /// unreachable until the user clicks somewhere. Re-activating the app and making the
+    /// window key again clears that state without any click.
+    private func restoreSystemChromeAfterFullScreen() {
+        func apply() {
+            guard let win = window, !win.styleMask.contains(.fullScreen) else { return }
+            NSApp.presentationOptions = []
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            if let wv = webView, !wv.isHidden { win.makeFirstResponder(wv) }
+        }
+        apply()
+        // The system finishes the full screen exit animation a moment later; do it once more.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { apply() }
+    }
+
     public func windowDidBecomeKey(_ notification: Notification) {
         Self.isWindowVisible = true
+        if let win = window, !win.styleMask.contains(.fullScreen), !isTransitioningFullScreen {
+            NSApp.presentationOptions = []
+        }
         KeyboardShortcutHandler.shared.startMonitoring()
         if let win = window {
             hideDefaultTrafficLights(window: win)
@@ -2172,6 +2446,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
     }
 
     public func windowDidResignKey(_ notification: Notification) {
+        HoverPreviewManager.shared.stopImmediately()
         KeyboardShortcutHandler.shared.stopMonitoring()
     }
 
@@ -2181,6 +2456,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
 
     public func windowDidDeminiaturize(_ notification: Notification) {
         Self.isWindowVisible = true
+        restoreSystemChromeAfterFullScreen()
         if let win = window {
             hideDefaultTrafficLights(window: win)
         }
@@ -2237,7 +2513,7 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         if YouTubeSettings.shared.isTheaterModeDefault {
             webView.evaluateJavaScript("window.__mooziacPlayer && window.__mooziacPlayer.setTheater(true);", completionHandler: nil)
         }
-        webView.evaluateJavaScript("window.dispatchEvent(new Event('resize'));", completionHandler: nil)
+        webView.evaluateJavaScript("window.__mooziacHasNativeShell = \(nativeShell != nil ? "true" : "false"); window.dispatchEvent(new Event('resize'));", completionHandler: nil)
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -15,6 +15,8 @@ struct NativeVideo: Hashable {
     let progress: Double      // 0...1, how much of it the user already watched
     let firstVideoId: String?
     let localFileURL: URL?
+    let channelBrowseId: String?
+    let channelURL: URL?
 
     init(
         id: String,
@@ -27,7 +29,9 @@ struct NativeVideo: Hashable {
         isLive: Bool,
         progress: Double,
         firstVideoId: String? = nil,
-        localFileURL: URL? = nil
+        localFileURL: URL? = nil,
+        channelBrowseId: String? = nil,
+        channelURL: URL? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -40,6 +44,8 @@ struct NativeVideo: Hashable {
         self.progress = progress
         self.firstVideoId = firstVideoId
         self.localFileURL = localFileURL
+        self.channelBrowseId = channelBrowseId
+        self.channelURL = channelURL
     }
 
     var watchURL: URL? {
@@ -65,10 +71,35 @@ struct NativeChip: Hashable {
     let isSelected: Bool
 }
 
+struct NativeChannelTab: Hashable {
+    let title: String
+    let browseId: String
+    let params: String?
+    let isSelected: Bool
+}
+
+struct NativeChannelHeader: Equatable {
+    let channelId: String
+    let title: String
+    let handle: String
+    let subscriberText: String
+    let videoCountText: String
+    let description: String
+    let avatarURL: URL?
+    let bannerURL: URL?
+    let isVerified: Bool
+    var isSubscribed: Bool
+    var canSubscribe: Bool
+    var subscribeParams: String?
+    var unsubscribeParams: String?
+}
+
 struct NativeFeedPage {
     var videos: [NativeVideo] = []
     var chips: [NativeChip] = []
     var continuation: String?
+    var channelHeader: NativeChannelHeader?
+    var channelTabs: [NativeChannelTab] = []
 }
 
 enum NativeDestination: Int, CaseIterable {

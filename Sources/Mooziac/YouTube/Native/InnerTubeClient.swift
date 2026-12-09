@@ -186,8 +186,12 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
         }
     }
 
-    func browse(id: String, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
-        request(endpoint: "browse", body: ["browseId": id], completion: completion)
+    func browse(id: String, params: String? = nil, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
+        var body: [String: Any] = ["browseId": id]
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        request(endpoint: "browse", body: body, completion: completion)
     }
 
     func search(query: String, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
@@ -197,6 +201,48 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
     /// `endpoint` is "browse" or "search", whichever produced the token.
     func continuation(endpoint: String, token: String, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
         request(endpoint: endpoint, body: ["continuation": token], completion: completion)
+    }
+
+    /// Subscribes or unsubscribes to a channel using the signed-in YouTube session.
+    func setChannelSubscribed(_ subscribed: Bool, channelId: String, params: String?, completion: @escaping (Result<Bool, Error>) -> Void) {
+        whenReady { [weak self] ok in
+            guard ok, let self, let wv = self.webView else {
+                DispatchQueue.main.async { completion(.failure(InnerTubeError.notReady)) }
+                return
+            }
+            var body: [String: Any] = ["channelIds": [channelId]]
+            if let params, !params.isEmpty {
+                body["params"] = params
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: body),
+                  let bodyString = String(data: data, encoding: .utf8) else {
+                DispatchQueue.main.async { completion(.failure(InnerTubeError.badResponse)) }
+                return
+            }
+            let endpoint = subscribed ? "subscription/subscribe" : "subscription/unsubscribe"
+            wv.callAsyncJavaScript(
+                Self.script,
+                arguments: ["endpoint": endpoint, "body": bodyString],
+                in: nil,
+                in: .page
+            ) { result in
+                DispatchQueue.main.async {
+                    switch result {
+                    case .failure(let err):
+                        completion(.failure(err))
+                    case .success(let value):
+                        guard let text = value as? String,
+                              let raw = text.data(using: .utf8),
+                              let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                              json["error"] == nil else {
+                            completion(.failure(InnerTubeError.badResponse))
+                            return
+                        }
+                        completion(.success(subscribed))
+                    }
+                }
+            }
+        }
     }
 
     /// Fetches the signed-in user's YouTube profile photo URL and Premium status.
@@ -276,6 +322,11 @@ enum InnerTubeParser {
                        !page.chips.contains(where: { $0.title == chip.title }) {
                         page.chips.append(chip)
                     }
+                case "chipViewModel":
+                    if let d = value as? [String: Any], let chip = chip(fromViewModel: d),
+                       !page.chips.contains(where: { $0.title == chip.title }) {
+                        page.chips.append(chip)
+                    }
                 case "continuationItemRenderer":
                     if let d = value as? [String: Any],
                        let next = continuationToken(in: d["continuationEndpoint"]) {
@@ -292,6 +343,10 @@ enum InnerTubeParser {
         }
 
         walk(root)
+        if let rootDict = root as? [String: Any] {
+            page.channelTabs = extractChannelTabs(from: rootDict)
+            page.channelHeader = extractChannelHeader(from: rootDict, fallbackChannelId: page.channelTabs.first?.browseId)
+        }
         return page
     }
 
@@ -344,6 +399,27 @@ enum InnerTubeParser {
         return nil
     }
 
+    private static func extractChannelTarget(in node: Any?) -> (browseId: String?, url: URL?) {
+        guard let node else { return (nil, nil) }
+        for item in deepFind("browseEndpoint", in: node, limit: 4) {
+            guard let ep = item as? [String: Any],
+                  let browseId = ep["browseId"] as? String,
+                  !browseId.isEmpty else { continue }
+            if browseId.hasPrefix("VL") || browseId.hasPrefix("PL") || browseId.hasPrefix("RD") {
+                continue
+            }
+            let canonical = (ep["canonicalBaseUrl"] as? String) ?? ""
+            let channelURL: URL?
+            if !canonical.isEmpty {
+                channelURL = url(canonical.hasPrefix("http") ? canonical : "https://www.youtube.com\(canonical)")
+            } else {
+                channelURL = URL(string: "https://www.youtube.com/channel/\(browseId)")
+            }
+            return (browseId, channelURL)
+        }
+        return (nil, nil)
+    }
+
     /// Collects every value stored under `key` anywhere inside `node`.
     private static func deepFind(_ key: String, in node: Any, limit: Int = 8) -> [Any] {
         var out: [Any] = []
@@ -365,6 +441,153 @@ enum InnerTubeParser {
         guard !title.isEmpty else { return nil }
         let next = continuationToken(in: d["navigationEndpoint"])
         return NativeChip(title: title, token: next, isSelected: (d["isSelected"] as? Bool) ?? false)
+    }
+
+    private static func chip(fromViewModel d: [String: Any]) -> NativeChip? {
+        let title = text(d["text"])
+        guard !title.isEmpty else { return nil }
+        let cmd = (d["tapCommand"] as? [String: Any])?["innertubeCommand"]
+        let next = continuationToken(in: cmd)
+        return NativeChip(title: title, token: next, isSelected: (d["selected"] as? Bool) ?? false)
+    }
+
+    private static func extractChannelTabs(from root: [String: Any]) -> [NativeChannelTab] {
+        guard let contents = root["contents"] as? [String: Any],
+              let twoCol = contents["twoColumnBrowseResultsRenderer"] as? [String: Any],
+              let tabs = twoCol["tabs"] as? [[String: Any]] else { return [] }
+
+        var out: [NativeChannelTab] = []
+        for tab in tabs {
+            guard let tr = tab["tabRenderer"] as? [String: Any],
+                  let title = tr["title"] as? String, !title.isEmpty,
+                  let ep = (tr["endpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any],
+                  let browseId = ep["browseId"] as? String, !browseId.isEmpty else { continue }
+            let params = ep["params"] as? String
+            let selected = (tr["selected"] as? Bool) ?? false
+            out.append(NativeChannelTab(title: title, browseId: browseId, params: params, isSelected: selected))
+        }
+        return out
+    }
+
+    private static func extractChannelHeader(from root: [String: Any], fallbackChannelId: String?) -> NativeChannelHeader? {
+        guard let header = root["header"] as? [String: Any] else { return nil }
+
+        if let phr = header["pageHeaderRenderer"] as? [String: Any],
+           let vm = (phr["content"] as? [String: Any])?["pageHeaderViewModel"] as? [String: Any] {
+            let titleObj = ((vm["title"] as? [String: Any])?["dynamicTextViewModel"] as? [String: Any])?["text"]
+            let title = text(titleObj).isEmpty ? ((phr["pageTitle"] as? String) ?? "") : text(titleObj)
+            guard !title.isEmpty else { return nil }
+
+            let isVerified = deepFind("imageName", in: titleObj ?? [:], limit: 2)
+                .compactMap { $0 as? String }
+                .contains { $0.contains("CHECK_CIRCLE") }
+
+            let bannerSources = deepFind("sources", in: vm["banner"] ?? [:], limit: 1).first as? [[String: Any]]
+            let bannerURL = url(bannerSources?.last?["url"] as? String)
+
+            let avatarSources = deepFind("sources", in: vm["image"] ?? [:], limit: 1).first as? [[String: Any]]
+            let avatarURL = url(avatarSources?.last?["url"] as? String)
+
+            let metaRows = ((vm["metadata"] as? [String: Any])?["contentMetadataViewModel"] as? [String: Any])?["metadataRows"] as? [[String: Any]] ?? []
+            var parts: [String] = []
+            for row in metaRows {
+                for p in (row["metadataParts"] as? [[String: Any]]) ?? [] {
+                    let t = text(p["text"] ?? p["attributedText"] ?? p)
+                    if !t.isEmpty { parts.append(t) }
+                }
+            }
+            let handle = parts.first(where: { $0.hasPrefix("@") }) ?? ""
+            let subText = parts.first(where: { $0.localizedCaseInsensitiveContains("subscriber") }) ?? ""
+            let vidText = parts.first(where: { $0.localizedCaseInsensitiveContains("video") }) ?? ""
+
+            let descObj = (vm["description"] as? [String: Any])?["descriptionPreviewViewModel"] as? [String: Any]
+            let description = text(descObj?["description"])
+
+            let actions = vm["actions"] ?? [:]
+            let subInfo = extractSubscribeState(in: actions, fallbackChannelId: fallbackChannelId)
+
+            let resolvedChannelId = subInfo.channelId ?? fallbackChannelId ?? ""
+            guard !resolvedChannelId.isEmpty else { return nil }
+
+            return NativeChannelHeader(
+                channelId: resolvedChannelId,
+                title: title,
+                handle: handle,
+                subscriberText: subText,
+                videoCountText: vidText,
+                description: description,
+                avatarURL: avatarURL,
+                bannerURL: bannerURL,
+                isVerified: isVerified,
+                isSubscribed: subInfo.isSubscribed,
+                canSubscribe: subInfo.canSubscribe,
+                subscribeParams: subInfo.subscribeParams,
+                unsubscribeParams: subInfo.unsubscribeParams
+            )
+        }
+
+        if let c4 = header["c4TabbedHeaderRenderer"] as? [String: Any],
+           let title = c4["title"] as? String, !title.isEmpty {
+            let channelId = (c4["channelId"] as? String) ?? fallbackChannelId ?? ""
+            guard !channelId.isEmpty else { return nil }
+            let avatarThumbs = (c4["avatar"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+            let bannerThumbs = (c4["banner"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+            let handle = text(c4["channelHandleText"])
+            let subText = text(c4["subscriberCountText"])
+            let vidText = text(c4["videosCountText"])
+            let isVerified = deepFind("style", in: c4["badges"] ?? [:], limit: 4)
+                .compactMap { $0 as? String }
+                .contains { $0.contains("VERIFIED") }
+            let subInfo = extractSubscribeState(in: c4["subscribeButton"] ?? [:], fallbackChannelId: channelId)
+
+            return NativeChannelHeader(
+                channelId: channelId,
+                title: title,
+                handle: handle,
+                subscriberText: subText,
+                videoCountText: vidText,
+                description: text(c4["tagline"]),
+                avatarURL: url(avatarThumbs?.last?["url"] as? String),
+                bannerURL: url(bannerThumbs?.last?["url"] as? String),
+                isVerified: isVerified,
+                isSubscribed: subInfo.isSubscribed,
+                canSubscribe: subInfo.canSubscribe,
+                subscribeParams: subInfo.subscribeParams,
+                unsubscribeParams: subInfo.unsubscribeParams
+            )
+        }
+
+        return nil
+    }
+
+    private static func extractSubscribeState(
+        in node: Any,
+        fallbackChannelId: String?
+    ) -> (channelId: String?, isSubscribed: Bool, canSubscribe: Bool, subscribeParams: String?, unsubscribeParams: String?) {
+        if let sbvm = deepFind("subscribeButtonViewModel", in: node, limit: 1).first as? [String: Any] {
+            let isSubscribed = (sbvm["subscribed"] as? Bool) ?? false
+            let subEp = deepFind("subscribeEndpoint", in: sbvm, limit: 1).first as? [String: Any]
+            let unsubEp = deepFind("unsubscribeEndpoint", in: sbvm, limit: 1).first as? [String: Any]
+            let cid = (sbvm["channelId"] as? String)
+                ?? (subEp?["channelIds"] as? [String])?.first
+                ?? (unsubEp?["channelIds"] as? [String])?.first
+                ?? fallbackChannelId
+            let hasAction = (subEp != nil || unsubEp != nil)
+            return (cid, isSubscribed, hasAction, subEp?["params"] as? String, unsubEp?["params"] as? String)
+        }
+        if let sbr = deepFind("subscribeButtonRenderer", in: node, limit: 1).first as? [String: Any] {
+            let isSubscribed = (sbr["subscribed"] as? Bool) ?? false
+            let subEp = deepFind("subscribeEndpoint", in: sbr, limit: 1).first as? [String: Any]
+            let unsubEp = deepFind("unsubscribeEndpoint", in: sbr, limit: 1).first as? [String: Any]
+            let cid = (sbr["channelId"] as? String)
+                ?? (subEp?["channelIds"] as? [String])?.first
+                ?? (unsubEp?["channelIds"] as? [String])?.first
+                ?? fallbackChannelId
+            let enabled = (sbr["enabled"] as? Bool) ?? true
+            let hasAction = enabled && (subEp != nil || unsubEp != nil)
+            return (cid, isSubscribed, hasAction, subEp?["params"] as? String, unsubEp?["params"] as? String)
+        }
+        return (fallbackChannelId, false, false, nil, nil)
     }
 
     // MARK: Card shapes
@@ -401,10 +624,13 @@ enum InnerTubeParser {
 
         let thumbs = (d["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
         let thumbURL = url(thumbs?.last?["url"] as? String) ?? URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
+        let channelTarget = extractChannelTarget(in: d["ownerText"] ?? d["longBylineText"] ?? d["shortBylineText"])
         return NativeVideo(
             id: id, kind: .video, title: title, channel: channel, meta: meta,
             duration: duration, thumbnailURL: thumbURL,
-            isLive: isLive, progress: progress
+            isLive: isLive, progress: progress,
+            channelBrowseId: channelTarget.browseId,
+            channelURL: channelTarget.url
         )
     }
 
@@ -457,12 +683,16 @@ enum InnerTubeParser {
            let vid = ep["videoId"] as? String, !vid.isEmpty {
             firstVideoId = vid
         }
+        let avatarTarget = extractChannelTarget(in: metadata?["image"])
+        let rowTarget = avatarTarget.browseId != nil ? avatarTarget : extractChannelTarget(in: rows.first)
 
         return NativeVideo(
             id: id, kind: kind, title: title, channel: channel, meta: meta,
             duration: kind == .playlist ? "" : duration, thumbnailURL: thumb,
             isLive: isLive, progress: min(max(progress, 0), 1),
-            firstVideoId: firstVideoId
+            firstVideoId: firstVideoId,
+            channelBrowseId: rowTarget.browseId,
+            channelURL: rowTarget.url
         )
     }
 }

@@ -132,13 +132,25 @@ public final class ListenTogetherManager {
 
     // MARK: - Pure Testable Helpers
 
+    public struct JamInviteLinkInfo: Equatable, Sendable {
+        public let code: String
+        public let sharedBy: String?
+    }
+
     /// Parses room codes from raw codes ("7K4M9P"), custom deep links ("mooziac://jam/7K4M9P"),
     /// or web invite links ("https://mooziac.pages.dev/7K4M9P" or "https://mooziac.pages.dev/jam/7K4M9P").
     nonisolated public static func extractRoomCode(from input: String) -> String? {
+        extractInviteLinkInfo(from: input)?.code
+    }
+
+    /// Parses room code and optional sharer display name (`?by=...`, `?sharedBy=...`, or `?from=...`)
+    /// from raw codes, `mooziac://` deep links, or web invite URLs.
+    nonisolated public static func extractInviteLinkInfo(from input: String) -> JamInviteLinkInfo? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
         var candidate = trimmed
+        var sharedBy: String?
         if let url = URL(string: trimmed), url.scheme != nil {
             let scheme = (url.scheme ?? "").lowercased()
             if scheme == "mooziac" {
@@ -162,6 +174,14 @@ public final class ListenTogetherManager {
                     candidate = last
                 }
             }
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let items = comps.queryItems {
+                let rawSharer = items.first(where: {
+                    let key = $0.name.lowercased()
+                    return key == "by" || key == "sharedby" || key == "from"
+                })?.value
+                sharedBy = sanitizeInviteName(rawSharer)
+            }
         } else if let range = trimmed.range(of: "/jam/", options: .caseInsensitive) {
             candidate = String(trimmed[range.upperBound...])
         }
@@ -181,7 +201,15 @@ public final class ListenTogetherManager {
                 .prefix(12)
         )
         guard cleaned.count >= 4 else { return nil }
-        return cleaned
+        return JamInviteLinkInfo(code: cleaned, sharedBy: sharedBy)
+    }
+
+    nonisolated private static func sanitizeInviteName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let scalars = raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let trimmed = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(24))
     }
 
     /// Computes expected playback position in seconds from an authoritative Jam anchor snapshot.
@@ -318,7 +346,7 @@ public final class ListenTogetherManager {
         let _ = primaryURL
         let code = decoded.code.uppercased()
         if let initialState = decoded.state {
-            self.roomState = initialState
+            self.roomState = initialState.sanitizingVideoIDs()
         }
         enableAdBlockerForJamSession()
         roomEnteredTimestamp = CACurrentMediaTime()
@@ -474,22 +502,41 @@ public final class ListenTogetherManager {
         }
     }
 
-    public func inviteDeepLink(for code: String? = nil) -> String? {
-        guard let code = code ?? activeRoomCode ?? roomState?.code, !code.isEmpty else { return nil }
-        return "mooziac://jam/\(code)"
+    private var currentSharerDisplayName: String? {
+        if let liveName = roomState?.participants.first(where: { $0.clientId == clientId })?.displayName,
+           let clean = Self.sanitizeInviteName(liveName) {
+            return clean
+        }
+        return Self.sanitizeInviteName(preferredDisplayName)
     }
 
-    public func inviteWebURL(for code: String? = nil) -> String? {
+    private func appendingSharerQuery(_ rawURL: String, sharedBy: String?) -> String {
+        guard let name = Self.sanitizeInviteName(sharedBy ?? currentSharerDisplayName),
+              var comps = URLComponents(string: rawURL) else {
+            return rawURL
+        }
+        comps.queryItems = [URLQueryItem(name: "by", value: name)]
+        return comps.string ?? rawURL
+    }
+
+    public func inviteDeepLink(for code: String? = nil, sharedBy: String? = nil) -> String? {
+        guard let code = code ?? activeRoomCode ?? roomState?.code, !code.isEmpty else { return nil }
+        return appendingSharerQuery("mooziac://jam/\(code)", sharedBy: sharedBy)
+    }
+
+    public func inviteWebURL(for code: String? = nil, sharedBy: String? = nil) -> String? {
         guard let code = code ?? activeRoomCode ?? roomState?.code, !code.isEmpty else { return nil }
         let base = (resolvedSessionBaseURL ?? serverBaseURL).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let rawURL: String
         if base == Self.defaultServerBaseURL {
-            return "\(Self.publicInviteRootURL)/\(code)"
-        }
-        if base.hasSuffix("/api/jam") {
+            rawURL = "\(Self.publicInviteRootURL)/\(code)"
+        } else if base.hasSuffix("/api/jam") {
             let root = String(base.dropLast("/api/jam".count))
-            return "\(root)/\(code)"
+            rawURL = "\(root)/\(code)"
+        } else {
+            rawURL = "\(base)/jam/\(code)"
         }
-        return "\(base)/jam/\(code)"
+        return appendingSharerQuery(rawURL, sharedBy: sharedBy)
     }
 
     // MARK: - Outbound Collaborative Actions
@@ -1213,7 +1260,7 @@ public final class ListenTogetherManager {
             }
 
         case "roomState":
-            guard let incoming = envelope.state else { return }
+            guard let incoming = envelope.state?.sanitizingVideoIDs() else { return }
             guard Self.shouldAcceptSnapshot(incoming, current: roomState) else { return }
             let previousState = roomState
             roomState = incoming
@@ -1478,41 +1525,65 @@ public final class ListenTogetherManager {
 
     // MARK: - Cloudflare Edge SNI Fallback Transport
 
+    private struct JamRoomPreviewResponse: Decodable {
+        let state: JamRoomState?
+    }
+
+    public func fetchRoomPreview(code: String) async -> JamRoomState? {
+        guard let data = await fetchRoomStateData(code: code),
+              let decoded = try? JSONDecoder().decode(JamRoomPreviewResponse.self, from: data) else {
+            return nil
+        }
+        return decoded.state?.sanitizingVideoIDs()
+    }
+
     private func verifyRoomExists(code: String) async -> Bool {
+        await fetchRoomStateData(code: code) != nil
+    }
+
+    private func fetchRoomStateData(code: String) async -> Data? {
         let base = serverBaseURL
+        let tryEdge: () async -> Data? = {
+            guard base == Self.defaultServerBaseURL else { return nil }
+            for edgeIP in Self.cloudflareEdgeIPs {
+                do {
+                    let data = try await Self.edgeHTTPRequest(
+                        edgeIP: edgeIP,
+                        sniHost: Self.pagesPublicHost,
+                        method: "GET",
+                        path: "/api/jam/rooms/\(code)",
+                        body: nil
+                    )
+                    self.useEdgeIPForSession = true
+                    self.resolvedSessionBaseURL = base
+                    return data
+                } catch let edgeErr as NSError where edgeErr.domain == "ListenTogether" && edgeErr.code == 404 {
+                    return nil
+                } catch {
+                    continue
+                }
+            }
+            return nil
+        }
+
+        if useEdgeIPForSession && base == Self.defaultServerBaseURL {
+            return await tryEdge()
+        }
+
         if let url = URL(string: "\(base)/rooms/\(code)") {
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
-            req.timeoutInterval = 4
+            req.timeoutInterval = 2.5
             do {
-                let (_, response) = try await urlSession.data(for: req)
+                let (data, response) = try await urlSession.data(for: req)
                 if let http = response as? HTTPURLResponse {
-                    return (200...299).contains(http.statusCode)
+                    return (200...299).contains(http.statusCode) ? data : nil
                 }
             } catch {
-                if base == Self.defaultServerBaseURL {
-                    for edgeIP in Self.cloudflareEdgeIPs {
-                        do {
-                            _ = try await Self.edgeHTTPRequest(
-                                edgeIP: edgeIP,
-                                sniHost: Self.pagesPublicHost,
-                                method: "GET",
-                                path: "/api/jam/rooms/\(code)",
-                                body: nil
-                            )
-                            useEdgeIPForSession = true
-                            resolvedSessionBaseURL = base
-                            return true
-                        } catch let edgeErr as NSError where edgeErr.domain == "ListenTogether" && edgeErr.code == 404 {
-                            return false
-                        } catch {
-                            continue
-                        }
-                    }
-                }
+                return await tryEdge()
             }
         }
-        return false
+        return nil
     }
 
     private static func edgePostJSON(edgeIP: String, sniHost: String, path: String, body: Data) async throws -> Data {

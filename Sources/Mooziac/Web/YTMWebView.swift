@@ -632,16 +632,8 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
             opacity: 0 !important;
         }
         """
-        // JSON-encode the CSS so the injected JS string literal is always valid
-        // (multi-line CSS embedded directly would break the script).
-        let cssJSON: String
-        do {
-            let data = try JSONEncoder().encode(cssString)
-            cssJSON = String(data: data, encoding: .utf8) ?? "\"\""
-        } catch {
-            Log.web.error("Failed to encode custom CSS string: \(error.localizedDescription)")
-            cssJSON = "\"\""
-        }
+        // JSON-encode the CSS so the injected JS string literal is always valid.
+        let cssJSON = cssString.jsStringLiteral
         let cssScript = WKUserScript(
             source: """
             var style = document.createElement('style');
@@ -1127,7 +1119,7 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         let resumeFlag = resume ? "true" : "false"
         return """
         (function() {
-            var targetVideoId = "\(videoId)";
+            var targetVideoId = \(videoId.jsStringLiteral);
             var targetTime = \(targetTime);
             var resumePlayback = \(resumeFlag);
             if (resumePlayback) {
@@ -1351,10 +1343,9 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         routerWatchdogItem?.cancel()
         routerWatchdogItem = nil
 
-        let escapedVideoId = videoId.replacingOccurrences(of: "'", with: "\\'")
         let routerJS = """
         (function() {
-            var videoId = '\(escapedVideoId)';
+            var videoId = \(videoId.jsStringLiteral);
             window.__mooziacNavigationGeneration = \(currentGeneration);
             window.__mooziacAutoplayPending = true;
             window.__mooziacPlaybackSuppressed = false;
@@ -1411,7 +1402,7 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
             guard self.navigationGeneration == currentGeneration else { return }
 
             if error != nil {
-                let targetUrlStr = "https://music.youtube.com/watch?v=\(escapedVideoId)"
+                let targetUrlStr = "https://music.youtube.com/watch?v=\(videoId)"
                 if let url = URL(string: targetUrlStr) {
                     self.webView.load(URLRequest(url: url))
                 }
@@ -1422,7 +1413,7 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
                 let watchdog = DispatchWorkItem { [weak self] in
                     guard let self = self, self.navigationGeneration == currentGeneration else { return }
                     if NowPlayingManager.shared.currentVideoId != videoId {
-                        let targetUrlStr = "https://music.youtube.com/watch?v=\(escapedVideoId)"
+                        let targetUrlStr = "https://music.youtube.com/watch?v=\(videoId)"
                         if let url = URL(string: targetUrlStr) {
                             self.webView.load(URLRequest(url: url))
                         }
@@ -1442,10 +1433,9 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         routerWatchdogItem?.cancel()
         routerWatchdogItem = nil
 
-        let escapedVideoId = videoId.replacingOccurrences(of: "'", with: "\\'")
         let infiniteFlowJS = """
         (function() {
-            var seedVid = '\(escapedVideoId)';
+            var seedVid = \(videoId.jsStringLiteral);
             var gen = \(currentGeneration);
             window.__mooziacNavigationGeneration = gen;
             window.__mooziacAutoplayPending = true;

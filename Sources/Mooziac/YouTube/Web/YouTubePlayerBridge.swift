@@ -744,6 +744,13 @@ public final class YouTubePlayerBridge: NSObject, WKScriptMessageHandler {
             return
         }
 
+        if event == "minimizeToMiniplayer" {
+            DispatchQueue.main.async {
+                MainVideoWindowController.shared.minimizePlayingVideoToMiniplayer()
+            }
+            return
+        }
+
         if event == "mouseTouchTopEdge" {
             DispatchQueue.main.async {
                 MainVideoWindowController.shared.showOverlayHeaderBar()

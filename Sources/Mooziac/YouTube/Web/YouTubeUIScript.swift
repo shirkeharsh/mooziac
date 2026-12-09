@@ -120,6 +120,43 @@ public enum YouTubeUIScript {
                     height: 100vh !important;
                     object-fit: contain !important;
                 }
+
+                /* Floating bottom-right miniplayer when browsing Native Home while a video plays */
+                html.mooziac-mini-embed,
+                html.mooziac-mini-embed body {
+                    overflow: hidden !important;
+                    background: #000 !important;
+                }
+                html.mooziac-mini-embed #masthead-container,
+                html.mooziac-mini-embed #guide,
+                html.mooziac-mini-embed #guide-wrapper,
+                html.mooziac-mini-embed ytd-mini-guide-renderer,
+                html.mooziac-mini-embed #secondary,
+                html.mooziac-mini-embed #below,
+                html.mooziac-mini-embed #comments,
+                html.mooziac-mini-embed ytd-comments,
+                html.mooziac-mini-embed ytd-miniplayer {
+                    display: none !important;
+                }
+                html.mooziac-mini-embed #movie_player {
+                    position: fixed !important;
+                    top: 0 !important;
+                    left: 0 !important;
+                    width: 100vw !important;
+                    height: 100vh !important;
+                    z-index: 999999 !important;
+                }
+                html.mooziac-mini-embed .html5-video-container {
+                    width: 100vw !important;
+                    height: 100vh !important;
+                }
+                html.mooziac-mini-embed #movie_player video {
+                    top: 0 !important;
+                    left: 0 !important;
+                    width: 100vw !important;
+                    height: 100vh !important;
+                    object-fit: contain !important;
+                }
             `;
             var style = document.createElement('style');
             style.type = 'text/css';
@@ -236,6 +273,10 @@ public enum YouTubeUIScript {
                     if (!player) return false;
                     var video = player.querySelector('video');
                     if (!video || video.paused || video.ended) return false;
+                    if (window.__mooziacHasNativeShell && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mooziacPlayer) {
+                        window.webkit.messageHandlers.mooziacPlayer.postMessage({ event: 'minimizeToMiniplayer' });
+                        return true;
+                    }
                     var miniBtn = document.querySelector('.ytp-miniplayer-button');
                     if (!miniBtn) return false;
                     miniBtn.click();
@@ -255,6 +296,41 @@ public enum YouTubeUIScript {
                     e.preventDefault();
                     e.stopPropagation();
                     e.stopImmediatePropagation();
+                }
+            }, true);
+
+            // Opening a video must REPLACE whatever is already playing. When an earlier video was
+            // left in YouTube's miniplayer (bottom-right), stop it as soon as a new video is
+            // chosen, and make sure the miniplayer is gone once the new watch page is up.
+            function mooziacMini() {
+                return document.querySelector('ytd-miniplayer');
+            }
+            function mooziacMiniActive() {
+                var mini = mooziacMini();
+                return !!(mini && (mini.hasAttribute('active') || mini.active === true));
+            }
+            function mooziacDismissMiniplayer() {
+                try {
+                    var mini = mooziacMini();
+                    if (!mini) return;
+                    try { mini.active = false; } catch(e) {}
+                    mini.removeAttribute('active');
+                } catch(e) {}
+            }
+            window.addEventListener('yt-navigate-start', function(e) {
+                try {
+                    var ep = e && e.detail && e.detail.endpoint;
+                    var meta = ep && ep.commandMetadata && ep.commandMetadata.webCommandMetadata;
+                    var dest = (meta && meta.url) || '';
+                    if (dest.indexOf('/watch') !== 0) return;
+                    if (!mooziacMiniActive()) return;
+                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
+                    if (v) { try { v.pause(); } catch(err) {} }
+                } catch(err) {}
+            }, true);
+            window.addEventListener('yt-navigate-finish', function() {
+                if (window.location.pathname.indexOf('/watch') === 0) {
+                    mooziacDismissMiniplayer();
                 }
             }, true);
         })();

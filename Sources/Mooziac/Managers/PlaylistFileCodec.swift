@@ -124,7 +124,7 @@ public enum PlaylistFileCodec {
         var tracks: [Track] = []
         var skipped = 0
         for track in decoded.tracks {
-            if let vid = track.ytVideoId, !vid.isEmpty {
+            if let vid = track.ytVideoId, vid.isValidYouTubeVideoID {
                 let resolvedPath = track.path.isEmpty ? "https://music.youtube.com/watch?v=\(vid)" : track.path
                 tracks.append(Track(path: resolvedPath, title: track.title, artist: track.artist, ytVideoId: vid))
                 continue
@@ -201,11 +201,11 @@ public enum PlaylistFileCodec {
               host.contains("youtube.com") || host.contains("youtu.be") else { return nil }
         if host.contains("youtu.be") {
             let vid = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if vid.count == 11 { return (trimmed, vid) }
+            if vid.isValidYouTubeVideoID { return (trimmed, vid) }
         }
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let v = components.queryItems?.first(where: { $0.name == "v" })?.value,
-           v.count == 11 {
+           v.isValidYouTubeVideoID {
             return (trimmed, v)
         }
         return nil

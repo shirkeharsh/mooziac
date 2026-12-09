@@ -4,6 +4,19 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.2.9] - 2026-12-09
+
+### Security
+- **JavaScript Escaping & Input Validation**: Properly JSON-escaped all video IDs interpolated into YouTube / YouTube Music WebView scripts (`String.jsStringLiteral`), dropped untrusted video IDs not matching `[A-Za-z0-9_-]{11}`, removed the unused `setEQPreset` script injection sink, and added unit tests (`JSStringLiteralTests`). Thanks to **Anees Iqbal ([@steelbrain](https://github.com/steelbrain))** for tracking down and reporting these vulnerabilities in [#9](https://github.com/shirkeharsh/mooziac/pull/9)!
+- **Safe Listen Along Invites**: Opening a `mooziac://` Listen Along link now fetches live room details and asks for confirmation before joining, showing who hosted the room and who shared the link.
+
+### Added & Improved
+- **Native YouTube Channels & Hover Previews**: Full native YouTube channel pages (banner, handle, subscriber/video counts, description, Subscribe toggle, tabs, and Latest/Popular/Oldest sort chips), clickable channel links across cards, and muted inline thumbnail video previews on hover.
+- **Floating Miniplayer & Warm WebView**: Navigating back to Native Home while a video plays drops it into a floating `360×202.5` bottom-right miniplayer instead of stopping playback, with a warm idle WebView teardown delay (`600s`).
+
+### Fixed
+- **Fullscreen, Menu Bar & Sidebar Polish**: Fixed fullscreen rendering from Native Home, kept macOS menu bar and Mooziac navbar aligned cleanly in fullscreen without a middle titlebar gap or Dock icon in windowed mode, and fixed left sidebar collapse constraints and layout gaps.
+
 ## [1.2.7] - 2026-11-29
 
 ### Added

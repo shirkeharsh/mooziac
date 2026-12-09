@@ -151,5 +151,26 @@ final class ListenTogetherTests: XCTestCase {
         XCTAssertEqual(ListenTogetherManager.extractRoomCode(from: "  7k4m9p  "), "7K4M9P")
         XCTAssertNil(ListenTogetherManager.extractRoomCode(from: "ab"))
         XCTAssertNil(ListenTogetherManager.extractRoomCode(from: "   "))
+
+        let withSharer = ListenTogetherManager.extractInviteLinkInfo(from: "mooziac://jam/7K4M9P?by=Harsh")
+        XCTAssertEqual(withSharer?.code, "7K4M9P")
+        XCTAssertEqual(withSharer?.sharedBy, "Harsh")
+
+        let webWithSharer = ListenTogetherManager.extractInviteLinkInfo(from: "https://mooziac.pages.dev/7k4m9p?by=Alex%20M")
+        XCTAssertEqual(webWithSharer?.code, "7K4M9P")
+        XCTAssertEqual(webWithSharer?.sharedBy, "Alex M")
+
+        let withoutSharer = ListenTogetherManager.extractInviteLinkInfo(from: "mooziac://jam/7K4M9P")
+        XCTAssertEqual(withoutSharer?.code, "7K4M9P")
+        XCTAssertNil(withoutSharer?.sharedBy)
+
+        XCTAssertEqual(
+            ListenTogetherManager.shared.inviteDeepLink(for: "7K4M9P", sharedBy: "Harsh"),
+            "mooziac://jam/7K4M9P?by=Harsh"
+        )
+        XCTAssertEqual(
+            ListenTogetherManager.shared.inviteWebURL(for: "7K4M9P", sharedBy: "Alex M"),
+            "https://mooziac.pages.dev/7K4M9P?by=Alex%20M"
+        )
     }
 }

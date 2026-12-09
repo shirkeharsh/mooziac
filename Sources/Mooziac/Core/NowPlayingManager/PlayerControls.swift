@@ -1073,64 +1073,6 @@ extension NowPlayingManager {
         evaluateJS(js)
     }
     
-    func setEQPreset(_ preset: String) {
-        let js = """
-        (function() {
-            if (!window.ytmAudioContext) {
-                var video = document.querySelector('video');
-                if (!video) return;
-                try {
-                    window.ytmAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-                    window.ytmSource = window.ytmAudioContext.createMediaElementSource(video);
-                    
-                    window.ytmLowFilter = window.ytmAudioContext.createBiquadFilter();
-                    window.ytmLowFilter.type = 'lowshelf';
-                    window.ytmLowFilter.frequency.value = 250;
-                    
-                    window.ytmMidFilter = window.ytmAudioContext.createBiquadFilter();
-                    window.ytmMidFilter.type = 'peaking';
-                    window.ytmMidFilter.frequency.value = 1500;
-                    window.ytmMidFilter.Q.value = 1.0;
-                    
-                    window.ytmHighFilter = window.ytmAudioContext.createBiquadFilter();
-                    window.ytmHighFilter.type = 'highshelf';
-                    window.ytmHighFilter.frequency.value = 4000;
-                    
-                    window.ytmSource.connect(window.ytmLowFilter);
-                    window.ytmLowFilter.connect(window.ytmMidFilter);
-                    window.ytmMidFilter.connect(window.ytmHighFilter);
-                    window.ytmHighFilter.connect(window.ytmAudioContext.destination);
-                } catch(e) {}
-            }
-            if (window.ytmLowFilter && window.ytmMidFilter && window.ytmHighFilter) {
-                var p = '\(preset)'.toLowerCase();
-                if (p === 'bass boost') {
-                    window.ytmLowFilter.gain.value = 8;
-                    window.ytmMidFilter.gain.value = -1;
-                    window.ytmHighFilter.gain.value = 2;
-                } else if (p === 'vocal booster') {
-                    window.ytmLowFilter.gain.value = -2;
-                    window.ytmMidFilter.gain.value = 7;
-                    window.ytmHighFilter.gain.value = 3;
-                } else if (p === 'treble boost') {
-                    window.ytmLowFilter.gain.value = -2;
-                    window.ytmMidFilter.gain.value = 2;
-                    window.ytmHighFilter.gain.value = 8;
-                } else if (p === 'pop / edm') {
-                    window.ytmLowFilter.gain.value = 5;
-                    window.ytmMidFilter.gain.value = -3;
-                    window.ytmHighFilter.gain.value = 6;
-                } else { // Flat
-                    window.ytmLowFilter.gain.value = 0;
-                    window.ytmMidFilter.gain.value = 0;
-                    window.ytmHighFilter.gain.value = 0;
-                }
-            }
-        })();
-        """
-        evaluateJS(js)
-    }
-    
     func adjustVolume(deltaPercent: Double) {
         let js = """
         (function() {

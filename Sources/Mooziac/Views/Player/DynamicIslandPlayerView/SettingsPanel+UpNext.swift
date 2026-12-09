@@ -1591,7 +1591,7 @@ extension DynamicIslandPlayerView {
                 let code = try await ListenTogetherManager.shared.createRoom(displayName: chosenName)
                 guard let self else { return }
                 self.isJamCreatingRoom = false
-                let invite = ListenTogetherManager.shared.inviteWebURL(for: code) ?? "https://mooziac.pages.dev/\(code)"
+                let invite = ListenTogetherManager.shared.inviteWebURL(for: code, sharedBy: chosenName) ?? "https://mooziac.pages.dev/\(code)"
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(invite, forType: .string)
                 self.showToastBanner(message: "🔗 Room \(code) copied")

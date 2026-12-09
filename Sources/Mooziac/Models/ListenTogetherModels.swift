@@ -83,6 +83,33 @@ public struct JamRoomState: Codable, Equatable, Sendable {
     }
 }
 
+extension JamRoomState {
+    /// Drops tracks whose `videoId` is not a well-formed YouTube video ID.
+    /// Room state is relayed from other participants, so IDs are untrusted input.
+    /// An empty `videoId` on the current track is kept (it means "nothing playing").
+    func sanitizingVideoIDs() -> JamRoomState {
+        let safeCurrent: JamTrackInfo? = {
+            guard let t = currentTrack else { return nil }
+            return (t.videoId.isEmpty || t.videoId.isValidYouTubeVideoID) ? t : nil
+        }()
+        return JamRoomState(
+            code: code,
+            version: version,
+            isPlaying: isPlaying,
+            anchorPositionSec: anchorPositionSec,
+            anchorServerMs: anchorServerMs,
+            playbackRate: playbackRate,
+            currentTrack: safeCurrent,
+            queue: queue.filter { $0.videoId.isValidYouTubeVideoID },
+            participants: participants,
+            isLocked: isLocked,
+            pendingRequests: pendingRequests,
+            queueOnly: queueOnly,
+            skipVotes: skipVotes
+        )
+    }
+}
+
 public enum JamConnectionState: Equatable, Sendable {
     case idle
     case connecting(code: String)

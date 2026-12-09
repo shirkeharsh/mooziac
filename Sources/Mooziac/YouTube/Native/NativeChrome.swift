@@ -74,12 +74,17 @@ private final class SidebarRow: NSView {
     private var isHovered = false { didSet { refresh() } }
     var isSelected = false { didSet { refresh() } }
 
+    private var iconLeadingConstraint: NSLayoutConstraint!
+    private var labelLeadingConstraint: NSLayoutConstraint!
+    private var labelTrailingConstraint: NSLayoutConstraint!
+
     init(destination: NativeDestination) {
         self.destination = destination
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 14
         layer?.borderWidth = 1
+        layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
 
         icon.image = nativeSymbol(destination.symbolCandidates, pointSize: 18)
@@ -90,17 +95,21 @@ private final class SidebarRow: NSView {
         label.font = .systemFont(ofSize: 14, weight: .semibold)
         label.textColor = .white
         label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(icon)
         addSubview(label)
+        iconLeadingConstraint = icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18)
+        labelLeadingConstraint = label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 16)
+        labelTrailingConstraint = label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 48),
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            iconLeadingConstraint,
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 24),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 16),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            labelLeadingConstraint,
+            labelTrailingConstraint,
             label.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         refresh()
@@ -110,6 +119,10 @@ private final class SidebarRow: NSView {
 
     func setCollapsed(_ collapsed: Bool) {
         label.isHidden = collapsed
+        // Deactivate label horizontal constraints while collapsed so 76pt width never conflicts with label width.
+        labelLeadingConstraint.isActive = !collapsed
+        labelTrailingConstraint.isActive = !collapsed
+        iconLeadingConstraint.constant = collapsed ? 14 : 18
     }
 
     private func refresh() {
@@ -144,6 +157,7 @@ final class NativeSidebarView: GlassView {
     init() {
         super.init(cornerRadius: 24)
         translatesAutoresizingMaskIntoConstraints = false
+        layer?.masksToBounds = true
 
         stack.orientation = .vertical
         stack.alignment = .leading
