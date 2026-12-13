@@ -14,7 +14,7 @@
   <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13.0%2B-000000?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Universal" src="https://img.shields.io/badge/Universal-Apple%20Silicon%20%26%20Intel-0078D6?style=for-the-badge">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-100%25%20Native-F05138?style=for-the-badge&logo=swift&logoColor=white">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-34c759?style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPLv3-34c759?style=for-the-badge"></a>
 </p>
 
 <p align="center">
@@ -378,7 +378,7 @@ Mooziac/
 
 <details>
 <summary><b>Is Mooziac free and open-source?</b></summary>
-<p>Yes. Mooziac is 100% free and open-source software distributed under the permissive MIT License. There are no subscriptions, paywalls, or hidden tracking.</p>
+<p>Yes. Mooziac is 100% free and open-source software distributed under the GNU General Public License v3.0 (GPL-3.0). There are no subscriptions, paywalls, or hidden tracking.</p>
 </details>
 
 <details>
@@ -446,5 +446,5 @@ If you find Mooziac useful, please consider **starring the repository** — it h
 
 ## License & Disclaimer
 
-- **License:** Distributed under the [MIT License](LICENSE). Copyright (c) 2026 ThreeTen.
+- **License:** Distributed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE). Copyright (c) 2026 ThreeTen.
 - **Disclaimer:** YouTube Music is a trademark of Google LLC. Mooziac is an independent open-source project and is not affiliated with, authorized, or endorsed by Google LLC.

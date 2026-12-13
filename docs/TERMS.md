@@ -6,8 +6,8 @@ Welcome to **Mooziac**. By downloading, installing, accessing, or using the Mooz
 
 ---
 
-## 1. Open Source License (MIT)
-Mooziac is free open-source software distributed under the terms of the **MIT License**. You are granted permission to use, copy, modify, merge, publish, distribute, and sublicense the software in accordance with the license conditions specified in the [LICENSE](../LICENSE) file.
+## 1. Open Source License (GPL-3.0)
+Mooziac is free, copyleft open-source software distributed under the terms of the **GNU General Public License v3.0 (GPL-3.0)**. You are granted permission to use, copy, modify, and distribute the software in accordance with the license conditions specified in the [LICENSE](../LICENSE) file.
 
 ---
 
