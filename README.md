@@ -444,6 +444,16 @@ If you find Mooziac useful, please consider **starring the repository** — it h
 
 ---
 
+## Contributors
+
+Thanks to everyone who has contributed to Mooziac:
+
+- **Sahil Mirshikari** ([@sythe95](https://github.com/sythe95))
+- **Anees Iqbal** ([@steelbrain](https://github.com/steelbrain))
+- **Govind Yadav** ([@GtechGovind](https://github.com/GtechGovind))
+
+---
+
 ## License & Disclaimer
 
 - **License:** Distributed under the [MIT License](LICENSE). Copyright (c) 2026 ThreeTen.
