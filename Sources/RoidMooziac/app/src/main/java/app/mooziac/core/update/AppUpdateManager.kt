@@ -303,6 +303,7 @@ class AppUpdateManager(
     }
 
     private fun isNewerRelease(release: UpdateRelease): Boolean {
+        if (release.resolveApkUrl().isBlank()) return false
         if (release.versionCode > 0) {
             return release.versionCode > BuildConfig.VERSION_CODE
         }

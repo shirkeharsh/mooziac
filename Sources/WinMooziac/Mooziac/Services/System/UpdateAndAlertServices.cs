@@ -31,8 +31,8 @@ public sealed class UpdateManager
     private static readonly Lazy<UpdateManager> LazyInstance = new(() => new UpdateManager());
     public static UpdateManager Shared => LazyInstance.Value;
 
-    private const string CiLatestApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac-windows-port/releases/tags/ci-latest";
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac-windows-port/releases/latest";
+    private const string CiLatestApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/tags/ci-latest";
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/latest";
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
     private readonly SemaphoreSlim _updateLock = new(1, 1);
@@ -46,7 +46,7 @@ public sealed class UpdateManager
         get
         {
             var v = Assembly.GetEntryAssembly()?.GetName().Version;
-            return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.2.9";
+            return v is not null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.0.0";
         }
     }
 
@@ -60,7 +60,7 @@ public sealed class UpdateManager
 
     private UpdateManager()
     {
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mooziac-Windows/1.2.9");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mooziac-Windows/1.0.0");
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
