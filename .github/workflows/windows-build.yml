@@ -86,16 +86,27 @@ jobs:
             Where-Object { $_.LevelDisplayName -eq 'Error' -or $_.Message -like '*Mooziac*' } |
             Format-List TimeCreated, ProviderName, Id, Message
 
+      - name: Build Inno Setup Installer
+        shell: pwsh
+        run: |
+          iscc Sources/WinMooziac/installer/Mooziac.iss
+          if (!(Test-Path "Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe")) {
+            Write-Error "Mooziac-Setup-win-x64.exe was not generated!"
+            exit 1
+          }
+
       - name: Upload Mooziac.exe workflow artifact (best-effort if quota available)
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: Mooziac-Windows-x64
-          path: publish/Mooziac.exe
+          path: |
+            publish/Mooziac.exe
+            Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
           retention-days: 1
           if-no-files-found: error
 
-      - name: Upload Mooziac.exe to ci-latest prerelease
+      - name: Upload Mooziac.exe & Installer to ci-latest prerelease
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,7 +114,7 @@ jobs:
         run: |
           gh release view ci-latest *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create ci-latest --prerelease --title "CI Latest Build" --notes "Automated Windows x64 single-file build" publish/Mooziac.exe
+            gh release create ci-latest --prerelease --title "CI Latest Build" --notes "Automated Windows x64 single-file & installer builds" publish/Mooziac.exe Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
           } else {
-            gh release upload ci-latest publish/Mooziac.exe --clobber
+            gh release upload ci-latest publish/Mooziac.exe Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe --clobber
           }
