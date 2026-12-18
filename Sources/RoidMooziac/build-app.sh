@@ -4,10 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DESKTOP_DIR="${HOME}/Desktop"
 MODE="${1:-release}"
-VPS_HOST="root@13.55.114.219"
-VPS_KEY="${HOME}/.ssh/id_ed25519_signing"
-VPS_DIR="/var/www/mooziac-beta"
-VPS_BASE_URL="http://13.55.114.219/beta"
 VERSION_FILE="${ROOT_DIR}/.beta-version"
 
 cd "$ROOT_DIR"
@@ -119,35 +115,6 @@ case "$MODE" in
     cp "$ARM32_APK" "${DESKTOP_DIR}/Mooziac-armeabi-v7a-32bit.apk"
     cp "$UNIV_APK" "${DESKTOP_DIR}/Mooziac-universal.apk"
     ls -lh "${DESKTOP_DIR}/Mooziac-arm64-v8a.apk" "${DESKTOP_DIR}/Mooziac-armeabi-v7a-32bit.apk" "${DESKTOP_DIR}/Mooziac-universal.apk"
-
-    VERSION_JSON="${ROOT_DIR}/app/build/outputs/apk/release/version.json"
-    release_dir="$VPS_DIR/releases/$VERSION_CODE"
-    release_url="$VPS_BASE_URL/releases/$VERSION_CODE"
-    cat > "$VERSION_JSON" <<EOF
-{
-  "versionCode": ${VERSION_CODE},
-  "versionName": "${VERSION_NAME}",
-  "notes": "${RELEASE_NOTES}",
-  "apkUrl": "${release_url}/Mooziac-universal.apk",
-  "apks": {
-    "arm64-v8a": "${release_url}/Mooziac-arm64-v8a.apk",
-    "armeabi-v7a": "${release_url}/Mooziac-armeabi-v7a-32bit.apk",
-    "universal": "${release_url}/Mooziac-universal.apk"
-  }
-}
-EOF
-    echo "==> Uploading $VERSION_NAME to $VPS_HOST:$VPS_DIR..."
-    ssh -i "$VPS_KEY" -o BatchMode=yes "$VPS_HOST" \
-      "mkdir -p '$VPS_DIR/releases' && mkdir '$release_dir'"
-    scp -i "$VPS_KEY" -o BatchMode=yes \
-      "${DESKTOP_DIR}/Mooziac-arm64-v8a.apk" \
-      "${DESKTOP_DIR}/Mooziac-armeabi-v7a-32bit.apk" \
-      "${DESKTOP_DIR}/Mooziac-universal.apk" \
-      "${VPS_HOST}:${release_dir}/"
-    scp -i "$VPS_KEY" -o BatchMode=yes "$VERSION_JSON" "${VPS_HOST}:${release_dir}/version.json"
-    ssh -i "$VPS_KEY" -o BatchMode=yes "$VPS_HOST" \
-      "mv '$release_dir/version.json' '$VPS_DIR/version.json'"
-    echo "==> Published $VERSION_NAME at ${VPS_BASE_URL}/version.json"
 
     zip_source
     install_and_launch "${DESKTOP_DIR}/Mooziac-universal.apk" "app.mooziac.android"
