@@ -4,32 +4,57 @@
   <img src="assets/banner6.png" alt="Mooziac Banner" width="100%">
 </a>
 
-**The native desktop YouTube Music & 4K video client for macOS. Swift + AppKit, SponsorBlock, zero Electron.**
+**The native, ad-free YouTube Music & 4K YouTube client for macOS, Windows, and Android. Zero Electron, zero telemetry.**
 
 <p align="center">
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/shirkeharsh/mooziac?display_name=release&style=for-the-badge&color=fa4059"></a>
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/shirkeharsh/mooziac/total?style=for-the-badge&label=DOWNLOADS&color=30d158"></a>
   <a href="https://github.com/shirkeharsh/mooziac/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/shirkeharsh/mooziac?style=for-the-badge&color=8b7bff"></a>
   <a href="https://mooziac.pages.dev"><img alt="Website" src="https://img.shields.io/badge/WEBSITE-mooziac-fa4059?style=for-the-badge&logo=safari&logoColor=white"></a>
-  <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13.0%2B-000000?style=for-the-badge&logo=apple&logoColor=white">
-  <img alt="Universal" src="https://img.shields.io/badge/Universal-Apple%20Silicon%20%26%20Intel-0078D6?style=for-the-badge">
-  <img alt="Swift" src="https://img.shields.io/badge/Swift-100%25%20Native-F05138?style=for-the-badge&logo=swift&logoColor=white">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPLv3-34c759?style=for-the-badge"></a>
 </p>
 
 <p align="center">
+  <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13.0%2B%20(Swift)-000000?style=for-the-badge&logo=apple&logoColor=white">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11%20(WinUI%203)-0078D6?style=for-the-badge&logo=windows&logoColor=white">
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(Compose)-3DDC84?style=for-the-badge&logo=android&logoColor=black">
+</p>
+
+<p align="center">
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg">
-    <img src="https://img.shields.io/badge/Download-Mooziac.dmg-FA4059?style=for-the-badge&logo=apple&logoColor=white" height="38">
+    <img src="https://img.shields.io/badge/macOS-Mooziac.dmg-FA4059?style=for-the-badge&logo=apple&logoColor=white" height="36">
   </a>
   &nbsp;
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.zip">
-    <img src="https://img.shields.io/badge/Download-Mooziac.zip-8B7BFF?style=for-the-badge&logo=zip&logoColor=white" height="38">
+    <img src="https://img.shields.io/badge/macOS-Mooziac.zip-8B7BFF?style=for-the-badge&logo=zip&logoColor=white" height="36">
+  </a>
+  &nbsp;
+  <a href="https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-Setup-win-x64.exe">
+    <img src="https://img.shields.io/badge/Windows-Installer-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="36">
+  </a>
+  &nbsp;
+  <a href="https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.exe">
+    <img src="https://img.shields.io/badge/Windows-Mooziac.exe-005A9E?style=for-the-badge&logo=windows&logoColor=white" height="36">
+  </a>
+  &nbsp;
+  <a href="https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-universal.apk">
+    <img src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=black" height="36">
   </a>
 </p>
 
-**Mooziac** delivers a native desktop home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built in pure Swift and AppKit with direct hardware decoding via Apple VideoToolbox, live 3D synchronized lyrics, private **Listen Along** rooms, a built-in **Smart Audio & Video Trimmer**, an invisible 1mm trackpad edge volume slider, and native SponsorBlock ad-skipping.
+**Mooziac** delivers a native, lightweight home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built natively for every platform — **Swift + AppKit** on macOS (`v1.3.0`), **WinUI 3 + NAudio** on Windows (`v1.0.0`), and **Kotlin + Jetpack Compose** on Android (`v1.0.0`) — with synchronized lyrics, private **Listen Along** rooms, SponsorBlock ad-skipping, and zero telemetry.
 
 </div>
+
+---
+
+## Platforms at a Glance
+
+| Platform | Version | Tech Stack | Minimum OS | Distribution |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `v1.3.0` | Swift 5.9, AppKit, VideoToolbox, AVFoundation | macOS 13.0+ (Apple Silicon & Intel) | `Mooziac.dmg`, `Mooziac.zip`, Homebrew Cask |
+| **Windows** | `v1.0.0` | WinUI 3, .NET 8, WebView2, Win2D, NAudio | Windows 10 / 11 (`win-x64`) | `Mooziac-Setup-win-x64.exe` & Standalone `Mooziac.exe` |
+| **Android** | `v1.0.0` | Kotlin, Jetpack Compose, InnerTube, Media3 | Android 8.0+ (API 26+) | `arm64-v8a`, `armeabi-v7a`, & `universal` APKs |
 
 ---
 
@@ -38,7 +63,7 @@
 <p align="center">
   <img src="assets/gif.gif" alt="Mooziac macOS Interface & Preferences" width="100%" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,0.4);">
   <br>
-  <sub><i>Interactive player preferences, themes, live audio waveforms, and native macOS menu bar playback controls.</i></sub>
+  <sub><i>Interactive player preferences, themes, live audio waveforms, and native playback controls.</i></sub>
 </p>
 
 ---
@@ -56,10 +81,10 @@
   </tr>
   <tr>
     <td width="50%" align="center" valign="middle">
-      <img src="assets/blackplayer.png" alt="Mooziac Compact Menu Bar Player OLED Dark" width="100%" style="max-width: 390px;">
+      <img src="assets/blackplayer.png" alt="Mooziac Compact Player OLED Dark" width="100%" style="max-width: 390px;">
     </td>
     <td width="50%" align="center" valign="middle">
-      <img src="assets/whiteplayer.png" alt="Mooziac Compact Menu Bar Player Clean Light" width="100%" style="max-width: 390px;">
+      <img src="assets/whiteplayer.png" alt="Mooziac Compact Player Clean Light" width="100%" style="max-width: 390px;">
     </td>
   </tr>
   <tr>
@@ -72,88 +97,69 @@
   </tr>
 </table>
 
+<details open>
+<summary><b>Android Screenshots (v1.0.0)</b></summary>
+<br>
+<table width="100%">
+  <tr>
+    <td width="50%" align="center" valign="middle">
+      <img src="assets/android/android-home.jpg" alt="Mooziac Android Home & Adaptive Glass Carousel" width="100%" style="max-width: 280px;">
+      <br><sub><i>Home feed with adaptive glass theming, Radio, and carousel</i></sub>
+    </td>
+    <td width="50%" align="center" valign="middle">
+      <img src="assets/android/android-foryou.jpg" alt="Mooziac Android For You & Up Next Queue" width="100%" style="max-width: 280px;">
+      <br><sub><i>For You player stage with Up Next queue and floating dock</i></sub>
+    </td>
+  </tr>
+</table>
+</details>
+
 ---
 
 ## Features
 
+### Core Cross-Platform Experience
+- **Ad-Free YouTube Music Streaming:** Clean playback without interruptions.
+- **Real-Time Synchronized Lyrics:** Line-by-line LRC lyrics via LRCLib & YouTube with local caching.
+- **Listen Along (Private Rooms):** Host or join synchronized rooms via 6-character code or `mooziac://jam/<code>` link with host approvals, Queue-Only mode, Vote-Skip, and reactions.
+- **Scrobbling:** Opt-in Last.fm and ListenBrainz scrobbling.
+- **Offline & Local Playback:** Play local audio files (FLAC, ALAC, WAV, MP3, AAC, M4A) alongside your cloud library.
+- **Zero Telemetry:** No analytics SDKs, trackers, or crash reporters — everything stays local-first.
+
+### Platform-Specific Highlights
+
 <table>
 <tr>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-**Listening & Playback**
-
-- Ad-free streaming straight from YouTube Music endpoints
-- Discreet Dynamic Island player tucked into macOS status bar
-- Lossless offline local playback: FLAC, ALAC, WAV, MP3, AAC, M4A
-- Loudness leveling and gapless track transitions
-- Scrobbling to Last.fm and ListenBrainz, so your listening history is saved on both
-- Built-in yt-dlp downloader with automatic tagging and artwork embedding
-- Interactive waveform scrub bar with real-time seeking
-- **Drag & Drop Instant Play:** Drop local audio files onto the Dynamic Island to play immediately without disturbing your queue
+**macOS (Swift + AppKit)**
+- Discreet menu bar Dynamic Island player
+- 1mm trackpad edge volume slider with Taptic haptics & MultiTouch corner taps
+- 4K YouTube video player with Apple VideoToolbox GPU decode (VP9, AV1, H.264)
+- Native SponsorBlock & Smart Audio/Video Trimmer
+- Drag & Drop instant local audio playback
+- Native Discord Rich Presence via Unix socket
 
 </td>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-**3D Lyrics & Hero Mode**
-
-- Real-time line-by-line synchronized LRC lyrics via LRCLib & YouTube
-- 3D Dynamic Lyrics Stage with perspective tilt and active line illumination
-- Gaussian blurred ambient artwork background
-- Auto-hiding playback controls during idle listening
-- Floating non-intrusive lyrics HUD beneath the menu bar
-- SQLite local caching for zero-latency retrieval
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**4K YouTube Video Player**
-
-- Dedicated native window with Apple VideoToolbox GPU acceleration
-- Hardware decode for VP9, AV1, and H.264
-- Built-in SponsorBlock: automatically skips sponsors and intros
-- **Smart Trimmer:** Trim & export segments of Music (two-finger tap/right-click in Hero Mode) or YouTube videos (Scissors button) with saved cuts
-- Distraction-free clean focus mode
-- Native macOS edge-to-edge fullscreen toggle (`F` key) and PiP
-- Instant slash command video search (`/ query`) in both main search and Listen Along queue
+**Windows (WinUI 3 + NAudio)**
+- Installer (`Mooziac-Setup-win-x64.exe`) & standalone `Mooziac.exe` with system tray flyout
+- Win2D waveforms, 4 themes, & Hero 3D lyrics
+- 4K YouTube player with SponsorBlock, embedded uBlock Origin Lite, PiP, & Shorts window
+- Smart Trimmer with `ffmpeg.exe` crop/fade export
+- **Gamer & Streamer Mode:** OBS output files, WASAPI auto-ducking, sleep timer, & `Ctrl+Shift+T` instant 30s clip
+- Discord Rich Presence via named pipe & SHA-256 self-updater
 
 </td>
-<td valign="top">
+<td width="33%" valign="top">
 
-**Trackpad Gestures & Controls**
-
-- Invisible 1mm outer border trackpad slider with tactile Taptic ticks
-- MultiTouch corner taps: double-tap bottom-right for next track
-- Native macOS NowPlaying system integration and media keys
-- Configurable global keyboard shortcuts with in-app toggle
-- Fast volume stepping by scrolling over the menu bar status icon
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-**Library & Queue**
-
-- Cloud playlists, liked songs, and listening history
-- Drag-and-drop playlist reordering and queue management
-- Import and export M3U, M3U8, and versioned JSON playlists
-- Instant live search that previews tracks as you type
-- Direct shuffle, repeat one, and repeat all modes
-- **Listen Along (Private Rooms):** Host or join synchronized rooms via 6-character code or `mooziac://jam/<code>` link with host approvals, Queue-Only mode, Vote-Skip, emoji reactions, and regional block fallback
-
-</td>
-<td valign="top">
-
-**Native Architecture & Privacy**
-
-- Pure Swift 5.9 and AppKit with zero third-party runtime dependencies
-- Under 50 MB RAM footprint (compared to 1 GB+ for Electron apps)
-- Zero telemetry: no analytics SDKs, trackers, or crash reporters
-- Hardened Runtime enabled with protected executable memory
-- Credentials securely isolated inside Apple's WKWebsiteDataStore
-- Native Discord Rich Presence via Unix domain socket (zero dependencies)
+**Android (Kotlin + Compose)**
+- Native Jetpack Compose UI with liquid-glass styling & floating dock
+- InnerTube-powered streaming, search, & Radio
+- Built-in equalizer & background audio playback via Media3
+- Multi-provider synchronized lyrics & offline audio caching
+- Lightweight APKs (`arm64-v8a`, `armeabi-v7a`, & `universal`) with GitHub Releases updater
 
 </td>
 </tr>
@@ -163,70 +169,44 @@
 
 ## Why Mooziac?
 
-Most desktop players are heavy Electron wrappers that bundle a full Chromium browser, devouring system resources and draining laptop battery life. Mooziac was built from scratch in **pure native Swift and AppKit** with zero third-party runtime dependencies, delivering the fastest **YouTube for Mac** and **YouTube Music for Mac** experience.
+Most desktop players are heavy Electron wrappers that bundle a full Chromium browser, devouring system resources and draining battery life. Mooziac is built natively for each OS:
 
-| Feature | Mooziac (Native Swift) | Web & Electron Wrappers |
+| Feature | Mooziac (Native) | Web & Electron Wrappers |
 | :--- | :--- | :--- |
-| **Architecture** | **100% Native Swift & AppKit** | Heavy Chromium + Node.js |
-| **YouTube 4K Video** | **Hardware GPU Decode (VideoToolbox)** | High CPU in Browser / Electron |
-| **YouTube Music** | **Discreet Menu Bar Dynamic Island** | Full desktop window or pinned tab |
-| **SponsorBlock** | **Native built-in auto-skip** | Inconsistent browser extensions |
-| **RAM Footprint** | **< 50 MB** | 500 MB – 1.2+ GB |
-| **Battery Life** | **Optimized for Apple Silicon** | Heavy drain & warm laptop chassis |
-| **Volume Control** | **Invisible 1mm Trackpad Edge + Haptics** | None |
+| **Architecture** | **Swift (macOS) · WinUI 3 (Windows) · Compose (Android)** | Heavy Chromium + Node.js |
+| **RAM Footprint** | **< 50 MB (macOS)** / lightweight native | 500 MB – 1.2+ GB |
+| **YouTube 4K Video** | **Hardware GPU Decode + SponsorBlock** | High CPU in Browser / Electron |
 | **Synchronized Lyrics** | **Real-time 3D Dynamic Lyrics Stage** | None or basic unsynced text |
 | **Offline Audio** | **Lossless FLAC, WAV, MP3, AAC, M4A** | Cloud only |
-| **Media Keys** | **Native macOS NowPlaying integration** | Requires active browser focus |
-| **Discord Status** | **Native Unix socket (0 dependencies)** | Third-party plugin required |
 | **Scrobbling** | **Built-in Last.fm & ListenBrainz** | Needs a third-party plugin |
-| **Listen Together** | **Private synced rooms (No account needed)** | Paid subscription or third-party extension |
-| **Audio & Video Trimmer** | **Built-in Smart Trimmer & Fade Export** | External editor required |
-| **Drag & Drop Audio** | **Instant play without touching your queue** | Not supported |
-| **Privacy & Telemetry** | **100% Local-First (Zero tracking SDKs)** | Extensive Google tracking |
-
----
-
-## Security & Privacy
-
-- **Hardened Runtime Enabled:** In `Mooziac.entitlements`, Mooziac uses Apple's Hardened Runtime, which protects the app against code injection, memory tampering, and privilege escalation.
-- **Isolated WebKit Engine:** When loading YouTube Music, macOS automatically runs the `WKWebView` web content inside its own isolated Apple process, so YouTube's web scripts cannot access your personal files.
-- **Zero Telemetry / Zero Tracking:** All playlists, cache, and history are stored locally in an on-device SQLite database with zero external analytics servers.
-- **Scrobbling is opt-in:** Nothing is sent to Last.fm or ListenBrainz unless you connect your own account.
-- **Listen Along is opt-in & ephemeral:** Nothing leaves your Mac until you create or join a room. Only your chosen display name, active track, queue, and reactions sync via Mooziac’s Cloudflare relay while connected, and room state is wiped automatically when everyone leaves.
+| **Listen Together** | **Private synced rooms (No account needed)** | Paid subscription or extension |
+| **Privacy & Telemetry** | **100% Local-First (Zero tracking SDKs)** | Extensive tracking |
 
 ---
 
 ## Download & Install
 
-<p align="center">
-  <a href="https://github.com/shirkeharsh/mooziac/releases/latest">
-    <img src="https://img.shields.io/badge/GitHub_Releases-100000?style=for-the-badge&logo=github&logoColor=white" height="40">
-  </a>
-</p>
+### macOS (`v1.3.0`)
+1. Download [`Mooziac.dmg`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg) or [`Mooziac.zip`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.zip) (or install via Homebrew: `brew install shirkeharsh/tap/mooziac`).
+2. Open `Mooziac.dmg` and drag **Mooziac** into **Applications**.
+3. If macOS Gatekeeper prompts on first launch, right-click `Mooziac.app` → **Open**, or run:
+   ```bash
+   xattr -cr /Applications/Mooziac.app
+   ```
 
-| Platform | Format | Notes |
-| :--- | :--- | :--- |
-| macOS 13+ (Apple Silicon) | `.dmg` / `.zip` | Universal binary natively compiled for Apple M1 through M5 |
-| macOS 13+ (Intel) | `.dmg` / `.zip` | Universal binary natively compiled for 64-bit Intel Macs |
-| Homebrew Cask | CLI | Official tap: `brew install shirkeharsh/tap/mooziac` |
+### Windows (`v1.0.0`)
+1. Download [`Mooziac-Setup-win-x64.exe`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-Setup-win-x64.exe) (recommended installer) or [`Mooziac.exe`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.exe) (portable single-file) from [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases/latest).
+2. Run the installer or launch `Mooziac.exe` directly — no extra runtime setup required.
 
-### Installation Steps
-
-1. Download [`Mooziac.dmg`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg) or [`Mooziac.zip`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.zip).
-2. Open `Mooziac.dmg` and drag **Mooziac** into your **Applications** folder.
-3. Launch Mooziac from Spotlight (`Cmd + Space`).
-
-> **macOS Gatekeeper Note:** Because Mooziac is distributed outside the Mac App Store, if macOS prompts that the developer cannot be verified on first launch, either Right-Click `Mooziac.app` and choose **Open**, or run this command in Terminal:
-> ```bash
-> xattr -cr /Applications/Mooziac.app
-> ```
+### Android (`v1.0.0`)
+1. Download [`Mooziac-arm64-v8a.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-arm64-v8a.apk) (modern 64-bit devices), [`Mooziac-armeabi-v7a-32bit.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-armeabi-v7a-32bit.apk) (32-bit devices), or [`Mooziac-universal.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-universal.apk) from Releases.
+2. Open the APK on your Android device (Android 8.0+) and allow installation from your browser or file manager.
 
 ---
 
-## Shortcuts & Gestures
+## Shortcuts & Gestures (Desktop)
 
-### Trackpad MultiTouch Gestures
-
+### macOS Trackpad Gestures
 | Gesture & Region | Action |
 | :--- | :--- |
 | **Edge Slide** (Far-right 1mm border) | Smooth volume adjustment with tactile haptics |
@@ -235,212 +215,176 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 | **Double Tap** (Bottom-left corner) | Play / Pause Toggle |
 | **Scroll** (Over Menu Bar Icon) | Fast Volume Stepping |
 
-### Keyboard Shortcuts
-
-#### Global System-Wide Shortcuts
-Can be enabled or disabled at any time from **Quick Controls** (right-click the menu bar status icon).
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Control + Option + Space` or `Cmd + Shift + Space` | Play / Pause |
-| `Control + Option + Right Arrow` or `Cmd + Shift + Right Arrow` | Next Track (Music) / Seek +10s (Video) |
-| `Control + Option + Left Arrow` or `Cmd + Shift + Left Arrow` | Previous Track (Music) / Seek -10s (Video) |
-| `Control + Option + L` or `Cmd + Shift + L` | Like Song |
-
-#### Music Player Mode (In-App)
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Space` | Play / Pause |
-| `Cmd + Right Arrow` | Next Track |
-| `Cmd + Left Arrow` | Previous Track |
-| `L` | Like / Unlike Song |
-| `Cmd + R` | Reload Web Engine |
-| `Cmd + Q` | Quit Mooziac |
-
-#### YouTube Video Mode
-
-| Shortcut | Action |
-| :--- | :--- |
-| `F` | Toggle macOS Native Fullscreen |
-| `Space` / `K` | Play / Pause Video |
-| `J` / `L` | Seek 10s Backward / Forward |
-| `M` | Mute / Unmute Audio |
-| `C` | Toggle Closed Captions / Subtitles |
-| `[` / `]` | Decrease / Increase Playback Speed |
-| `Cmd + Shift + S` | Toggle SponsorBlock Auto-Skip |
-| `Cmd + Shift + F` | Toggle Distraction-Free Focus Mode |
-| `Cmd + Shift + C` | Copy Video URL with Timestamp |
-| `Esc` | Exit Fullscreen |
+### Keyboard Shortcuts (macOS & Windows)
+| Action | macOS | Windows |
+| :--- | :--- | :--- |
+| **Play / Pause (Global)** | `Control + Option + Space` / `Cmd + Shift + Space` | Global Hotkey |
+| **Next / Previous (Global)** | `Control + Option + Right/Left` | Global Hotkey |
+| **Like Song** | `L` (in-app) / `Cmd + Shift + L` | In-app |
+| **Instant 30s Clip (Gamer Mode)** | — | `Ctrl + Shift + T` |
+| **Toggle Fullscreen (Video)** | `F` | `F` |
+| **Toggle SponsorBlock (Video)** | `Cmd + Shift + S` | In-app |
 
 ---
 
 ## Building from Source
 
-### Prerequisites
-- macOS 13.0 (Ventura) or later
-- Xcode 15+ or Xcode Command Line Tools (`xcode-select --install`)
-- Swift 5.9+ toolchain
+<details>
+<summary><b>macOS (Swift 5.9+, Xcode 15+)</b></summary>
 
 ```bash
-# Clone repository
 git clone https://github.com/shirkeharsh/mooziac.git
 cd mooziac
-
-# Run unit tests
 swift test --parallel
-
-# Build and launch debug app locally
 ./build_app.sh
-
-# Build universal release binary & DMG package
-./build_app.sh --release-only
 ```
+
+</details>
+
+<details>
+<summary><b>Windows (.NET 8 / WinUI 3)</b></summary>
+
+```powershell
+git clone https://github.com/shirkeharsh/mooziac.git
+cd mooziac
+dotnet test Sources/WinMooziac/Mooziac.sln -c Release -p:Platform=x64
+dotnet publish Sources/WinMooziac/Mooziac/Mooziac.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained -p:PublishSingleFile=true -o publish
+```
+
+</details>
+
+<details>
+<summary><b>Android (Gradle, JDK 21)</b></summary>
+
+```bash
+git clone https://github.com/shirkeharsh/mooziac.git
+cd mooziac/Sources/RoidMooziac
+./gradlew :app:assembleRelease -Pmooziac.versionCode=1 -Pmooziac.versionName=1.0.0
+```
+
+</details>
 
 ---
 
-## Architecture and Project Structure
+## Security & Privacy
 
-Mooziac is architected into modular Swift components using native macOS system frameworks:
-
-```
-Mooziac/
-├── Package.swift                         # SPM manifest (macOS 13+, Swift 5.9)
-├── Mooziac.entitlements                  # Hardened Runtime security entitlements
-├── build_app.sh                          # Universal build & packaging pipeline
-├── Sources/Mooziac/                      # Main application target
-│   ├── App/                              # Application lifecycle, AppDelegate, background media keys
-│   ├── Audio/                            # CoreAudio volume hooks, AVFoundation audio player, AudioDropValidator
-│   ├── Core/                             # Central coordinators, NowPlaying, StatusItemManager
-│   ├── Input/                            # MultiTouch gesture engine & global keyboard shortcuts
-│   ├── Managers/                         # SQLite3, YTMClient, ListenTogetherManager, Trimmer/, yt-dlp, Scrobbling
-│   ├── Models/                           # State models, ListenTogetherModels, TrimCutRecord, playlist records
-│   ├── Views/                            # Dynamic Island UI, Listen Along drawers, TrimmerStageSubView, lyrics HUD
-│   ├── Web/                              # WebKit bridge for YouTube Music streaming
-│   └── YouTube/                          # Native YouTube video player subsystem
-│       ├── Core/                         # MainVideoWindowController, VideoPlayerCoordinator
-│       ├── Database/                     # YouTubeDatabaseManager local watch history, likes, & video_cuts
-│       ├── Extensions/                   # WebExtensionHost, WebExtensionManager
-│       ├── Input/                        # KeyboardShortcutHandler for fullscreen & playback
-│       ├── Models/                       # VideoQuality, VideoPlaybackState, PlayerTheme
-│       ├── Services/                     # YouTubeDownloadService via yt-dlp
-│       ├── Settings/                     # YouTubeSettings (clutter filters, distraction-free)
-│       ├── Views/                        # MooziacHeaderBarView, VideoTrimmerOverlayView, FloatingHUD, DownloadSheet
-│       └── Web/                          # YouTubeWebView, QualityManager, SponsorBlock, Highlight
-└── Tests/MooziacTests/                   # Parallelized unit test suite
-    ├── DownloadManagerURLTests.swift     # URL & YouTube shorts ID extraction tests
-    ├── DownloadQueuePersistenceTests.swift# Download queue SQLite/JSON persistence tests
-    ├── HeroPlayerTests.swift             # Hero stage & playback layout tests
-    ├── JSStringLiteralTests.swift        # JS string-literal escaping & video ID validation tests
-    ├── ListenTogetherTests.swift         # Listen Along room code parsing & playback anchor math tests
-    ├── MenuBarTruncationTests.swift      # Menu bar title truncation tests
-    ├── MooziacTests.swift                # Hotkeys, seek modifiers, and playlist advancing tests
-    ├── PlaylistFileCodecTests.swift      # JSON & M3U8 import/export codec tests
-    ├── PlaylistOrderPlannerTests.swift   # Custom playlist order persistence tests
-    ├── PlaylistReorderTests.swift        # Drag-and-drop playlist reordering tests
-    ├── RatingPromptManagerTests.swift    # Rating prompt cadence & gate tests
-    ├── ScrobbleTests.swift               # Last.fm & ListenBrainz metadata cleaning tests
-    ├── SmartTrimmerTests.swift           # Smart Trimmer cut persistence & range validation tests
-    ├── SyncedLyricsParserTests.swift     # LRC line-by-line timestamp parser tests
-    ├── URLFilterTests.swift              # Link recognition & streaming domain tests
-    ├── YouTubeVideoTests.swift           # Video quality, thermal defaults, state, & settings tests
-    └── YTMClientSearchTests.swift        # YouTube Music search endpoint client tests
-```
+- **Zero Telemetry / Zero Tracking:** All playlists, cache, and history are stored locally in on-device SQLite databases with zero external analytics servers.
+- **Hardened & Isolated:** macOS uses Apple's Hardened Runtime and isolated `WKWebsiteDataStore`; Windows encrypts scrobble tokens with DPAPI.
+- **Opt-In Integrations:** Scrobbling (Last.fm / ListenBrainz) and Listen Along rooms only transmit data when you explicitly enable or join them.
 
 ---
 
-## Frequently Asked Questions (FAQ)
+## Deep Dive: Platform Architectures
 
 <details>
-<summary><b>Is there an official YouTube or YouTube Music app for Mac?</b></summary>
-<p>No, Google does not provide an official native desktop app for YouTube or YouTube Music on macOS. Mac users are normally forced to keep heavy browser tabs open or run bloated Electron desktop wrappers that consume hundreds of megabytes of RAM. <b>Mooziac is built specifically to bridge this gap:</b> a 100% native Swift & AppKit application that delivers a dedicated 4K hardware-accelerated YouTube video player and a discreet YouTube Music menu bar player with minimal battery and system impact.</p>
+<summary><b>macOS — Pure Swift 5.9 & AppKit (Zero Third-Party Dependencies)</b></summary>
+
+- **Menu Bar Dynamic Island:** Discreet status-bar player with expanded preferences drawer, live audio waveforms, and drag-and-drop instant local audio playback (`FLAC`, `ALAC`, `WAV`, `MP3`, `AAC`, `M4A`).
+- **Dual Audio Engine:** `AVFoundation` + `CoreAudio` volume hooks for lossless offline playback with loudness leveling and gapless transitions, paired with an isolated `WKWebView` bridge for YouTube Music.
+- **4K YouTube Video Player:** Hardware-accelerated `VideoToolbox` decoding (`VP9`, `AV1`, `H.264`), native SponsorBlock auto-skipping, distraction-free focus mode, PiP, and edge-to-edge fullscreen (`F`).
+- **Trackpad MultiTouch & Haptics:** Invisible 1mm right-edge trackpad volume slider with Taptic Engine feedback, corner-tap track controls, and global keyboard shortcuts.
+- **Smart Audio & Video Trimmer:** Inline waveform trimmer in Hero Mode and video cut-point trimmer in YouTube Mode.
+- **Integrations:** Native Discord Rich Presence via Unix domain socket, `yt-dlp` downloader with automatic tagging, and SQLite local caching.
+
 </details>
 
 <details>
-<summary><b>Can I watch regular YouTube videos in Mooziac or only listen to music?</b></summary>
-<p>You can do both! In addition to the menu bar music player, Mooziac features a dedicated native YouTube video player window. It includes 4K hardware acceleration via VideoToolbox, distraction-free clean playback, automatic SponsorBlock skipping, and trackpad edge volume gestures. You can switch between music and video modes anytime from the menu bar context menu.</p>
+<summary><b>Windows — WinUI 3, .NET 8 & NAudio (Standalone Single-File & Installer)</b></summary>
+
+- **Unpackaged WinUI 3 Shell:** Single-file `Mooziac.exe` (`win-x64`) & `Mooziac-Setup-win-x64.exe` installer with system tray flyout (`H.NotifyIcon.WinUI`), single-instance protocol, and launch-at-login.
+- **Audio & DSP Engine:** `NAudio` local playback with `-14 LUFS` loudness normalization, `250ms` cosine ramp, COM SMTC integration, global hotkeys, and `TagLibSharp` metadata tagging.
+- **Dynamic Island & Win2D Visuals:** 4 themes, Win2D real-time waveforms, Hero 3D lyrics stage, and a 5-tier lyrics cascade with a no-focus transparent OSD bar (`WS_EX_NOACTIVATE | WS_EX_TRANSPARENT`).
+- **4K YouTube & Shorts:** `WebView2` player with embedded `uBlockOriginLite`, Creator Whitelist, SponsorBlock, seekbar markers, Return YouTube Dislike, PiP (`360x203`), cinema dim, and a dedicated `ShortsWindow` (`316x617`).
+- **Smart Trimmer:** `NAudio` DSP + YouTube Heatmap + `ffmpeg.exe` crop/fade export.
+- **Gamer & Streamer Mode:** `StreamerModeService` (OBS text/art output files + WASAPI endpoint list), `AutoDuckService`, `SleepTimerService`, and `GamerModeService` (`Ctrl+Shift+T` instant 30s clip).
+- **Integrations:** Discord Rich Presence via named pipe, DPAPI-encrypted Last.fm/ListenBrainz scrobbling with 14-day retry queue, WebSocket Listen Along rooms, and SHA-256 self-updater.
+
 </details>
 
 <details>
-<summary><b>How does Mooziac optimize YouTube playback for MacBook battery life?</b></summary>
-<p>Instead of launching a heavyweight Chromium or Electron browser engine, Mooziac utilizes Apple's native <code>VideoToolbox</code> framework and WebKit GPU acceleration. Hardware-decodable video codecs (VP9, AV1, and H.264) are processed directly by Apple Silicon and Intel Metal media engines, drastically reducing CPU usage, preventing fan spin-up, and keeping your MacBook cool and efficient.</p>
+<summary><b>Android — Kotlin, Jetpack Compose & InnerTube (API 26+)</b></summary>
+
+- **Modern Compose UI:** Liquid-glass inspired Jetpack Compose & Material 3 interface with `Haze` blur effects, `ComposeMeshGradient`, `Coil 3` artwork loading, and `Palette` dynamic theming.
+- **InnerTube & Media3 Engine:** `core-innertube` module powered by `NewPipeExtractor` + `Ktor`/`OkHttp` for ad-free streaming, paired with AndroidX `Media3` (`ExoPlayer`, `MediaSession`, `Transformer`) for background playback and audio processing.
+- **Multi-Provider Lyrics:** `core-lyrics` module supporting synchronized lyrics from LRCLIB, KuGou, BetterLyrics, and LyricsPlus.
+- **Audio & Offline:** Built-in equalizer, offline audio caching, GitHub Releases self-updater, and split APKs (`arm64-v8a`, `armeabi-v7a`, and `universal`).
+
 </details>
 
-<details>
-<summary><b>Does Mooziac support SponsorBlock and distraction-free viewing for YouTube on Mac?</b></summary>
-<p>Yes. Mooziac integrates native SponsorBlock segment skipping directly into the playback coordinator. It automatically detects and skips sponsor segments, intro animations, interaction reminders, and non-music portions. You can toggle SponsorBlock on or off anytime with <code>Cmd + Shift + S</code>, or toggle distraction-free mode with <code>Cmd + Shift + F</code>.</p>
-</details>
+---
 
-<details>
-<summary><b>Is Mooziac compatible with Apple Silicon M1, M2, M3, M4, and M5 Macs?</b></summary>
-<p>Yes. Mooziac is distributed as a Universal 2 macOS application. It runs 100% natively on Apple Silicon (M1, M2, M3, M4, M5, Pro, Max, and Ultra) as well as Intel 64-bit processors on macOS 13.0 (Ventura), macOS 14 (Sonoma), macOS 15 (Sequoia), and newer.</p>
-</details>
+## Architecture & Project Structure
 
-<details>
-<summary><b>Is Mooziac free and open-source?</b></summary>
-<p>Yes. Mooziac is 100% free and open-source software distributed under the GNU General Public License v3.0 (GPL-3.0). There are no subscriptions, paywalls, or hidden tracking.</p>
-</details>
-
-<details>
-<summary><b>Does Mooziac require a YouTube Music Premium account?</b></summary>
-<p>No. Mooziac works seamlessly with both free YouTube Music accounts and YouTube Music Premium accounts. Free users get access to the full standard catalog, while Premium users enjoy higher-bitrate audio streams.</p>
-</details>
-
-<details>
-<summary><b>How is Mooziac different from the official YouTube Music web or desktop apps?</b></summary>
-<p>Official and third-party desktop wrappers are built on Electron or Chromium, often consuming 500 MB to 1.2 GB of RAM and impacting laptop battery life. Mooziac is engineered in pure native Swift and AppKit with zero third-party runtime dependencies, consuming minimal system resources while running directly in the macOS menu bar.</p>
-</details>
-
-<details>
-<summary><b>How does the MacBook trackpad volume gesture work?</b></summary>
-<p>Mooziac captures multi-touch events along the rightmost 1mm border of your MacBook trackpad. Gliding your finger along that outer edge smoothly adjusts system volume while triggering physical tactile clicks through the Mac's built-in Taptic Engine. Intelligent palm rejection prevents accidental triggers during typing.</p>
-</details>
-
-<details>
-<summary><b>Does Mooziac support Last.fm and ListenBrainz scrobbling?</b></summary>
-<p>Yes. Connect your Last.fm and/or ListenBrainz account in Preferences, and Mooziac will scrobble the tracks you play to them. You can use one service or both.</p>
-</details>
-
-<details>
-<summary><b>Does Mooziac collect any personal data or listening history?</b></summary>
-<p>None. Mooziac features a zero-telemetry architecture: no analytics beacons, no tracking SDKs, and no crash reporters. Your listening history, playlists, and liked songs are saved solely in a local SQLite database on your Mac, and credentials remain securely isolated in Apple's official <code>WKWebsiteDataStore</code>.</p>
-</details>
-
-<details>
-<summary><b>How do I install or update Mooziac using Homebrew?</b></summary>
-<p>Install via the official tap with one command:
-<pre><code>brew install shirkeharsh/tap/mooziac</code></pre>
-To upgrade in the future, run:
-<pre><code>brew upgrade --cask mooziac</code></pre>
-</p>
-</details>
-
-<details>
-<summary><b>Can I play local audio files (FLAC, MP3, WAV) offline?</b></summary>
-<p>Yes. Mooziac features a dual audio engine: alongside YouTube Music streaming, it includes a native AVFoundation offline player supporting FLAC, ALAC, WAV, MP3, AAC, and M4A, complete with album artwork and integrated offline caching. You can also drag and drop any local audio file directly onto the Dynamic Island pill to play it immediately without changing your queue.</p>
-</details>
-
-<details>
-<summary><b>How does Listen Along work, and does it track my account?</b></summary>
-<p>Click the Headphones icon in Mooziac to host or join a private room with a 6-character code or <code>mooziac://jam/&lt;code&gt;</code> invite link. Hosts can require join approval, enable Queue-Only mode, lock the room, or vote-skip tracks with live emoji reactions. It requires no Google or Mooziac account, shares only your chosen room nickname and active queue/playback state while inside a room, and wipes room state automatically as soon as everyone leaves.</p>
-</details>
-
-<details>
-<summary><b>How do I use the Smart Audio & Video Trimmer?</b></summary>
-<p>In Music Hero Mode (click the artwork to expand), two-finger tap or right-click the artwork stage to open the inline waveform trimmer, set start/end bounds, and export trimmed audio with optional fades. In YouTube Video Mode, click the Trim/Scissors button in the top bar to set and save video cut points alongside SponsorBlock and heatmap highlights.</p>
-</details>
+```text
+mooziac/
+├── .github/workflows/                        # CI pipelines (macOS & Windows)
+├── assets/                                   # Shared README, banner6.png & platform screenshots
+├── Resources/                                # macOS bundle assets, AppIcon, & Web Extensions
+├── Package.swift                             # SwiftPM manifest (macOS 13+, Swift 5.9)
+├── Mooziac.entitlements                      # macOS Hardened Runtime entitlements
+├── build_app.sh                              # macOS Universal build & packaging pipeline
+├── Sources/
+│   ├── Mooziac/                              # macOS app (Swift 5.9 + AppKit)
+│   │   ├── App/                              # AppDelegate, lifecycle, media keys
+│   │   ├── Audio/                            # CoreAudio volume hooks, AVFoundation player
+│   │   ├── Core/                             # NowPlaying, StatusItemManager
+│   │   ├── Input/                            # MultiTouch gesture engine & shortcuts
+│   │   ├── Managers/                         # SQLite3, YTMClient, ListenTogether, Trimmer, UpdateManager
+│   │   ├── Models/                           # State, ListenTogether, TrimCutRecord
+│   │   ├── Views/                            # Dynamic Island UI, Listen Along, Trimmer, Lyrics HUD
+│   │   ├── Web/                              # WebKit bridge for YouTube Music
+│   │   └── YouTube/                          # Native 4K YouTube video player subsystem
+│   ├── WinMooziac/                           # Windows app (WinUI 3 + .NET 8 + NAudio)
+│   │   ├── Mooziac.sln                       # Visual Studio / .NET solution
+│   │   ├── installer/Mooziac.iss             # Inno Setup script (Mooziac-Setup-win-x64.exe)
+│   │   ├── Mooziac/                          # Unpackaged WinUI 3 shell (win-x64)
+│   │   └── Mooziac.Core/                     # Shared .NET core services & logic
+│   └── RoidMooziac/                          # Android app (Kotlin + Jetpack Compose)
+│       ├── build.gradle.kts                  # Root Gradle build configuration
+│       ├── settings.gradle.kts               # Multi-module project settings
+│       ├── app/                              # Compose UI, Media3 ExoPlayer, Equalizer, Updater
+│       ├── core-innertube/                   # InnerTube API & NewPipeExtractor client
+│       └── core-lyrics/                      # Multi-provider synchronized lyrics
+├── Tests/
+│   ├── MooziacTests/                         # Swift unit test suite
+│   └── WinMooziacTests/                      # xUnit test suite
+└── LICENSE                                   # GNU General Public License v3.0 (GPL-3.0)
+```
 
 ---
 
 ## Support & Community
 
-If you find Mooziac useful, please consider **starring the repository** — it helps more Mac users discover native, lightweight open-source software!
+If you find Mooziac useful, please consider **starring the repository**!
 
 [![Star History Chart](https://api.star-history.com/svg?repos=shirkeharsh/mooziac&type=Date)](https://star-history.com/#shirkeharsh/mooziac&Date)
 
+- **Write Us (Help & Feedback):** [mooziac.pages.dev/support](https://mooziac.pages.dev/support)
 - **Found a bug?** [Open an issue](https://github.com/shirkeharsh/mooziac/issues)
-- **Have a feature idea?** [Submit a feature request](https://github.com/shirkeharsh/mooziac/issues/new)
 - **Official Website:** [mooziac.pages.dev](https://mooziac.pages.dev)
+
+---
+
+## Credits & Third-Party Attributions
+
+Mooziac is licensed under the **GNU General Public License v3.0 (GPL-3.0)** and incorporates or adapts open-source software across its platforms:
+
+### macOS
+- **yt-dlp** (Unlicense) — Media downloading and metadata extraction
+- **SponsorBlock** & **LRCLIB** — Community-powered segment skipping and synchronized lyrics
+
+### Windows
+- **uBlock Origin Lite** (GPL-3.0) — Embedded ad-blocking extension
+- **FFmpeg** (LGPL / GPL) — Audio/video trimming and fade export
+- **TagLibSharp** (LGPL-2.1) — Audio metadata tagging
+- **NAudio** (MIT), **WinUIEx** (Apache-2.0), **H.NotifyIcon.WinUI** (MIT), **Microsoft.Data.Sqlite** (MIT), **Windows App SDK**, **WebView2**, & **Win2D**
+
+### Android
+- **NewPipeExtractor** (`TeamNewPipe/NewPipeExtractor`, GPL-3.0) — Stream extraction
+- **InnerTube & Multi-Provider Lyrics Ecosystems** (GPL-3.0) — `core-innertube` and `core-lyrics` adapted from open-source YouTube Music clients including **Akai / Echo**, **Metrolist**, **InnerTune**, **BetterLyrics**, **LyricsPlus**, **SimpMusic**, **LRCLIB**, and **KuGou**
+- **AndroidX Media3** (`ExoPlayer`, `MediaSession`, `Transformer`), **Jetpack Compose**, **Material 3**, **Palette**, **DataStore**, **Security-Crypto** (Apache-2.0)
+- **Haze** (`dev.chrisbanes.haze`), **Coil 3**, **OkHttp**, **Ktor**, **Timber**, **Kotlinx Serialization / Coroutines** (Apache-2.0)
+- **ComposeMeshGradient** (MIT / Apache-2.0)
 
 ---
 
