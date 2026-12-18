@@ -44,6 +44,14 @@
 
 **Mooziac** delivers a native, lightweight home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built natively for every platform — **Swift + AppKit** on macOS (`v1.3.0`), **WinUI 3 + NAudio** on Windows (`v1.0.0`), and **Kotlin + Jetpack Compose** on Android (`v1.0.0`) — with synchronized lyrics, private **Listen Along** rooms, SponsorBlock ad-skipping, and zero telemetry.
 
+<p align="center">
+  <a href="#platforms-at-a-glance">Platforms</a> •
+  <a href="#screenshots">Screenshots</a> •
+  <a href="#features">Features</a> •
+  <a href="#installation">Installation</a> •
+  <a href="#building-from-source">Build from Source</a>
+</p>
+
 </div>
 
 ---
