@@ -132,15 +132,11 @@ internal fun DockedPlayerFrame(
                     travel += delta
                 }
             })
-        AnimatedVisibility(
-            visibleState = controls,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(tween(if (lowPower) 0 else 140)),
-            exit = fadeOut(tween(if (lowPower) 0 else 180)),
-        ) {
+        if (controls.targetState) {
             val ink = LocalMooziacTokens.current.textPrimary
             Column(
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 204.dp)
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 204.dp)
                     .liquidGlass(backdrop, RoundedCornerShape(20.dp), tintAlpha = 0.52f, elevation = 0.dp)
                     .pointerInput(Unit) {
                         // Keep controls visible for the whole scrub, including a stationary hold.
@@ -157,10 +153,10 @@ internal fun DockedPlayerFrame(
             ) {
                 Row(Modifier.fillMaxWidth().height(38.dp), horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically) {
-                    SkipTrackButton(forward = false, ink, { player.skipToPreviousTrack() }, Modifier.weight(1f), iconSize = 18.dp)
+                    SkipTrackButton(forward = false, ink, { player.skipToPreviousTrack() }, Modifier.weight(1f), iconSize = 18.dp, animate = false)
                     PlayPauseButton(state.showsPause, ink, player::togglePlayPause, Modifier.weight(1f),
                         iconSize = 23.dp, enabled = !state.isLoading, loading = state.showsLoadingRing)
-                    SkipTrackButton(forward = true, ink, player::skipNext, Modifier.weight(1f), iconSize = 18.dp)
+                    SkipTrackButton(forward = true, ink, player::skipNext, Modifier.weight(1f), iconSize = 18.dp, animate = false)
                     if (switchMode != null) {
                         IconButton(onClick = { haptics.tab(); switchMode() }, modifier = Modifier.weight(1f).size(34.dp)) {
                             Icon(if (videoSelected) Icons.Rounded.FormatQuote else Icons.Rounded.Videocam,

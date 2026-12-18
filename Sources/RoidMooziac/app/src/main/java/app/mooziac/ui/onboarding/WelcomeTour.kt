@@ -1,16 +1,19 @@
 package app.mooziac.ui.onboarding
 
 import android.content.Context
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -18,176 +21,278 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.mooziac.AppGraph
 import app.mooziac.core.data.MooziacThemeMode
 import app.mooziac.core.data.ThemeSettings
 import app.mooziac.ui.screens.AppThemePreviewSwatch
-import app.mooziac.ui.theme.AppDisplayFontFamily
+import app.mooziac.ui.screens.SettingsPage
 import app.mooziac.ui.theme.LocalLowPower
 import app.mooziac.ui.theme.LocalMooziacTokens
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** Set to true (from Settings) to show the tour again. */
-internal var replayWelcomeTour by mutableStateOf(false)
-
-private val pages = listOf(
-    "Welcome to Mooziac" to "A quick look around. It takes less than a minute.",
-    "Make Home yours" to "In Settings, open Mooziac Spaces. Tap a tile to edit it, and add sources to swipe between them.",
-    "Pick a theme" to "Tap one to try it now. You can change it later in Settings.",
-    "Sing along" to "Open a song, then open Lyrics to follow it line by line.",
-    "Use gestures" to "Less tapping, faster control.",
-)
-
-private val gestures = listOf(
-    Icons.Rounded.SwipeLeft to "Swipe the player left for the next song",
-    Icons.Rounded.SwipeRight to "Swipe right to go back",
-    Icons.Rounded.SwipeDown to "Swipe down to close the full player",
-    Icons.Rounded.TouchApp to "Hold the mini player for more options",
-    Icons.Rounded.Forward10 to "Double-tap a side of a video to jump 10 seconds",
-)
+/** Set by HomeScreen so the live spotlight points right at the real Account/Settings icon. */
+internal var tourAccountAnchor by mutableStateOf<Rect?>(null)
 
 @Composable
-internal fun WelcomeTourHost(graph: AppGraph) {
+internal fun WelcomeTourHost(
+    graph: AppGraph,
+    openSettings: (SettingsPage) -> Unit = {},
+) {
     val context = LocalContext.current
     val store = remember { context.getSharedPreferences("welcome_tour", Context.MODE_PRIVATE) }
     var seen by remember { mutableStateOf(store.getBoolean("seen", false)) }
-    if (seen && !replayWelcomeTour) return
+    if (seen) return
 
+    var step by remember { mutableIntStateOf(0) }
     val finish = {
         store.edit().putBoolean("seen", true).apply()
         seen = true
-        replayWelcomeTour = false
     }
-    val tokens = LocalMooziacTokens.current
-    val pager = rememberPagerState { pages.size }
-    val scope = rememberCoroutineScope()
-    val goTo: (Int) -> Unit = { page -> scope.launch { pager.animateScrollToPage(page) } }
 
-    Dialog(
-        onDismissRequest = { if (pager.currentPage > 0) goTo(pager.currentPage - 1) else finish() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
-    ) {
-        Column(Modifier.fillMaxSize().background(tokens.canvasBg).padding(24.dp)) {
-            TextButton(onClick = finish, modifier = Modifier.align(Alignment.End)) {
-                Text("Skip", color = tokens.textSecondary)
-            }
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(pages[page].first, color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
-                        fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(12.dp))
-                    Text(pages[page].second, color = tokens.textSecondary, fontSize = 15.sp,
-                        lineHeight = 22.sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(36.dp))
-                    when (page) {
-                        0 -> Hero(Icons.Rounded.MusicNote)
-                        1 -> Hero(Icons.Rounded.Dashboard)
-                        2 -> ThemeChoices(graph)
-                        3 -> LyricsPreview(active = pager.currentPage == 3)
-                        else -> GestureList()
-                    }
-                }
-            }
-            Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(pages.size) {
-                    Box(Modifier.size(if (it == pager.currentPage) 20.dp else 8.dp, 8.dp).clip(CircleShape)
-                        .background(if (it == pager.currentPage) tokens.accent else tokens.textSecondary.copy(alpha = 0.35f)))
-                }
-            }
-            val last = pager.currentPage == pages.lastIndex
-            Button(
-                onClick = { if (last) finish() else goTo(pager.currentPage + 1) },
-                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(if (last) "Start listening" else "Next", fontWeight = FontWeight.Bold) }
-        }
-    }
-}
-
-@Composable
-private fun Hero(icon: ImageVector) {
-    val tokens = LocalMooziacTokens.current
-    Box(Modifier.size(160.dp).clip(CircleShape).background(tokens.accent.copy(alpha = 0.16f)),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(72.dp))
-    }
-}
-
-@Composable
-private fun ThemeChoices(graph: AppGraph) {
-    val tokens = LocalMooziacTokens.current
-    val scope = rememberCoroutineScope()
-    val theme by graph.prefs.themeFlow.collectAsState(initial = ThemeSettings())
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        MooziacThemeMode.entries.forEach { mode ->
-            val selected = theme.themeMode == mode
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (selected) tokens.accent.copy(alpha = 0.18f) else tokens.textSecondary.copy(alpha = 0.08f))
-                    .clickable { scope.launch { graph.prefs.setThemeMode(mode) } }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AppThemePreviewSwatch(mode, emptyList(), Modifier.size(44.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(mode.title, color = tokens.textPrimary, fontWeight = FontWeight.Bold)
-                    Text(mode.description, color = tokens.textSecondary, fontSize = 12.sp)
-                }
-                if (selected) Icon(Icons.Rounded.Check, "Selected", tint = tokens.accent)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LyricsPreview(active: Boolean) {
     val tokens = LocalMooziacTokens.current
     val lowPower = LocalLowPower.current
-    var line by remember { mutableIntStateOf(0) }
-    val lines = listOf("The song plays", "each line lights up", "right on time", "so you can sing")
-    LaunchedEffect(active, lowPower) {
-        while (active && !lowPower) {
-            delay(1200)
-            line = (line + 1) % lines.size
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        lines.forEachIndexed { i, text ->
-            Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                color = if (i == line) tokens.textPrimary else tokens.textSecondary.copy(alpha = 0.4f))
-        }
-    }
-}
+    val scope = rememberCoroutineScope()
+    val theme by graph.prefs.themeFlow.collectAsState(initial = ThemeSettings())
+    val anchor = tourAccountAnchor
 
-@Composable
-private fun GestureList() {
-    val tokens = LocalMooziacTokens.current
-    val move = if (LocalLowPower.current) 0f else rememberInfiniteTransition(label = "Gesture hint").animateFloat(
-        -1f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "Gesture hint",
+    val pulse = if (lowPower) 1f else rememberInfiniteTransition(label = "TourPulse").animateFloat(
+        0.92f, 1.12f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "TourPulse",
     ).value
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        gestures.forEachIndexed { i, (icon, text) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(30.dp).graphicsLayer {
-                    if (i < 2) translationX = move * 5.dp.toPx()
-                    if (i == 2) translationY = move * 5.dp.toPx()
-                })
-                Spacer(Modifier.width(16.dp))
-                Text(text, color = tokens.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+    val swipeHint = if (lowPower) 0f else rememberInfiniteTransition(label = "GestureSweep").animateFloat(
+        -1f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "GestureSweep",
+    ).value
+
+    val showSpotlight = step < 2 && anchor != null
+    val density = LocalDensity.current
+
+    Box(
+        Modifier.fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { /* absorb background taps except explicit controls */ },
+    ) {
+        // Live translucent spotlight cutout over the actual app screen
+        Canvas(
+            Modifier.fillMaxSize().graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            },
+        ) {
+            drawRect(Color.Black.copy(alpha = 0.64f))
+            if (showSpotlight && anchor != null) {
+                val radius = (maxOf(anchor.width, anchor.height) * 0.72f)
+                drawCircle(
+                    color = Color.Transparent,
+                    radius = radius,
+                    center = anchor.center,
+                    blendMode = BlendMode.Clear,
+                )
+                drawCircle(
+                    color = tokens.accent.copy(alpha = 0.9f),
+                    radius = radius * pulse,
+                    center = anchor.center,
+                    style = Stroke(width = 3.dp.toPx()),
+                )
+            }
+        }
+
+        // Let the user actually tap the spotlighted Account / Settings icon on screen!
+        if (showSpotlight && anchor != null) {
+            val hitPad = with(density) { 10.dp.toPx() }
+            Box(
+                Modifier
+                    .offset {
+                        IntOffset(
+                            (anchor.left - hitPad).roundToInt(),
+                            (anchor.top - hitPad).roundToInt(),
+                        )
+                    }
+                    .size(with(density) { ((anchor.width + hitPad * 2)).toDp() },
+                        with(density) { ((anchor.height + hitPad * 2)).toDp() })
+                    .clip(CircleShape)
+                    .clickable {
+                        val target = if (step == 0) SettingsPage.ACCOUNT else SettingsPage.APPEARANCE
+                        finish()
+                        openSettings(target)
+                    },
+            )
+        }
+
+        // Floating native assistant card
+        val cardAlignment = if (step < 2) Alignment.TopCenter else Alignment.BottomCenter
+        val topOffset = if (step < 2 && anchor != null) {
+            with(density) { (anchor.bottom + 18.dp.toPx()).toDp() }
+        } else 96.dp
+
+        Column(
+            modifier = Modifier
+                .align(cardAlignment)
+                .padding(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = if (step < 2) topOffset else 0.dp,
+                    bottom = if (step >= 2) 118.dp else 0.dp,
+                )
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(tokens.dialogSurface)
+                .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(tokens.accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        when (step) {
+                            0 -> Icons.Rounded.AccountCircle
+                            1 -> Icons.Rounded.Palette
+                            else -> Icons.Rounded.TouchApp
+                        },
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when (step) {
+                            0 -> "Account & Sign In"
+                            1 -> "Themes & Settings"
+                            else -> "Quick Gestures"
+                        },
+                        color = tokens.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    )
+                    Text(
+                        "${step + 1} of 3",
+                        color = tokens.textSecondary,
+                        fontSize = 11.5.sp,
+                    )
+                }
+                TextButton(onClick = finish) {
+                    Text("Skip", color = tokens.textSecondary, fontSize = 13.sp)
+                }
+            }
+
+            Text(
+                when (step) {
+                    0 -> "Tap the highlighted icon above to open Account and sign in with YouTube Music, or jump straight in below."
+                    1 -> "Tap the same icon anytime for Settings & Themes — or try a theme right now:"
+                    else -> "Swipe left or right on the player to skip songs, swipe down to close the full player, and hold the mini player for options."
+                },
+                color = tokens.textSecondary,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+            )
+
+            if (step == 0) {
+                OutlinedButton(
+                    onClick = {
+                        finish()
+                        openSettings(SettingsPage.ACCOUNT)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Person, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Account now", color = tokens.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (step == 1) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MooziacThemeMode.entries.forEach { mode ->
+                        val selected = theme.themeMode == mode
+                        Column(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) tokens.accent.copy(alpha = 0.2f) else tokens.fieldFill)
+                                .clickable { scope.launch { graph.prefs.setThemeMode(mode) } }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            AppThemePreviewSwatch(mode, emptyList(), Modifier.size(30.dp))
+                            Text(
+                                mode.title.substringBefore(" "),
+                                color = if (selected) tokens.accent else tokens.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        finish()
+                        openSettings(SettingsPage.APPEARANCE)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Brush, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Themes & Settings", color = tokens.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (step == 2) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(tokens.fieldFill)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.SwipeLeft,
+                        contentDescription = null,
+                        tint = tokens.accent,
+                        modifier = Modifier.size(28.dp).graphicsLayer {
+                            translationX = swipeHint * 10.dp.toPx()
+                        },
+                    )
+                    Text(
+                        "Swipe player left/right • Swipe down to close",
+                        color = tokens.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+
+            Button(
+                onClick = { if (step < 2) step++ else finish() },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+                Text(if (step < 2) "Next" else "Got it", fontWeight = FontWeight.Bold)
             }
         }
     }

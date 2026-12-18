@@ -291,11 +291,6 @@ internal fun SettingsScreen(
                     }
                 }
             }
-            if (section == null && query.isBlank()) item {
-                androidx.compose.material3.TextButton(onClick = { app.mooziac.ui.onboarding.replayWelcomeTour = true }) {
-                    Text("Replay tutorial", color = tokens.accent)
-                }
-            }
             if (section == null && query.isBlank()) item { SettingsFooter() }
             if (section == SettingsPage.ACCOUNT) item {
                 SettingsSection(title = "Account") {

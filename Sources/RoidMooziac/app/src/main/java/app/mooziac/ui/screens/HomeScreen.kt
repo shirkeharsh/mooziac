@@ -264,8 +264,17 @@ internal fun HomeScreen(
                         YouTubePlayLogo(22, 16, Modifier.semantics { contentDescription = "Open YouTube" })
                     }
                 }
-                HomeAction(onOpenSettings) {
-                    Icon(Icons.Rounded.Person, "Account and settings", tint = tokens.textPrimary, modifier = Modifier.size(22.dp))
+                Box(
+                    Modifier.onGloballyPositioned {
+                        app.mooziac.ui.onboarding.tourAccountAnchor = Rect(
+                            it.positionInRoot(),
+                            Size(it.size.width.toFloat(), it.size.height.toFloat()),
+                        )
+                    },
+                ) {
+                    HomeAction(onOpenSettings) {
+                        Icon(Icons.Rounded.Person, "Account and settings", tint = tokens.textPrimary, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
             if (!sideAccount) {

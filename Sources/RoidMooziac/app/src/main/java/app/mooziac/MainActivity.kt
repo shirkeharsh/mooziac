@@ -628,7 +628,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AppUpdateDialog(graph = graph)
-                app.mooziac.ui.onboarding.WelcomeTourHost(graph)
+                app.mooziac.ui.onboarding.WelcomeTourHost(graph) { page ->
+                    settingsStart = page
+                    showSettings = true
+                }
             }
         }
     }

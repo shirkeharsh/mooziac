@@ -114,10 +114,10 @@ private fun Modifier.buttonMotion(style: ButtonAnimation, forward: Boolean, phas
 @Composable
 internal fun SkipTrackButton(
     forward: Boolean, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier,
-    iconSize: Dp = 24.dp, enabled: Boolean = true,
+    iconSize: Dp = 24.dp, enabled: Boolean = true, animate: Boolean = true,
 ) {
-    val lowPower = LocalLowPower.current
-    val style = LocalButtonAnimation.current
+    val lowPower = LocalLowPower.current || !animate
+    val style = if (animate) LocalButtonAnimation.current else ButtonAnimation.MORPH
     var steps by remember { mutableIntStateOf(0) }
     // Retarget the same animation on rapid taps. Never wait for motion before skipping.
     val travel = animateFloatAsState(steps.toFloat(), tween(if (lowPower) 0 else 250), label = "Track arrows")
