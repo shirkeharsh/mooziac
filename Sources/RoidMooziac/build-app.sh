@@ -97,7 +97,7 @@ case "$MODE" in
     if [[ -n "${2:-}" ]]; then
       VERSION_NAME="$2"
     else
-      VERSION_NAME="beta-0.0.${VERSION_CODE}"
+      VERSION_NAME="1.0.1"
     fi
     RELEASE_NOTES="${3:-Bug fixes and improvements}"
 

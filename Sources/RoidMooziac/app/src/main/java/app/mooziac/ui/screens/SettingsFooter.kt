@@ -20,8 +20,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mooziac.ui.theme.LocalMooziacTokens
@@ -32,20 +35,24 @@ internal const val SupportUrl = "https://mooziac.pages.dev/support"
 
 @Composable
 internal fun SettingsFooter() {
-    Row(Modifier.fillMaxWidth().padding(vertical = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         FooterLink("GitHub", ProjectUrl, Modifier.weight(1f))
-        FooterLink("Write Us", SupportUrl, Modifier.weight(1f))
-        FooterLink("Buy me a coffee", CoffeeUrl, Modifier.weight(1.3f))
+        FooterLink("", SupportUrl, Modifier.size(44.dp), a11yLabel = "Write Us")
+        FooterLink("Buy me a coffee", CoffeeUrl, Modifier.weight(1.45f))
     }
 }
 
 @Composable
-private fun FooterLink(label: String, url: String, modifier: Modifier) {
+private fun FooterLink(label: String, url: String, modifier: Modifier, a11yLabel: String = label) {
     val tokens = LocalMooziacTokens.current
     val context = LocalContext.current
     val links = LocalUriHandler.current
     val coffee = url == CoffeeUrl
+    val iconOnly = label.isEmpty()
     val ink = if (coffee) Color.Black else tokens.textPrimary
     val mark = remember(url) {
         val pathData = when (url) {
@@ -57,18 +64,36 @@ private fun FooterLink(label: String, url: String, modifier: Modifier) {
             fillType = PathFillType.EvenOdd
         }
     }
-    Row(modifier.clip(CircleShape).background(if (coffee) Color(0xFFFFDD00) else tokens.fieldFill)
-        .clickable(role = Role.Button) {
-            runCatching { links.openUri(url) }.onFailure {
-                Toast.makeText(context, "Couldn’t open the link", Toast.LENGTH_SHORT).show()
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(if (coffee) Color(0xFFFFDD00) else tokens.fieldFill)
+            .semantics { contentDescription = a11yLabel }
+            .clickable(role = Role.Button) {
+                runCatching { links.openUri(url) }.onFailure {
+                    Toast.makeText(context, "Couldn’t open the link", Toast.LENGTH_SHORT).show()
+                }
             }
-        }.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically) {
-        Canvas(Modifier.size(21.dp)) {
+            .heightIn(min = 44.dp)
+            .padding(horizontal = if (iconOnly) 0.dp else 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(19.dp)) {
             scale(size.minDimension / 24f, pivot = Offset.Zero) { drawPath(mark, ink) }
         }
-        Text(label, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (!iconOnly) {
+            Text(
+                label,
+                color = ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

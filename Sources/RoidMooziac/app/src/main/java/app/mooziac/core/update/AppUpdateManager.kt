@@ -279,13 +279,10 @@ class AppUpdateManager(
 
     private fun parseRelease(raw: String): UpdateRelease {
         val obj = json.parseToJsonElement(raw).jsonObject
-        if ("versionCode" in obj || "apkUrl" in obj || "apks" in obj) {
-            return json.decodeFromString(UpdateRelease.serializer(), raw)
-        }
         return parseGitHubRelease(obj)
     }
 
-    /** Fallback parser when pointing directly at GitHub's /releases/latest API endpoint. */
+    /** Parses GitHub's /releases/latest API response. */
     private fun parseGitHubRelease(obj: JsonObject): UpdateRelease {
         val tagName = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
         val notes = obj["body"]?.jsonPrimitive?.content.orEmpty()
@@ -307,9 +304,12 @@ class AppUpdateManager(
         }
         val codeMatch = Regex("""versionCode\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE).find(notes)
         val parsedCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val androidVerMatch = Regex("""androidVersion\s*[:=]\s*([vV]?\d+(?:\.\d+)+)""", RegexOption.IGNORE_CASE).find(notes)
+        val parsedVersionName = androidVerMatch?.groupValues?.getOrNull(1)
+            ?: tagName.ifBlank { obj["name"]?.jsonPrimitive?.content.orEmpty() }
         return UpdateRelease(
             versionCode = parsedCode,
-            versionName = tagName.ifBlank { obj["name"]?.jsonPrimitive?.content.orEmpty() },
+            versionName = parsedVersionName,
             notes = notes,
             apkUrl = fallbackApk,
             apks = apks,

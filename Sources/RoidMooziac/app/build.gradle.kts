@@ -15,11 +15,10 @@ android {
         minSdk = 26
         targetSdk = 36
         resourceConfigurations += listOf("en")
-        versionCode = (project.findProperty("mooziac.versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("mooziac.versionName") as String?) ?: "1.0.0"
-        val updateUrl = (project.findProperty("mooziac.updateUrl") as String?)
-            ?: "https://api.github.com/repos/shirkeharsh/mooziac/releases/latest"
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"${updateUrl.replace("\"", "\\\"")}\"")
+        versionCode = (project.findProperty("mooziac.versionCode") as String?)?.toIntOrNull() ?: 2
+        versionName = (project.findProperty("mooziac.versionName") as String?) ?: "1.0.1"
+        val updateUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/latest"
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateUrl\"")
     }
 
     splits {
