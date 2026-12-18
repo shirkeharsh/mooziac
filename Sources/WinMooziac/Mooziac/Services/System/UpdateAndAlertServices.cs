@@ -334,7 +334,7 @@ public sealed class UpdateManager
 
     private async Task<GitHubExeReleaseAsset?> FetchLatestReleaseAssetAsync(CancellationToken ct = default)
     {
-        foreach (string url in new[] { CiLatestApiUrl, LatestReleaseApiUrl })
+        foreach (string url in new[] { LatestReleaseApiUrl, CiLatestApiUrl })
         {
             try
             {
