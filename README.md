@@ -81,6 +81,16 @@
 <table width="100%">
   <tr>
     <td width="50%" align="center" valign="middle">
+      <img src="assets/android/android-home.jpg" alt="Mooziac Android Home & Adaptive Glass Carousel" width="100%" style="max-width: 280px;">
+      <br><sub><i>Android — Home feed with adaptive glass theming, Radio, and carousel</i></sub>
+    </td>
+    <td width="50%" align="center" valign="middle">
+      <img src="assets/android/android-foryou.jpg" alt="Mooziac Android For You & Up Next Queue" width="100%" style="max-width: 280px;">
+      <br><sub><i>Android — For You player stage with Up Next queue and floating dock</i></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="middle">
       <img src="assets/lyrics-heromode.png" alt="Mooziac 3D Dynamic Lyrics Hero Mode OLED Dark" width="100%" style="max-width: 390px;">
     </td>
     <td width="50%" align="center" valign="middle">
@@ -95,32 +105,7 @@
       <img src="assets/whiteplayer.png" alt="Mooziac Compact Player Clean Light" width="100%" style="max-width: 390px;">
     </td>
   </tr>
-  <tr>
-    <td width="50%" align="center" valign="middle">
-      <img src="assets/youtube.png" alt="Mooziac 4K YouTube Video Player Window" width="100%">
-    </td>
-    <td width="50%" align="center" valign="middle">
-      <img src="assets/whiteexpandedplayer.png" alt="Mooziac Expanded Preferences Drawer" width="100%" style="max-width: 390px;">
-    </td>
-  </tr>
 </table>
-
-<details open>
-<summary><b>Android Screenshots (v1.0.0)</b></summary>
-<br>
-<table width="100%">
-  <tr>
-    <td width="50%" align="center" valign="middle">
-      <img src="assets/android/android-home.jpg" alt="Mooziac Android Home & Adaptive Glass Carousel" width="100%" style="max-width: 280px;">
-      <br><sub><i>Home feed with adaptive glass theming, Radio, and carousel</i></sub>
-    </td>
-    <td width="50%" align="center" valign="middle">
-      <img src="assets/android/android-foryou.jpg" alt="Mooziac Android For You & Up Next Queue" width="100%" style="max-width: 280px;">
-      <br><sub><i>For You player stage with Up Next queue and floating dock</i></sub>
-    </td>
-  </tr>
-</table>
-</details>
 
 ---
 
