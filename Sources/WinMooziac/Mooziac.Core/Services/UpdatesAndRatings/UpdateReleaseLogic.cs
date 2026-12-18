@@ -39,37 +39,53 @@ public static class UpdateReleaseLogic
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "") : "";
-            string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
-            if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-                return null;
-
-            foreach (var asset in assets.EnumerateArray())
+            if (root.ValueKind == JsonValueKind.Array)
             {
-                string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
-                if (!name.Equals("Mooziac.exe", StringComparison.OrdinalIgnoreCase)) continue;
-
-                string url = asset.TryGetProperty("browser_download_url", out var uEl) ? (uEl.GetString() ?? "") : "";
-                if (string.IsNullOrWhiteSpace(url)) continue;
-
-                long size = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long sv) ? sv : 0;
-                string? digest = asset.TryGetProperty("digest", out var dEl) ? NormalizeSha256(dEl.GetString()) : null;
-                DateTimeOffset updatedAt = DateTimeOffset.MinValue;
-                if (asset.TryGetProperty("updated_at", out var upEl) &&
-                    DateTimeOffset.TryParse(upEl.GetString(), out var parsed))
+                foreach (var item in root.EnumerateArray())
                 {
-                    updatedAt = parsed.ToUniversalTime();
+                    if (item.TryGetProperty("draft", out var dEl) && dEl.ValueKind == JsonValueKind.True) continue;
+                    if (item.TryGetProperty("prerelease", out var pEl) && pEl.ValueKind == JsonValueKind.True) continue;
+                    var match = ParseSingleRelease(item);
+                    if (match is not null) return match;
                 }
-
-                return new GitHubExeReleaseAsset(tag, url, digest, size, updatedAt, body);
+                return null;
             }
-
-            return null;
+            return ParseSingleRelease(root);
         }
         catch
         {
             return null;
         }
+    }
+
+    private static GitHubExeReleaseAsset? ParseSingleRelease(JsonElement root)
+    {
+        string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "") : "";
+        string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var asset in assets.EnumerateArray())
+        {
+            string name = asset.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
+            if (!name.Equals("Mooziac.exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+            string url = asset.TryGetProperty("browser_download_url", out var uEl) ? (uEl.GetString() ?? "") : "";
+            if (string.IsNullOrWhiteSpace(url)) continue;
+
+            long size = asset.TryGetProperty("size", out var sEl) && sEl.TryGetInt64(out long sv) ? sv : 0;
+            string? digest = asset.TryGetProperty("digest", out var dEl) ? NormalizeSha256(dEl.GetString()) : null;
+            DateTimeOffset updatedAt = DateTimeOffset.MinValue;
+            if (asset.TryGetProperty("updated_at", out var upEl) &&
+                DateTimeOffset.TryParse(upEl.GetString(), out var parsed))
+            {
+                updatedAt = parsed.ToUniversalTime();
+            }
+
+            return new GitHubExeReleaseAsset(tag, url, digest, size, updatedAt, body);
+        }
+
+        return null;
     }
 
     public static bool IsUpdateAvailable(

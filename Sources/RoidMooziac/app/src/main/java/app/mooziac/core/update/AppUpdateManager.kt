@@ -18,7 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -278,11 +280,21 @@ class AppUpdateManager(
     }
 
     private fun parseRelease(raw: String): UpdateRelease {
-        val obj = json.parseToJsonElement(raw).jsonObject
-        return parseGitHubRelease(obj)
+        val el = json.parseToJsonElement(raw)
+        if (el is JsonArray) {
+            for (item in el) {
+                val obj = item.jsonObject
+                if (obj["draft"]?.jsonPrimitive?.booleanOrNull == true) continue
+                if (obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true) continue
+                val parsed = parseGitHubRelease(obj)
+                if (parsed.resolveApkUrl().isNotBlank()) return parsed
+            }
+            return UpdateRelease(versionCode = 0, versionName = BuildConfig.VERSION_NAME)
+        }
+        return parseGitHubRelease(el.jsonObject)
     }
 
-    /** Parses GitHub's /releases/latest API response. */
+    /** Parses a single GitHub Release JSON object. */
     private fun parseGitHubRelease(obj: JsonObject): UpdateRelease {
         val tagName = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
         val notes = obj["body"]?.jsonPrimitive?.content.orEmpty()

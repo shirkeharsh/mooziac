@@ -29,7 +29,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     }
 
     private var releasesAPIURL: URL? {
-        return URL(string: "https://api.github.com/repos/\(repositoryOwner)/\(repositoryName)/releases/latest")
+        return URL(string: "https://api.github.com/repos/\(repositoryOwner)/\(repositoryName)/releases?per_page=10")
     }
 
     /// Check for updates from GitHub Releases (runs on every app launch and user request)
@@ -81,7 +81,21 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
             }
 
             do {
-                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                let rawObj = try JSONSerialization.jsonObject(with: data)
+                let selected: [String: Any]?
+                if let list = rawObj as? [[String: Any]] {
+                    selected = list.first { rel in
+                        if (rel["draft"] as? Bool) == true || (rel["prerelease"] as? Bool) == true { return false }
+                        let assets = (rel["assets"] as? [[String: Any]]) ?? []
+                        return assets.contains { a in
+                            let n = (a["name"] as? String) ?? ""
+                            return n.hasSuffix(".zip") || n.hasSuffix(".dmg")
+                        }
+                    } ?? list.first
+                } else {
+                    selected = rawObj as? [String: Any]
+                }
+                guard let json = selected else {
                     throw NSError(domain: "UpdateError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Malformed response payload"])
                 }
                 self.processReleasePayload(json: json, userInitiated: userInitiated)

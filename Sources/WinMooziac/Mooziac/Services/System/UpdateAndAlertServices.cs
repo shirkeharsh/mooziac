@@ -32,7 +32,7 @@ public sealed class UpdateManager
     public static UpdateManager Shared => LazyInstance.Value;
 
     private const string CiLatestApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/tags/ci-latest";
-    private const string LatestReleaseApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/latest";
+    private const string LatestReleaseApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases?per_page=10";
     private const string VersionCheckPingUrl = "https://mooziac.pages.dev/api/version-check";
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
