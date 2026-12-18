@@ -294,7 +294,12 @@ class AppUpdateManager(
         }
         val apks = mutableMapOf<String, String>()
         var fallbackApk = ""
+        var hasDesktopAssets = false
         for ((name, url) in assets) {
+            if (name.endsWith(".dmg", ignoreCase = true) || name.endsWith(".exe", ignoreCase = true)) {
+                hasDesktopAssets = true
+                continue
+            }
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             when {
                 name.contains("arm64-v8a", ignoreCase = true) -> apks["arm64-v8a"] = url
@@ -305,7 +310,19 @@ class AppUpdateManager(
         val codeMatch = Regex("""versionCode\s*[:=]\s*(\d+)""", RegexOption.IGNORE_CASE).find(notes)
         val parsedCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         val androidVerMatch = Regex("""androidVersion\s*[:=]\s*([vV]?\d+(?:\.\d+)+)""", RegexOption.IGNORE_CASE).find(notes)
-        val parsedVersionName = androidVerMatch?.groupValues?.getOrNull(1)
+        val androidHeadingMatch = Regex("""Android\s*\(\s*[vV]?(\d+(?:\.\d+)+)\s*\)""", RegexOption.IGNORE_CASE).find(notes)
+        val explicitAndroidVer = androidVerMatch?.groupValues?.getOrNull(1)
+            ?: androidHeadingMatch?.groupValues?.getOrNull(1)
+        if (hasDesktopAssets && explicitAndroidVer == null && parsedCode == 0) {
+            return UpdateRelease(
+                versionCode = 0,
+                versionName = BuildConfig.VERSION_NAME,
+                notes = notes,
+                apkUrl = "",
+                apks = emptyMap(),
+            )
+        }
+        val parsedVersionName = explicitAndroidVer
             ?: tagName.ifBlank { obj["name"]?.jsonPrimitive?.content.orEmpty() }
         return UpdateRelease(
             versionCode = parsedCode,
