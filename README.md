@@ -370,20 +370,20 @@ If you find Mooziac useful, please consider **starring the repository**!
 Mooziac is licensed under the **GNU General Public License v3.0 (GPL-3.0)** and incorporates or adapts open-source software across its platforms:
 
 ### macOS
-- **yt-dlp** (Unlicense) — Media downloading and metadata extraction
-- **SponsorBlock** & **LRCLIB** — Community-powered segment skipping and synchronized lyrics
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** (Unlicense) — Media downloading and metadata extraction
+- **[SponsorBlock](https://github.com/ajayyy/SponsorBlock)** & **[LRCLIB](https://github.com/tranxuanthang/lrclib)** — Community-powered segment skipping and synchronized lyrics
 
 ### Windows
-- **uBlock Origin Lite** (GPL-3.0) — Embedded ad-blocking extension
-- **FFmpeg** (LGPL / GPL) — Audio/video trimming and fade export
-- **TagLibSharp** (LGPL-2.1) — Audio metadata tagging
-- **NAudio** (MIT), **WinUIEx** (Apache-2.0), **H.NotifyIcon.WinUI** (MIT), **Microsoft.Data.Sqlite** (MIT), **Windows App SDK**, **WebView2**, & **Win2D**
+- **[uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home)** (GPL-3.0) — Embedded ad-blocking extension
+- **[FFmpeg](https://github.com/FFmpeg/FFmpeg)** (LGPL / GPL) — Audio/video trimming and fade export
+- **[TagLibSharp](https://github.com/mono/taglib-sharp)** (LGPL-2.1) — Audio metadata tagging
+- **[NAudio](https://github.com/naudio/NAudio)** (MIT), **[WinUIEx](https://github.com/dotMorten/WinUIEx)** (Apache-2.0), **[H.NotifyIcon](https://github.com/HavenDV/H.NotifyIcon)** (MIT), **Microsoft.Data.Sqlite** (MIT), **Windows App SDK**, **WebView2**, & **[Win2D](https://github.com/microsoft/Win2D)**
 
 ### Android
-- **NewPipeExtractor** (`TeamNewPipe/NewPipeExtractor`, GPL-3.0) — Stream extraction
-- **InnerTube & Multi-Provider Lyrics Ecosystems** (GPL-3.0) — `core-innertube` and `core-lyrics` adapted from open-source YouTube Music clients including **Akai / Echo**, **Metrolist**, **InnerTune**, **BetterLyrics**, **LyricsPlus**, **SimpMusic**, **LRCLIB**, and **KuGou**
+- **[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)** (`TeamNewPipe/NewPipeExtractor`, GPL-3.0) — Stream extraction
+- **InnerTube & Multi-Provider Lyrics Ecosystems** (GPL-3.0) — `core-innertube` and `core-lyrics` adapted from open-source YouTube Music clients including **[Metrolist](https://github.com/mostafaalagamy/Metrolist)**, **[InnerTune](https://github.com/z-huang/InnerTune)**, **[SimpMusic](https://github.com/maxrave-dev/SimpMusic)**, **Akai / Echo**, **BetterLyrics**, **LyricsPlus**, **[LRCLIB](https://github.com/tranxuanthang/lrclib)**, and **KuGou**
 - **AndroidX Media3** (`ExoPlayer`, `MediaSession`, `Transformer`), **Jetpack Compose**, **Material 3**, **Palette**, **DataStore**, **Security-Crypto** (Apache-2.0)
-- **Haze** (`dev.chrisbanes.haze`), **Coil 3**, **OkHttp**, **Ktor**, **Timber**, **Kotlinx Serialization / Coroutines** (Apache-2.0)
+- **[Haze](https://github.com/chrisbanes/haze)** (`chrisbanes/haze`), **[Coil 3](https://github.com/coil-kt/coil)**, **[OkHttp](https://github.com/square/okhttp)**, **[Ktor](https://github.com/ktorio/ktor)**, **[Timber](https://github.com/JakeWharton/timber)**, **Kotlinx Serialization / Coroutines** (Apache-2.0)
 - **ComposeMeshGradient** (MIT / Apache-2.0)
 
 ---
