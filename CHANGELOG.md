@@ -4,6 +4,12 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.3.0] - 2026-12-18
+
+### Added & Improved
+- **Unified Multi-Platform Repository**: Integrated Windows (`WinMooziac`) and Android (`RoidMooziac`) source trees alongside macOS (`Mooziac`).
+- **Smarter Update Checker**: `UpdateManager` now verifies that a `.dmg` or `.zip` macOS asset is present in GitHub Releases before prompting, strips Android `versionCode:` metadata from release notes, and embeds a scrollable changelog view when release notes exceed the compact dialog height.
+
 ## [1.2.9] - 2026-12-09
 
 ### Security

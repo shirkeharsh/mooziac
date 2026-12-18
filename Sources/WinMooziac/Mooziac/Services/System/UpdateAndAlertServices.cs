@@ -33,6 +33,7 @@ public sealed class UpdateManager
 
     private const string CiLatestApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/tags/ci-latest";
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/shirkeharsh/mooziac/releases/latest";
+    private const string VersionCheckPingUrl = "https://mooziac.pages.dev/api/version-check";
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(10) };
     private readonly SemaphoreSlim _updateLock = new(1, 1);
@@ -131,6 +132,7 @@ public sealed class UpdateManager
     public async Task CheckAndStageUpdateAsync(bool userInitiated = false, CancellationToken ct = default)
     {
         if (Program.IsHeadless) return;
+        SendVersionCheckPing();
         if (!TryGetStandaloneExecutablePath(out string exePath))
         {
             if (userInitiated)
@@ -313,6 +315,21 @@ public sealed class UpdateManager
             }
         });
         return tcs.Task;
+    }
+
+    private void SendVersionCheckPing()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, VersionCheckPingUrl);
+                req.Headers.UserAgent.ParseAdd($"Mooziac-Windows/{CurrentVersion}");
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                using var _ = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            }
+            catch { }
+        });
     }
 
     private async Task<GitHubExeReleaseAsset?> FetchLatestReleaseAssetAsync(CancellationToken ct = default)

@@ -160,7 +160,8 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
             }
         }
 
-        let isNewer = self.isVersion(tagName, newerThan: self.currentVersion)
+        let hasMacBinary = (zipDownloadURL != nil || dmgDownloadURL != nil)
+        let isNewer = hasMacBinary && self.isVersion(tagName, newerThan: self.currentVersion)
 
         DispatchQueue.main.async {
             if isNewer {
@@ -217,7 +218,8 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
                   !line.starts(with: "---"),
                   !line.starts(with: "|"),
                   !line.contains("Minimum System Requirements"),
-                  !line.lowercased().contains("buymeacoffee.com") else {
+                  !line.lowercased().contains("buymeacoffee.com"),
+                  !line.lowercased().hasPrefix("versioncode:") else {
                 continue
             }
             filteredLines.append(line)
@@ -338,7 +340,8 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
                 with: NSSize(width: targetWidth, height: 2000),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
             ).size
-            let neededInfoHeight = ceil(neededTextSize.height) + 12
+            let maxInfoHeight: CGFloat = 260.0
+            let neededInfoHeight = min(ceil(neededTextSize.height) + 12, maxInfoHeight)
             let titleHeight: CGFloat = 26.0
 
             let neededTotalHeight: CGFloat = 28 + titleHeight + 14 + neededInfoHeight + 24 + 32 + 20
@@ -347,6 +350,24 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
             winFrame.size.height = neededTotalHeight
             winFrame.origin.y -= heightDelta
             win.setFrame(winFrame, display: true)
+
+            if ceil(neededTextSize.height) + 12 > maxInfoHeight, let tf = infoField {
+                let scrollView = NSScrollView(frame: NSRect(x: margin, y: 68, width: targetWidth, height: maxInfoHeight))
+                scrollView.hasVerticalScroller = true
+                scrollView.drawsBackground = false
+                scrollView.borderType = .noBorder
+
+                let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: targetWidth - 14, height: ceil(neededTextSize.height) + 8))
+                textView.isEditable = false
+                textView.isSelectable = true
+                textView.drawsBackground = false
+                textView.textContainer?.lineFragmentPadding = 0
+                textView.textStorage?.setAttributedString(attrStr)
+
+                scrollView.documentView = textView
+                tf.isHidden = true
+                cv.addSubview(scrollView)
+            }
 
             // Layout 4 buttons neatly across customWidth:
             // Left side: Support actions [⭐ Star on GitHub] [☕️ Buy Me a Coffee]
