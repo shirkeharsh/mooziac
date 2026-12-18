@@ -1,0 +1,24 @@
+<winex:WindowEx
+    x:Class="Mooziac.Views.Tray.TrayFlyoutWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:winex="using:WinUIEx"
+    xmlns:player="using:Mooziac.Views.Player"
+    Title="Mooziac"
+    Width="360"
+    Height="122"
+    IsTitleBarVisible="False"
+    IsResizable="False"
+    IsMaximizable="False"
+    IsMinimizable="False"
+    IsShownInSwitchers="False">
+
+    <Grid
+        x:Name="RootPill"
+        CornerRadius="22"
+        Background="Transparent">
+
+        <!-- MainShellView inserted cleanly by code-behind for borderless rounded rendering -->
+        <ToggleButton x:Name="PinToggleButton" Visibility="Collapsed" Click="OnPinToggleClick" />
+    </Grid>
+</winex:WindowEx>

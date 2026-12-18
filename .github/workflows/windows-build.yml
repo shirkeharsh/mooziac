@@ -1,0 +1,109 @@
+name: Windows Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore Sources/WinMooziac/Mooziac.sln -p:Platform=x64
+
+      - name: Run tests
+        run: dotnet test Sources/WinMooziac/Mooziac.sln -c Release -p:Platform=x64 --no-restore --verbosity normal
+
+      - name: Publish standalone Mooziac.exe
+        run: |
+          dotnet publish Sources/WinMooziac/Mooziac/Mooziac.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish
+
+      - name: Verify standalone Mooziac.exe exists
+        shell: pwsh
+        run: |
+          if (!(Test-Path "publish/Mooziac.exe")) {
+            Write-Error "publish/Mooziac.exe was not generated!"
+            exit 1
+          }
+          Write-Host "=== Files in publish/ ==="
+          Get-ChildItem "publish" -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+          Write-Host "=== Isolated Smoke Launch Test (with sample offline track) ==="
+          $musicDir = Join-Path ([Environment]::GetFolderPath('MyMusic')) "Mooziac"
+          New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
+          $dummyMp3 = Join-Path $musicDir "ci_smoke_track.mp3"
+          [IO.File]::WriteAllBytes($dummyMp3, [byte[]]@(0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00))
+
+          $isoDir = "C:\iso_mooziac_test"
+          New-Item -ItemType Directory -Force -Path $isoDir | Out-Null
+          Copy-Item "publish/Mooziac.exe" "$isoDir\Mooziac.exe" -Force
+          $proc = Start-Process -FilePath "$isoDir\Mooziac.exe" -ArgumentList "--smoke-test" -PassThru
+          Start-Sleep -Seconds 6
+          $alive = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+          Write-Host "Process alive after 6s: $($null -ne $alive), HasExited: $($proc.HasExited)"
+          if ($proc.HasExited) {
+            Write-Host "ExitCode: $($proc.ExitCode)"
+            $logFile = Join-Path $env:LOCALAPPDATA "Mooziac\Logs\startup.log"
+            if (Test-Path $logFile) { Get-Content $logFile }
+            Remove-Item $dummyMp3 -Force -ErrorAction SilentlyContinue
+            Write-Error "Mooziac.exe exited unexpectedly during isolated smoke launch!"
+            exit 1
+          } else {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+          Remove-Item $dummyMp3 -Force -ErrorAction SilentlyContinue
+          $logFile = Join-Path $env:LOCALAPPDATA "Mooziac\Logs\startup.log"
+          if (Test-Path $logFile) {
+            Write-Host "=== startup.log ==="
+            Get-Content $logFile
+          } else {
+            Write-Host "No startup.log created."
+          }
+          Write-Host "=== Recent Application Event Log ==="
+          Get-WinEvent -LogName Application -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Where-Object { $_.LevelDisplayName -eq 'Error' -or $_.Message -like '*Mooziac*' } |
+            Format-List TimeCreated, ProviderName, Id, Message
+
+      - name: Upload Mooziac.exe workflow artifact (best-effort if quota available)
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: Mooziac-Windows-x64
+          path: publish/Mooziac.exe
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload Mooziac.exe to ci-latest prerelease
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view ci-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create ci-latest --prerelease --title "CI Latest Build" --notes "Automated Windows x64 single-file build" publish/Mooziac.exe
+          } else {
+            gh release upload ci-latest publish/Mooziac.exe --clobber
+          }

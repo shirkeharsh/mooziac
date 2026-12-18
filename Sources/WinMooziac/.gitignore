@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.DotSettings.user
+TestResults/
+*.log
+.DS_Store

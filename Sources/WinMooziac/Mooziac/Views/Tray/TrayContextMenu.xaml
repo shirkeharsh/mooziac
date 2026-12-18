@@ -1,0 +1,64 @@
+<MenuFlyout
+    x:Class="Mooziac.Views.Tray.TrayContextMenu"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <MenuFlyoutItem x:Name="ShowPlayerItem" Text="Show Mini Player" Click="OnShowPlayerClick" Visibility="Collapsed" IsEnabled="False" />
+    <MenuFlyoutItem x:Name="OpenMusicItem" Text="Open YTMusic" Click="OnOpenMusicClick" />
+    <MenuFlyoutItem x:Name="OpenYouTubeItem" Text="Open YouTube (Video Mode)" Click="OnOpenYouTubeClick" Visibility="Collapsed" IsEnabled="False" />
+    <MenuFlyoutSeparator />
+
+    <MenuFlyoutSubItem Text="Quick Controls">
+        <ToggleMenuFlyoutItem x:Name="PinOnTopItem" Text="Pin Player on Top" Click="OnPinOnTopClick" />
+        <MenuFlyoutItem x:Name="DockPlayerItem" Text="Dock Player to Tray" Click="OnDockPlayerClick" />
+        <ToggleMenuFlyoutItem x:Name="FloatingLyricsItem" Text="Live Lyric Flow (Floating)" Click="OnFloatingLyricsClick" />
+        <MenuFlyoutSeparator />
+        <ToggleMenuFlyoutItem x:Name="LastFmToggleItem" Text="Last.fm Scrobble" Click="OnLastFmToggleClick" />
+        <ToggleMenuFlyoutItem x:Name="ListenBrainzToggleItem" Text="ListenBrainz Scrobble" Click="OnListenBrainzToggleClick" />
+        <MenuFlyoutSeparator />
+        <ToggleMenuFlyoutItem x:Name="FocusAudioItem" Text="Separate App Volume" Click="OnFocusAudioClick" />
+        <ToggleMenuFlyoutItem x:Name="AutoPauseItem" Text="Auto-Pause on Disconnect" Click="OnAutoPauseClick" />
+        <ToggleMenuFlyoutItem x:Name="ShortcutsItem" Text="Global Media Hotkeys" Click="OnShortcutsClick" />
+        <ToggleMenuFlyoutItem x:Name="PreventWakeItem" Text="Prevent Wake Auto-Play" Click="OnPreventWakeClick" />
+        <ToggleMenuFlyoutItem x:Name="EdgeScrollItem" Text="Edge Scroll Volume" Click="OnEdgeScrollClick" />
+        <ToggleMenuFlyoutItem x:Name="LaunchAtLoginItem" Text="Launch at Login" Click="OnLaunchAtLoginClick" />
+        <MenuFlyoutSeparator />
+        <MenuFlyoutSubItem Text="Playback &amp; Gamer Options">
+            <ToggleMenuFlyoutItem x:Name="DiscordBrandingHideItem" Text="Hide Mooziac Branding (Discord)" Click="OnDiscordBrandingHideClick" />
+            <ToggleMenuFlyoutItem x:Name="GamerModeItem" Text="Gamer Mode (Low-CPU)" Click="OnGamerModeClick" />
+            <ToggleMenuFlyoutItem x:Name="StreamerModeItem" Text="Streamer Mode (DMCA Lock)" Click="OnStreamerModeClick" />
+            <ToggleMenuFlyoutItem x:Name="AutoDuckItem" Text="Auto-Duck Game Volume" Click="OnAutoDuckClick" />
+            <ToggleMenuFlyoutItem x:Name="AutoUpdateItem" Text="Auto-Update Mooziac" Click="OnAutoUpdateClick" />
+        </MenuFlyoutSubItem>
+    </MenuFlyoutSubItem>
+
+    <MenuFlyoutSubItem Text="Account &amp; Sync">
+        <MenuFlyoutItem x:Name="GoogleStatusItem" Text="Google: Not Signed In" IsEnabled="False" />
+        <MenuFlyoutItem x:Name="GoogleSignInItem" Text="Sign In with Google…" Click="OnGoogleSignInClick" />
+        <MenuFlyoutItem x:Name="SyncItem" Text="Sync playlists and likes now" Click="OnSyncClick" />
+        <ToggleMenuFlyoutItem x:Name="AutoSyncItem" Text="Auto-sync playlists and likes" Click="OnAutoSyncClick" />
+        <MenuFlyoutSeparator />
+        <MenuFlyoutSubItem Text="Scrobbling">
+            <MenuFlyoutItem x:Name="LastFmStatusItem" Text="Last.fm: Disconnected" IsEnabled="False" />
+            <MenuFlyoutItem x:Name="LastFmConnectItem" Text="Connect Last.fm…" Click="OnLastFmAccountActionClick" />
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem x:Name="ListenBrainzStatusItem" Text="ListenBrainz: Disconnected" IsEnabled="False" />
+            <MenuFlyoutItem x:Name="ListenBrainzConnectItem" Text="Connect ListenBrainz…" Click="OnListenBrainzAccountActionClick" />
+        </MenuFlyoutSubItem>
+    </MenuFlyoutSubItem>
+
+    <MenuFlyoutSubItem Text="Sleep Timer">
+        <MenuFlyoutItem Text="15 Minutes" Click="OnSleep15Click" />
+        <MenuFlyoutItem Text="30 Minutes" Click="OnSleep30Click" />
+        <MenuFlyoutItem Text="60 Minutes" Click="OnSleep60Click" />
+        <MenuFlyoutItem Text="Stop After Current Track" Click="OnSleepTrackEndClick" />
+        <MenuFlyoutSeparator />
+        <MenuFlyoutItem Text="Cancel Timer" Click="OnSleepCancelClick" />
+    </MenuFlyoutSubItem>
+
+    <MenuFlyoutSeparator />
+    <MenuFlyoutItem x:Name="CheckUpdatesItem" Text="Check for Updates..." Click="OnCheckUpdatesClick" />
+    <MenuFlyoutItem x:Name="AboutItem" Text="About Mooziac..." Click="OnAboutClick" />
+    <MenuFlyoutItem x:Name="SupportItem" Text="Help &amp; Support" Click="OnSupportClick" />
+    <MenuFlyoutSeparator />
+    <MenuFlyoutItem x:Name="QuitItem" Text="Quit Mooziac" Click="OnQuitClick" />
+</MenuFlyout>

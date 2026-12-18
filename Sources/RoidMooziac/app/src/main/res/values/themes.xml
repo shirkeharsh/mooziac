@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Mooziac" parent="android:Theme.Material.NoActionBar" />
+</resources>

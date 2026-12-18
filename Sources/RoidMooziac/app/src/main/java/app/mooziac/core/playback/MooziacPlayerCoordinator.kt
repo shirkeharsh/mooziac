@@ -1,0 +1,1395 @@
+package app.mooziac.core.playback
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import androidx.compose.ui.graphics.Color
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.palette.graphics.Palette
+import app.mooziac.core.data.ArtworkUrl
+import app.mooziac.core.data.MooziacDatabase
+import app.mooziac.core.data.MooziacPreferences
+import app.mooziac.core.data.MooziacTrack
+import app.mooziac.core.discord.DiscordPresenceClient
+import app.mooziac.core.jam.JamEvent
+import app.mooziac.core.jam.JamRoomSnapshot
+import app.mooziac.core.jam.MooziacJamClient
+import app.mooziac.core.lyrics.LyricsResult
+import app.mooziac.core.lyrics.UnifiedLyricsEngine
+import app.mooziac.core.scrobble.ScrobbleManager
+import app.mooziac.core.stream.StreamResolver
+import app.mooziac.core.sync.AccountSync
+import app.mooziac.core.youtube.YouTubeTasteStore
+import app.mooziac.core.video.SponsorBlockClient
+import app.mooziac.core.video.SponsorSegment
+import app.mooziac.innertube.YouTube
+import app.mooziac.innertube.models.BrowseEndpoint
+import app.mooziac.innertube.models.SongItem
+import app.mooziac.innertube.models.WatchEndpoint
+import app.mooziac.core.data.toMooziacTrack
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.supervisorScope
+import kotlin.math.abs
+
+enum class MooziacRepeatMode(val label: String) {
+    OFF("Repeat Off"),
+    ALL("Repeat All"),
+    ONE("Repeat One"),
+}
+
+data class PlayerUiState(
+    val currentTrack: MooziacTrack? = null,
+    val queue: List<MooziacTrack> = emptyList(),
+    val queueIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
+    val playWhenReady: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isVideoMode: Boolean = false,
+    // Audio-only playback still belongs to the YouTube watch queue.
+    val isYouTubePlayback: Boolean = isVideoMode,
+    val isMiniPlayerDocked: Boolean = false,
+    val videoQualityHeight: Int = 1080,
+    val availableVideoHeights: List<Int> = emptyList(),
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val speed: Float = 1f,
+    val repeatMode: MooziacRepeatMode = MooziacRepeatMode.OFF,
+    val isShuffleEnabled: Boolean = false,
+    val autoplayEnabled: Boolean = true,
+    val isRadioActive: Boolean = false,
+    val radioTitle: String? = null,
+    val sleepTimerRemainingSec: Int? = null,
+    val sleepAtEndOfTrack: Boolean = false,
+    val lyrics: LyricsResult? = null,
+    val isLyricsLoading: Boolean = false,
+    val sponsorSegments: List<SponsorSegment> = emptyList(),
+    val meshColors: List<Color> = DefaultMeshColors,
+    val error: String? = null,
+) {
+    /** Icon state for play/pause buttons: stays on "pause" while the next song loads or buffers. */
+    val showsPause: Boolean get() = isPlaying || (playWhenReady && (isLoading || isBuffering))
+    val showsLoadingRing: Boolean
+        get() = currentTrack != null && error == null && !isPlaying && (isLoading || isBuffering)
+    companion object {
+        val DefaultMeshColors = listOf(
+            Color(0xFF2D142C),
+            Color(0xFF510A32),
+            Color(0xFF1A1428),
+            Color(0xFF0A0A0E),
+        )
+    }
+}
+
+// The incoming track owns the UI while Media3 is empty and its stream is being resolved.
+internal fun PlayerUiState.loadingTrack(
+    queue: List<MooziacTrack>, index: Int, startMs: Long, playWhenReady: Boolean,
+    videoMode: Boolean, isYouTubePlayback: Boolean, miniPlayerDocked: Boolean, videoQualityHeight: Int,
+): PlayerUiState {
+    val track = queue[index]
+    return copy(
+        currentTrack = track,
+        queue = queue,
+        queueIndex = index,
+        isYouTubePlayback = isYouTubePlayback,
+        videoQualityHeight = videoQualityHeight,
+        availableVideoHeights = emptyList(),
+        isMiniPlayerDocked = miniPlayerDocked,
+        isVideoMode = videoMode,
+        positionMs = startMs,
+        durationMs = track.durationSec * 1000L,
+        isPlaying = false,
+        isBuffering = false,
+        isLoading = true,
+        playWhenReady = playWhenReady,
+        error = null,
+        lyrics = null,
+        isLyricsLoading = !isYouTubePlayback,
+        sponsorSegments = emptyList(),
+    )
+}
+
+internal fun <T> List<T>.moved(from: Int, to: Int): List<T> =
+    toMutableList().apply { add(to, removeAt(from)) }
+
+internal fun PlayerUiState.movingQueueItem(from: Int, to: Int): PlayerUiState {
+    if (from !in queue.indices || to !in queue.indices || from == to) return this
+    val current = when {
+        queueIndex == from -> to
+        from < queueIndex && queueIndex <= to -> queueIndex - 1
+        to <= queueIndex && queueIndex < from -> queueIndex + 1
+        else -> queueIndex
+    }
+    return copy(queue = queue.moved(from, to), queueIndex = current)
+}
+
+// Manual Next can extend a station or an online queue, even at its last entry.
+internal val PlayerUiState.canSkipNext: Boolean
+    get() = queue.isNotEmpty() && (queueIndex < queue.lastIndex || repeatMode == MooziacRepeatMode.ALL ||
+        isRadioActive || (autoplayEnabled && !queue.last().isLocal))
+
+// Keep the playing track, history and manual additions when leaving a station.
+internal fun PlayerUiState.withoutRadio(recommendations: Set<String>, savedUpcoming: List<MooziacTrack>): PlayerUiState {
+    val kept = queue.filterIndexed { index, track -> index <= queueIndex || track.id !in recommendations }
+    val alreadyQueued = kept.mapTo(mutableSetOf()) { it.id }
+    return copy(
+        queue = kept + savedUpcoming.filterNot { it.id in alreadyQueued },
+        isRadioActive = false,
+        radioTitle = null,
+    )
+}
+
+class MooziacPlayerCoordinator(
+    private val context: Context,
+    private val prefs: MooziacPreferences,
+    private val db: MooziacDatabase,
+    private val accountSync: AccountSync,
+    private val streamResolver: StreamResolver,
+    private val lyricsEngine: UnifiedLyricsEngine,
+    private val sponsorBlock: SponsorBlockClient,
+    private val jamClient: MooziacJamClient,
+    private val scrobbleManager: ScrobbleManager,
+    private val discordClient: DiscordPresenceClient,
+    private val ytTaste: YouTubeTasteStore? = null,
+    private val videoHeight: () -> Int = { 1080 },
+    private val resumeVideo: (String) -> Long = { 0L },
+    private val privateVideo: () -> Boolean = { false },
+    private val videoFeedback: (String, Boolean) -> Unit = { _, _ -> },
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+    internal val preferredOutput = MutableStateFlow<android.media.AudioDeviceInfo?>(null)
+
+    var controller: MediaController? = null
+        private set
+
+    private var connectionJob: Job? = null
+    private var positionJob: Job? = null
+    private var resolveJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var autoplayJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var extrasJob: Job? = null
+    private var tasteMixJob: Job? = null
+    private class RadioCursor(
+        var endpoint: WatchEndpoint? = null,
+        var continuation: String? = null,
+        var related: BrowseEndpoint? = null,
+        var savedUpcoming: List<MooziacTrack> = emptyList(),
+        val recommendations: MutableSet<String> = mutableSetOf(),
+    )
+    private var radio = RadioCursor()
+
+    private data class ParkedSession(
+        val state: PlayerUiState,
+        val originalQueue: List<MooziacTrack>,
+        val radio: RadioCursor,
+        val tracker: PlaybackTracker,
+    )
+    // Exactly one session owns Media3. The inactive one only retains its queue and position.
+    private var parked: ParkedSession? = null
+    // Only time-sensitive surfaces should collect the full playback clock.
+    val displayState = state.map { it.copy(positionMs = 0L) }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), _state.value)
+    private var sponsorEnabled = false
+    private val meshCache = android.util.LruCache<String, List<Color>>(24)
+
+    private val _youtubeMode = MutableStateFlow(false)
+    val youtubeMode = _youtubeMode.asStateFlow()
+    private var modeChosen = false
+    private var consecutivePlaybackErrors: Int = 0
+    private var userJustSelectedTrack: Boolean = false
+    private var originalQueue: List<MooziacTrack> = emptyList()
+    private var applyingJamState = false
+    private val musicRoom: JamRoomSnapshot?
+        get() = jamClient.snapshot.value.takeIf { it.joined && !_youtubeMode.value }
+
+    private fun guestLocked(): Boolean {
+        if (musicRoom?.canControl != false) return false
+        android.widget.Toast.makeText(context, "Only the host controls playback", android.widget.Toast.LENGTH_SHORT).show()
+        return true
+    }
+    private var tracker = PlaybackTracker()
+    private var autoRetriedTrackId: String? = null
+
+    init {
+        connectController()
+        observeJamEvents()
+        observePlaybackPrefs()
+        observeLikes()
+        scope.launch {
+            val initial = prefs.youtubeModeFlow.first()
+            if (!modeChosen) _youtubeMode.value = initial
+        }
+    }
+
+    private fun stopActiveMedia() {
+        positionJob?.cancel()
+        resolveJob?.cancel()
+        autoplayJob?.cancel()
+        prefetchJob?.cancel()
+        extrasJob?.cancel()
+        tasteMixJob?.cancel()
+        sleepTimerJob?.cancel()
+        controller?.apply {
+            pause()
+            stop()
+            clearMediaItems()
+            volume = 1f
+        }
+    }
+
+    fun switchMode(youTube: Boolean) {
+        modeChosen = true
+        if (_youtubeMode.value == youTube) return
+        val previous = _state.value
+        val position = controller?.takeIf {
+            previous.currentTrack != null && it.currentMediaItem?.mediaId == previous.currentTrack.id
+        }?.currentPosition?.coerceAtLeast(0L) ?: previous.positionMs
+        if (previous.isYouTubePlayback && previous.currentTrack != null && !previous.isLoading) {
+            ytTaste?.checkpoint(previous.currentTrack.id, position, previous.durationMs, force = true)
+        }
+        val incoming = parked
+        parked = ParkedSession(
+            previous.copy(positionMs = position, isPlaying = false, isLoading = false,
+                playWhenReady = false, isBuffering = false, error = null),
+            originalQueue, radio, tracker,
+        )
+        stopActiveMedia()
+        val restored = incoming?.state?.copy(autoplayEnabled = previous.autoplayEnabled)
+            ?: PlayerUiState(autoplayEnabled = previous.autoplayEnabled)
+        originalQueue = incoming?.originalQueue.orEmpty()
+        radio = incoming?.radio ?: RadioCursor()
+        tracker = incoming?.tracker ?: PlaybackTracker()
+        consecutivePlaybackErrors = 0
+        autoRetriedTrackId = null
+        userJustSelectedTrack = true
+        _state.value = restored
+        _youtubeMode.value = youTube
+        scope.launch { prefs.setYouTubeMode(youTube) }
+        controller?.apply {
+            repeatMode = if (restored.repeatMode == MooziacRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            playbackParameters = PlaybackParameters(restored.speed, 1f)
+        }
+        restored.sleepTimerRemainingSec?.takeIf { it > 0 }?.let { startSleepCountdown(it) }
+        restored.currentTrack?.let { track ->
+            resolveAndStart(track, restored.isVideoMode, restored.positionMs, playWhenReady = false)
+            loadExtras(track, restored.isYouTubePlayback)
+        }
+    }
+
+    private fun observePlaybackPrefs() {
+        scope.launch {
+            prefs.playbackFlow.collect { p ->
+                sponsorEnabled = p.sponsorBlockEnabled
+                _state.value = _state.value.copy(autoplayEnabled = p.autoplayEnabled)
+            }
+        }
+    }
+
+    // The connection belongs to the coordinator. Skipping a pending song must not cancel it.
+    private fun connectController(): Job {
+        connectionJob?.takeIf { it.isActive }?.let { return it }
+        return scope.launch {
+            val token = SessionToken(context, ComponentName(context, MooziacPlaybackService::class.java))
+            val mc = runCatching {
+                MediaController.Builder(context, token)
+                    .setListener(object : MediaController.Listener {
+                        override fun onDisconnected(controller: MediaController) {
+                            if (this@MooziacPlayerCoordinator.controller !== controller) return
+                            this@MooziacPlayerCoordinator.controller = null
+                            positionJob?.cancel()
+                            _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                        }
+                    })
+                    .buildAsync().await()
+            }.onFailure { timber.log.Timber.w(it, "Failed to connect to playback service") }
+                .getOrNull()?.takeIf { it.isConnected } ?: return@launch
+            controller = mc
+            mc.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    // While paused, Media3 supplies seeks, timeline changes and the final position.
+                    if (player.currentMediaItem?.mediaId == _state.value.currentTrack?.id) {
+                        _state.value = _state.value.copy(
+                            playWhenReady = player.playWhenReady,
+                            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                        )
+                    }
+                    if (!player.isPlaying) {
+                        positionJob?.cancel()
+                        updatePosition(player)
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (_state.value.currentTrack == null || mc.currentMediaItem?.mediaId != _state.value.currentTrack?.id) return
+                    _state.value = _state.value.copy(isPlaying = isPlaying)
+                    if (isPlaying) startPositionLoop()
+                    else if (_state.value.isYouTubePlayback && mc.playbackState == Player.STATE_READY) {
+                        ytTaste?.checkpoint(mc.currentMediaItem?.mediaId.orEmpty(), mc.currentPosition, mc.duration, force = true)
+                    }
+                    val cur = _state.value.currentTrack
+                    if (cur != null && !(_state.value.isYouTubePlayback && privateVideo())) {
+                        scope.launch {
+                            val flags = prefs.integrationFlagsFlow.first()
+                            if (flags.discordEnabled) {
+                                discordClient.updatePresence(cur.title, cur.artist, isPlaying, mc.currentPosition, mc.duration)
+                            }
+                        }
+                    }
+                }
+
+                // Buffering, audio focus and remote state changes must never pause the whole room.
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    val room = musicRoom ?: return
+                    if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST || applyingJamState ||
+                        !room.canControl || room.currentTrack == null || room.isPlaying == playWhenReady || _state.value.isLoading ||
+                        room.currentTrack.id != mc.currentMediaItem?.mediaId) return
+                    val seconds = mc.currentPosition.coerceAtLeast(0L) / 1000.0
+                    if (playWhenReady) jamClient.publishPlay(seconds) else jamClient.publishPause(seconds)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val active = _state.value.currentTrack ?: return
+                    if (mc.currentMediaItem?.mediaId != active.id) return
+                    if (playbackState == Player.STATE_READY) {
+                        consecutivePlaybackErrors = 0
+                        userJustSelectedTrack = false
+                    } else if (playbackState == Player.STATE_ENDED && mc.playWhenReady) {
+                        if (_state.value.isYouTubePlayback) ytTaste?.checkpoint(active.id, mc.currentPosition, mc.duration, force = true)
+                        handleTrackEnded()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    timber.log.Timber.e(error, "ExoPlayer playback error: %s", error.errorCodeName)
+                    val failing = _state.value.currentTrack ?: return
+                    if (mc.currentMediaItem?.mediaId != failing.id) return
+                    // Changing songs cannot fix a player or audio output failure.
+                    val playerFailure = when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_UNSPECIFIED,
+                        PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
+                        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> true
+                        else -> false
+                    }
+                    if (!mc.playWhenReady || playerFailure) {
+                        _state.value = _state.value.copy(isPlaying = false, isLoading = false, error = error.errorCodeName)
+                        return
+                    }
+                    if (!failing.isLocal && autoRetriedTrackId != failing.id) {
+                        // Stream URLs expire / get rejected by the CDN: re-resolve once before giving up.
+                        autoRetriedTrackId = failing.id
+                        streamResolver.invalidate(failing.id)
+                        resolveAndStart(
+                            failing,
+                            videoMode = _state.value.isVideoMode,
+                            seekMs = mc.currentPosition.coerceAtLeast(0L),
+                        )
+                        return
+                    }
+                    if (shouldRecoverWithSkip()) {
+                        skipNext()
+                    } else {
+                        _state.value = _state.value.copy(
+                            isLoading = false,
+                            error = error.localizedMessage ?: error.errorCodeName,
+                        )
+                    }
+                }
+            })
+            if (mc.isPlaying) startPositionLoop() else updatePosition(mc)
+        }.also { connectionJob = it }
+    }
+
+    private fun updatePosition(player: Player) {
+        val state = _state.value
+        val track = state.currentTrack ?: return
+        if (player.currentMediaItem?.mediaId != track.id) return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.takeIf { it > 0 } ?: track.durationSec * 1000L
+        if (state.positionMs != pos || state.durationMs != dur) {
+            _state.value = state.copy(positionMs = pos, durationMs = dur)
+        }
+        if (!player.isPlaying) return
+        if (state.isYouTubePlayback && !state.isLoading) ytTaste?.checkpoint(track.id, pos, dur)
+
+        if ((state.sleepTimerRemainingSec ?: 5) > 4) {
+            val edge = if (fadeBetweenSongs && dur > 8000L) {
+                (minOf(pos, dur - pos) / 3000f).coerceIn(0.1f, 1f)
+            } else 1f
+            val target = (if (normalizeLoudness) loudnessGain else 1f) * edge
+            if (player.volume != target) player.volume = target
+        }
+        if (sponsorEnabled) {
+            state.sponsorSegments.firstOrNull { pos >= it.startMs && pos < it.endMs - 250L }
+                ?.let { player.seekTo(it.endMs) }
+        }
+        if (state.isVideoMode && !track.isLocal && tracker.takeEngagement(pos, dur)) {
+            ytTaste?.markEngaged(track.id)
+        }
+        if (!(state.isYouTubePlayback && privateVideo()) && tracker.takeScrobble(pos, dur)) {
+            val started = tracker.startedAtSec
+            scope.launch(Dispatchers.IO) {
+                val flags = prefs.integrationFlagsFlow.first()
+                scrobbleManager.scrobbleTrack(track, started, flags.lastFmEnabled, flags.listenBrainzEnabled)
+            }
+        }
+    }
+
+    private fun startPositionLoop() {
+        positionJob?.cancel()
+        val player = controller ?: return
+        positionJob = scope.launch {
+            while (isActive && player.isPlaying) {
+                updatePosition(player)
+                delay(if (prefs.lowPower.value) 500L else 250L)
+            }
+        }
+    }
+
+    fun playTrack(track: MooziacTrack, queue: List<MooziacTrack> = listOf(track), videoMode: Boolean = false) {
+        playSelection(track, queue, videoMode, if (videoMode) resumeVideo(track.id) else 0L)
+    }
+
+    internal fun playAsMusic(track: MooziacTrack, ms: Long) {
+        playSelection(track, listOf(track), false, ms)
+    }
+
+    internal fun watchInLounge(track: MooziacTrack, ms: Long) {
+        val room = jamClient.snapshot.value
+        if (!room.canControl) return
+        switchMode(false)
+        originalQueue = listOf(track)
+        radio = RadioCursor()
+        startTrack(originalQueue, 0, videoMode = true, isYouTubePlayback = false, startMs = ms)
+    }
+
+    fun playHomeVideo(track: MooziacTrack, queue: List<MooziacTrack>, resumeMs: Long) {
+        playSelection(track, queue, true, resumeMs.coerceAtLeast(0L))
+    }
+
+    private fun playSelection(track: MooziacTrack, queue: List<MooziacTrack>, videoMode: Boolean, resumeMs: Long) {
+        if (!videoMode && jamClient.snapshot.value.joined && !jamClient.snapshot.value.canControl) {
+            if (!track.isLocal) jamClient.enqueue(track)
+            android.widget.Toast.makeText(context, if (track.isLocal) "Only the host controls playback"
+                else "Added to the Lounge queue", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        switchMode(videoMode)
+        consecutivePlaybackErrors = 0
+        autoRetriedTrackId = null
+        userJustSelectedTrack = true
+        tasteMixJob?.cancel()
+        radio = RadioCursor()
+        _state.value = _state.value.copy(isRadioActive = false, radioTitle = null)
+        val baseQueue = queue.ifEmpty { listOf(track) }
+        originalQueue = baseQueue
+        val activeQueue = if (_state.value.isShuffleEnabled) {
+            listOf(track) + baseQueue.filter { it.id != track.id }.shuffled()
+        } else {
+            baseQueue
+        }
+        val index = activeQueue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+        startTrack(activeQueue, index, videoMode = videoMode, startMs = resumeMs)
+    }
+
+    /** Changes target resolution for active YouTube video stream without losing playback position. */
+    fun setVideoQuality(height: Int) {
+        val cur = _state.value.currentTrack ?: return
+        val pos = controller?.takeIf { it.currentMediaItem?.mediaId == cur.id }?.currentPosition ?: _state.value.positionMs
+        userJustSelectedTrack = true
+        _state.value = _state.value.copy(videoQualityHeight = height)
+        if (_state.value.isVideoMode) {
+            resolveAndStart(cur, videoMode = true, seekMs = pos, playWhenReady = controller?.playWhenReady == true)
+        }
+    }
+
+    fun toggleVideoMode() {
+        val cur = _state.value.currentTrack ?: return
+        val nextVideo = !_state.value.isVideoMode
+        val pos = controller?.takeIf { it.currentMediaItem?.mediaId == cur.id }?.currentPosition ?: _state.value.positionMs
+        userJustSelectedTrack = true
+        resolveAndStart(cur, videoMode = nextVideo, seekMs = pos, playWhenReady = controller?.playWhenReady == true)
+    }
+
+    fun retryCurrent() {
+        val cur = _state.value.currentTrack ?: return
+        consecutivePlaybackErrors = 0
+        userJustSelectedTrack = true
+        streamResolver.invalidate(cur.id)
+        resolveAndStart(cur, videoMode = _state.value.isVideoMode, seekMs = _state.value.positionMs)
+    }
+
+    /** Starts an infinite YouTube Music Radio queue seeded by [seed] (without restarting if [seed] is already playing). */
+    fun toggleRadio(seed: MooziacTrack? = _state.value.currentTrack) {
+        val state = _state.value
+        if (state.isRadioActive && seed?.id == state.currentTrack?.id) {
+            stopRadio()
+        } else if (seed != null) {
+            tasteMixJob?.cancel()
+            startRadio(seed)
+        }
+    }
+
+    private fun stopRadio() {
+        val state = _state.value
+        val waitingForNext = autoplayJob?.isActive == true
+        tasteMixJob?.cancel()
+        prefetchJob?.cancel()
+        autoplayJob?.cancel()
+        val restored = state.withoutRadio(radio.recommendations, radio.savedUpcoming)
+        radio = RadioCursor()
+        originalQueue = restored.queue
+        _state.value = if (waitingForNext) restored.copy(isLoading = false) else restored
+    }
+
+    private fun startRadio(seed: MooziacTrack) {
+        switchMode(false)
+        consecutivePlaybackErrors = 0
+        userJustSelectedTrack = true
+        val current = _state.value.currentTrack
+        val sameCurrent = current != null && current.id == seed.id
+        radio = RadioCursor(WatchEndpoint(videoId = seed.id, playlistId = "RDAMVM${seed.id}"))
+        prefetchJob?.cancel()
+        autoplayJob?.cancel()
+
+        val radioLabel = "${seed.title} Radio"
+        if (sameCurrent) {
+            radio.savedUpcoming = _state.value.queue.drop(_state.value.queueIndex + 1)
+            val curQ = _state.value.queue.take((_state.value.queueIndex + 1).coerceAtLeast(1)).ifEmpty { listOf(seed) }
+            originalQueue = curQ
+            _state.value = _state.value.copy(
+                queue = curQ,
+                queueIndex = curQ.lastIndex,
+                isMiniPlayerDocked = false,
+                isRadioActive = true,
+                radioTitle = radioLabel,
+            )
+            prefetchJob = scope.launch {
+                val recs = fetchTasteRecommendations(seed, curQ.map { it.id }.toSet())
+                if (isActive && recs.isNotEmpty() && _state.value.currentTrack?.id == seed.id) {
+                    appendUpNext(recs)
+                }
+            }
+        } else {
+            originalQueue = listOf(seed)
+            _state.value = _state.value.copy(isRadioActive = true, radioTitle = radioLabel)
+            playAt(listOf(seed), 0, videoMode = false)
+        }
+    }
+
+    /** Launches a taste-matched radio station seeded by recent/liked history or YouTube home picks. */
+    fun toggleTasteMix() {
+        if (_state.value.isRadioActive) return stopRadio()
+        tasteMixJob?.cancel()
+        tasteMixJob = scope.launch {
+            val seed = withContext(Dispatchers.IO) {
+                db.fetchRecentTracks(10).firstOrNull { !it.isLocal }
+                    ?: db.fetchLikedTracks().firstOrNull { !it.isLocal }
+                    ?: YouTube.home().getOrNull()?.sections
+                        ?.flatMap { it.items }
+                        ?.filterIsInstance<SongItem>()
+                        ?.firstOrNull()
+                        ?.toMooziacTrack()
+            }
+            if (isActive && seed != null) {
+                startRadio(seed)
+            }
+        }
+    }
+
+    internal fun addMusicToVideoQueue(track: MooziacTrack): Boolean {
+        val song = track.copy(queueAudioOnly = true)
+        if (_state.value.isYouTubePlayback) {
+            addToQueue(song)
+            return true
+        }
+        val old = parked?.takeIf { it.state.isYouTubePlayback && it.state.queue.isNotEmpty() } ?: return false
+        parked = old.copy(state = old.state.copy(queue = old.state.queue + song), originalQueue = old.originalQueue + song)
+        return true
+    }
+
+    fun playNext(track: MooziacTrack) = insertInQueue(track, next = true)
+
+    fun addToQueue(track: MooziacTrack) = insertInQueue(track, next = false)
+
+    private fun insertInQueue(track: MooziacTrack, next: Boolean) {
+        if (musicRoom != null && !track.isLocal) {
+            jamClient.enqueue(track, next)
+            return
+        }
+        val st = _state.value
+        if (st.queue.isEmpty()) return playTrack(track, videoMode = _youtubeMode.value)
+        val q = st.queue.toMutableList()
+        q.add(if (next) (st.queueIndex + 1).coerceIn(0, q.size) else q.size, track)
+        originalQueue = originalQueue + track
+        _state.value = st.copy(queue = q)
+    }
+
+    fun playList(tracks: List<MooziacTrack>, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        switchMode(false)
+        _state.value = _state.value.copy(isShuffleEnabled = shuffle)
+        playTrack(if (shuffle) tracks.random() else tracks.first(), tracks)
+    }
+
+    fun appendTracks(tracks: List<MooziacTrack>) {
+        if (tracks.isEmpty()) return
+        if (_state.value.queue.isEmpty()) return playList(tracks)
+        originalQueue = originalQueue + tracks
+        _state.value = _state.value.copy(queue = _state.value.queue + tracks)
+    }
+
+    fun clearUpcoming() {
+        val state = _state.value
+        if (state.queueIndex !in state.queue.indices) return
+        prefetchJob?.cancel()
+        autoplayJob?.cancel()
+        radio = RadioCursor()
+        val retained = state.queue.take(state.queueIndex + 1)
+        originalQueue = retained
+        _state.value = state.copy(queue = retained, isRadioActive = false, radioTitle = null)
+    }
+
+    fun localFileDeleted(track: MooziacTrack) {
+        if (!track.isLocal) return
+        fun List<MooziacTrack>.remaining() = filterNot { it.isLocal && it.id == track.id }
+        fun PlayerUiState.pruned(): PlayerUiState {
+            val left = queue.remaining()
+            val idx = queue.take(queueIndex.coerceAtLeast(0)).remaining().size
+            if (currentTrack?.id != track.id) return copy(queue = left, queueIndex = if (currentTrack == null) -1 else idx)
+            val next = left.getOrNull(idx) ?: return PlayerUiState(autoplayEnabled = autoplayEnabled)
+            return copy(queue = left, queueIndex = idx, currentTrack = next, positionMs = 0,
+                durationMs = next.durationSec * 1000L, lyrics = null, sponsorSegments = emptyList(), error = null)
+        }
+        parked = parked?.let { old ->
+            old.copy(state = old.state.pruned(), originalQueue = old.originalQueue.remaining(),
+                tracker = if (old.state.currentTrack?.id == track.id) PlaybackTracker() else old.tracker)
+        }
+        radio.savedUpcoming = radio.savedUpcoming.remaining()
+        parked?.radio?.let { it.savedUpcoming = it.savedUpcoming.remaining() }
+        val current = _state.value
+        val updated = current.pruned()
+        originalQueue = originalQueue.remaining()
+        if (current.currentTrack?.id == track.id) {
+            val resume = controller?.playWhenReady == true
+            stopActiveMedia()
+            _state.value = updated
+            if (updated.currentTrack != null) {
+                startTrack(updated.queue, updated.queueIndex, videoMode = false, playWhenReady = resume)
+            } else originalQueue = emptyList()
+        } else _state.value = updated
+    }
+
+    fun removeFromQueue(index: Int) {
+        val st = _state.value
+        if (index == st.queueIndex || index !in st.queue.indices) return
+        originalQueue = originalQueue - st.queue[index]
+        _state.value = st.copy(
+            queue = st.queue.filterIndexed { i, _ -> i != index },
+            queueIndex = if (index < st.queueIndex) st.queueIndex - 1 else st.queueIndex,
+        )
+    }
+
+    // Publish one complete move. A stale drag must not move a different song after a queue change.
+    internal fun moveInQueue(from: Int, to: Int, expectedQueue: List<MooziacTrack>): Boolean {
+        val current = _state.value
+        if (current.queue != expectedQueue) return false
+        val moved = current.movingQueueItem(from, to)
+        if (moved === current) return false
+        _state.value = moved
+        return true
+    }
+
+    fun setMiniPlayerDocked(docked: Boolean) {
+        val current = _state.value
+        if (current.currentTrack != null && !current.isYouTubePlayback) {
+            _state.value = current.copy(isMiniPlayerDocked = docked)
+        }
+    }
+
+    fun playAt(queue: List<MooziacTrack>, index: Int, videoMode: Boolean = false) {
+        switchMode(videoMode)
+        startTrack(queue, index, videoMode = videoMode && queue.getOrNull(index)?.queueAudioOnly != true, isYouTubePlayback = videoMode)
+    }
+
+    /** Use the live queue so a delayed tap cannot start a different song after a reorder. */
+    fun selectQueuedTrack(index: Int, trackId: String) {
+        val current = _state.value
+        if (current.isYouTubePlayback || current.queue.getOrNull(index)?.id != trackId) return
+        userJustSelectedTrack = true
+        consecutivePlaybackErrors = 0
+        advanceInQueue(current.queue, index)
+    }
+
+    // Skips and autoplay keep the queue's origin and the player's placement.
+    private fun advanceInQueue(queue: List<MooziacTrack>, index: Int) {
+        val current = _state.value
+        startTrack(
+            queue, index, videoMode = when {
+                !current.isYouTubePlayback -> current.isVideoMode
+                queue.getOrNull(index)?.queueAudioOnly == true -> false
+                current.currentTrack?.queueAudioOnly == true -> true
+                else -> current.isVideoMode
+            },
+            isYouTubePlayback = current.isYouTubePlayback,
+            miniPlayerDocked = current.isMiniPlayerDocked,
+        )
+    }
+
+    private fun startTrack(
+        queue: List<MooziacTrack>,
+        index: Int,
+        videoMode: Boolean,
+        isYouTubePlayback: Boolean = videoMode,
+        miniPlayerDocked: Boolean = false,
+        playWhenReady: Boolean = true,
+        startMs: Long = 0L,
+    ) {
+        val track = queue.getOrNull(index) ?: return
+        if (!applyingJamState && !isYouTubePlayback && guestLocked()) return
+        positionJob?.cancel()
+        prefetchJob?.cancel()
+        autoplayJob?.cancel()
+        if (originalQueue.isEmpty() || originalQueue.none { it.id == track.id }) {
+            originalQueue = queue
+        }
+        _state.value = _state.value.loadingTrack(
+            queue, index, startMs, playWhenReady, videoMode, isYouTubePlayback, miniPlayerDocked,
+            videoQualityHeight = if (isYouTubePlayback) videoHeight() else _state.value.videoQualityHeight,
+        )
+        // A slow or failed lookup must never leave the last song audible under the new artwork.
+        controller?.takeIf { it.mediaItemCount > 0 }?.apply {
+            stop()
+            clearMediaItems()
+        }
+        tracker = PlaybackTracker()
+        if (autoRetriedTrackId != track.id) autoRetriedTrackId = null
+
+        if (!applyingJamState && musicRoom?.canControl == true) {
+            jamClient.publishTrack(track, startMs / 1000.0, playWhenReady)
+        }
+
+        resolveAndStart(track, videoMode = videoMode, seekMs = startMs, playWhenReady = playWhenReady)
+        loadExtras(track, isYouTubePlayback)
+        maybePrefetchUpNext(queue, index)
+    }
+
+    fun toggleVideoModeUnused() = Unit
+
+    private fun shouldRecoverWithSkip(): Boolean {
+        if (musicRoom?.isHost == false) return false
+        if (userJustSelectedTrack) return false
+        val st = _state.value
+        if (!st.canSkipNext || consecutivePlaybackErrors >= 3) return false
+        consecutivePlaybackErrors += 1
+        return true
+    }
+
+    private fun resolveAndStart(track: MooziacTrack, videoMode: Boolean, seekMs: Long, playWhenReady: Boolean = true) {
+        resolveJob?.cancel()
+        resolveJob = scope.launch {
+            _state.value = _state.value.copy(
+                isLoading = true, playWhenReady = playWhenReady, isVideoMode = videoMode, error = null,
+            )
+            loudnessGain = 1f
+            var audioMuxUrl: String? = null
+            val uri = if (track.isLocal && !track.localUri.isNullOrBlank()) {
+                track.localUri
+            } else {
+                val resolved = streamResolver.resolve(
+                    videoId = track.id,
+                    preferVideo = videoMode,
+                    maxVideoHeight = _state.value.videoQualityHeight,
+                )
+                ensureActive()
+                if (_state.value.currentTrack?.id != track.id) return@launch
+                if (resolved == null) {
+                    if (playWhenReady && shouldRecoverWithSkip()) {
+                        skipNext()
+                    } else {
+                        _state.value = _state.value.copy(isLoading = false, error = "Stream unavailable")
+                    }
+                    return@launch
+                }
+                // Only turn loud songs down; never boost, which would clip
+                loudnessGain = resolved.loudnessDb?.let { Math.pow(10.0, -it / 20.0).toFloat().coerceIn(0.2f, 1f) } ?: 1f
+                audioMuxUrl = if (videoMode) resolved.audioMuxUrl else null
+                if (resolved.availableHeights.isNotEmpty()) {
+                    _state.value = _state.value.copy(availableVideoHeights = resolved.availableHeights)
+                }
+                if (videoMode) (resolved.videoUrl ?: resolved.url) else resolved.url
+            }
+
+            val artUri = ArtworkUrl.highRes(track.artworkUrl, track.id, 1080)
+                .takeIf { it.isNotBlank() }
+                ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            val extras = Bundle().apply {
+                if (!audioMuxUrl.isNullOrBlank()) putString("mux_audio_url", audioMuxUrl)
+            }
+            val item = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setExtras(extras)
+                        .apply { artUri?.let { setArtworkUri(it) } }
+                        .build(),
+                )
+                .build()
+
+            if (controller?.isConnected != true) connectController().join()
+            ensureActive()
+            if (_state.value.currentTrack?.id != track.id) return@launch
+            val mc = controller?.takeIf { it.isConnected }
+            if (mc == null) {
+                _state.value = _state.value.copy(isPlaying = false, isBuffering = false,
+                    isLoading = false, playWhenReady = false, error = "Player not ready")
+                return@launch
+            }
+            // A guest may have joined or received a pause/seek while the stream was resolving.
+            val room = musicRoom?.takeIf { it.currentTrack?.id == track.id }
+            val startPlaying = room?.isPlaying ?: playWhenReady
+            mc.setMediaItem(item, room?.estimatedPositionMs() ?: seekMs.coerceAtLeast(0L))
+            mc.playWhenReady = startPlaying
+            mc.prepare()
+            // Hand over from "loading" to "buffering" in one update, so the icon never flashes "play".
+            _state.value = _state.value.copy(
+                isLoading = false,
+                playWhenReady = startPlaying,
+                isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+            )
+            if (!startPlaying) return@launch
+            val fromYouTube = _state.value.isYouTubePlayback
+            if (fromYouTube && privateVideo()) return@launch
+            if (fromYouTube) ytTaste?.recordWatch(track)
+            if (!fromYouTube || ytTaste?.recording?.invoke() != false) withContext(Dispatchers.IO) { db.recordPlay(track, isVideo = fromYouTube) }
+
+            val flags = prefs.integrationFlagsFlow.first()
+            scrobbleManager.sendNowPlaying(track, flags.lastFmEnabled, flags.listenBrainzEnabled)
+            if (flags.discordEnabled) {
+                discordClient.updatePresence(track.title, track.artist, true, seekMs, track.durationSec * 1000L)
+            }
+        }
+    }
+
+    private fun loadExtras(track: MooziacTrack, fromYouTube: Boolean) {
+        extrasJob?.cancel()
+        extrasJob = scope.launch {
+            supervisorScope {
+                launch {
+                    val colors = extractArtworkMesh(ArtworkUrl.highRes(track.artworkUrl, track.id, 544))
+                    if (isActive && colors != null) _state.value = _state.value.copy(meshColors = colors)
+                }
+                if (!fromYouTube) launch {
+                    val lyrics = lyricsEngine.fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSec)
+                    if (isActive) _state.value = _state.value.copy(lyrics = lyrics, isLyricsLoading = false)
+                }
+                if (!track.isLocal) launch {
+                    val segments = sponsorBlock.fetchSegments(track.id)
+                    if (isActive) _state.value = _state.value.copy(sponsorSegments = segments)
+                }
+            }
+        }
+    }
+
+    private suspend fun extractArtworkMesh(url: String): List<Color>? = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext null
+        meshCache.get(url)?.let { return@withContext it }
+        val bitmap: Bitmap = runCatching {
+            val req = ImageRequest.Builder(context).data(url).size(192, 192).allowHardware(false).build()
+            SingletonImageLoader.get(context).execute(req).image?.toBitmap()
+        }.getOrNull() ?: return@withContext null
+
+        val palette = Palette.from(bitmap).generate()
+        // Prioritize vivid rich swatches over pale lightVibrant so adaptive UI stays legible and vibrant
+        val colors = listOfNotNull(
+            palette.vibrantSwatch?.rgb?.let { Color(it) },
+            palette.darkVibrantSwatch?.rgb?.let { Color(it) },
+            palette.dominantSwatch?.rgb?.let { Color(it) },
+            palette.mutedSwatch?.rgb?.let { Color(it) },
+            palette.lightVibrantSwatch?.rgb?.let { Color(it) },
+            palette.darkMutedSwatch?.rgb?.let { Color(it) },
+        ).distinct()
+        if (colors.size >= 2) (colors + PlayerUiState.DefaultMeshColors).take(4).also { meshCache.put(url, it) } else null
+    }
+
+    /** Close the floating video, including a stream or autoplay request still in progress. */
+    fun dismissVideo() {
+        if (!_state.value.isYouTubePlayback) return
+        stopActiveMedia()
+        radio = RadioCursor()
+        originalQueue = emptyList()
+        val previous = _state.value
+        _state.value = PlayerUiState(
+            autoplayEnabled = previous.autoplayEnabled,
+            repeatMode = previous.repeatMode,
+            isShuffleEnabled = previous.isShuffleEnabled,
+            videoQualityHeight = previous.videoQualityHeight,
+            speed = previous.speed,
+        )
+    }
+
+    fun togglePlayPause() {
+        if (guestLocked()) return
+        musicRoom?.takeIf { it.currentTrack != null && _state.value.error == null }?.let { room ->
+            val position = room.estimatedPositionMs() / 1000.0
+            if (room.isPlaying) jamClient.publishPause(position) else jamClient.publishPlay(position)
+            return
+        }
+        val state = _state.value
+        if (state.currentTrack == null || state.isLoading) return
+        val mc = controller
+        if (state.error != null || mc?.isConnected != true || mc.currentMediaItem?.mediaId != state.currentTrack.id) {
+            retryCurrent()
+        } else if (mc.playWhenReady) mc.pause() else mc.play()
+    }
+
+    fun seekTo(ms: Long) {
+        if (guestLocked()) return
+        val target = ms.coerceAtLeast(0L)
+        controller?.seekTo(target)
+        _state.value = _state.value.copy(positionMs = target)
+        if (!applyingJamState && musicRoom?.canControl == true) {
+            jamClient.publishSeek(target / 1000.0)
+        }
+    }
+
+    fun skipNext() {
+        if (guestLocked()) return
+        val room = musicRoom
+        if (room != null && (!room.isHost || room.queue.isNotEmpty())) {
+            jamClient.skip(next = true)
+            return
+        }
+        val current = _state.value
+        if (!current.canSkipNext) return
+        userJustSelectedTrack = false
+        when {
+            current.queueIndex < current.queue.lastIndex -> advanceInQueue(current.queue, current.queueIndex + 1)
+            current.repeatMode == MooziacRepeatMode.ALL -> advanceInQueue(current.queue, 0)
+            else -> fetchAutoplayAndAdvance()
+        }
+    }
+
+    private fun handleTrackEnded() {
+        // Only one device advances on natural completion.
+        if (musicRoom?.isHost == false) return
+        if (_state.value.sleepAtEndOfTrack) {
+            _state.value = _state.value.copy(sleepAtEndOfTrack = false, sleepTimerRemainingSec = null)
+            controller?.pause()
+            controller?.seekTo(0L)
+            return
+        }
+        if (_state.value.repeatMode == MooziacRepeatMode.ONE) {
+            controller?.seekTo(0L)
+            controller?.play()
+            return
+        }
+        skipNext()
+    }
+
+    private fun maybePrefetchUpNext(queue: List<MooziacTrack>, index: Int) {
+        val st = _state.value
+        if (st.repeatMode == MooziacRepeatMode.ONE) return
+        if (!st.autoplayEnabled && !st.isRadioActive) return
+        val remainingAfterCurrent = queue.size - 1 - index
+        if (remainingAfterCurrent > 2) return
+        val tail = queue.lastOrNull() ?: return
+        if (tail.isLocal && !st.isRadioActive) return
+        val anchorId = st.currentTrack?.id ?: return
+
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            val exclude = (queue.takeLast(30).map { it.id }).toSet()
+            val recs = fetchTasteRecommendations(tail, exclude)
+            if (isActive && recs.isNotEmpty() && _state.value.currentTrack?.id == anchorId) {
+                appendUpNext(recs)
+            }
+        }
+    }
+
+    private fun appendUpNext(tracks: List<MooziacTrack>) {
+        if (tracks.isEmpty()) return
+        val st = _state.value
+        val existingIds = st.queue.map { it.id }.toSet()
+        val fresh = tracks.filter { it.id !in existingIds }
+        if (fresh.isEmpty()) return
+        if (st.isRadioActive) fresh.mapTo(radio.recommendations) { it.id }
+        val merged = st.queue + fresh
+        originalQueue = originalQueue + fresh
+        _state.value = st.copy(queue = merged)
+    }
+
+    private fun fetchAutoplayAndAdvance() {
+        val cur = _state.value.currentTrack ?: return
+        autoplayJob?.cancel()
+        autoplayJob = scope.launch {
+            _state.value = _state.value.copy(isLoading = true)
+            val tail = _state.value.queue.lastOrNull() ?: cur
+            val exclude = _state.value.queue.takeLast(30).map { it.id }.toSet()
+            var nextTracks = fetchTasteRecommendations(tail, exclude)
+            if (nextTracks.isEmpty()) {
+                // Ultimate safety net: relax window to exclude only the current track so music never stops
+                nextTracks = fetchTasteRecommendations(cur, setOf(cur.id))
+            }
+            if (!isActive || _state.value.currentTrack?.id != cur.id) return@launch
+            if (nextTracks.isNotEmpty()) {
+                val startIdx = _state.value.queue.size
+                if (_state.value.isRadioActive) nextTracks.mapTo(radio.recommendations) { it.id }
+                val merged = _state.value.queue + nextTracks
+                originalQueue = originalQueue + nextTracks
+                advanceInQueue(merged, startIdx)
+            } else if (_state.value.repeatMode == MooziacRepeatMode.ALL && _state.value.queue.isNotEmpty()) {
+                advanceInQueue(_state.value.queue, 0)
+            } else {
+                _state.value = _state.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    /**
+     * Builds continuous taste-matched recommendations modeled on YouTube Music Radio & LiMusic/BitChord queues:
+     * 1) Active Radio continuation pagination if available
+     * 2) Song Radio (`RDAMVM<id>`) personalized mix
+     * 3) Plain watch `next` fallback
+     * 4) Related songs tab (`YouTube.related`)
+     * 5) Multi-seed taste mix using user's recent/liked history
+     * 6) Song search fallback ("artist + title") so continuous playback never stalls
+     */
+    private suspend fun fetchTasteRecommendations(
+        seed: MooziacTrack,
+        excludeIds: Set<String>,
+        cursor: RadioCursor = radio,
+        videoQueue: Boolean = _state.value.isYouTubePlayback,
+    ): List<MooziacTrack> = withContext(Dispatchers.IO) {
+        if (videoQueue) {
+            return@withContext YouTube.ytWatch(seed.id).getOrNull()?.related.orEmpty()
+                .filter { it.id != seed.id && it.id !in excludeIds }
+                .distinctBy { it.id }.take(18).map { it.toMooziacTrack() }
+        }
+        val collected = LinkedHashMap<String, MooziacTrack>()
+        fun collect(items: List<MooziacTrack>) {
+            for (t in items) {
+                if (t.id !in excludeIds && t.id != seed.id) {
+                    collected.putIfAbsent(t.id, t)
+                }
+            }
+        }
+
+        val seedId = if (seed.isLocal) null else seed.id
+
+        // 1) Continue active Radio stream first so upcoming songs never repeat from the top
+        val ep = cursor.endpoint
+        val cont = cursor.continuation
+        if (ep != null && !cont.isNullOrBlank()) {
+            YouTube.next(ep, cont).getOrNull()?.let { res ->
+                cursor.continuation = res.continuation
+                if (res.relatedEndpoint != null) cursor.related = res.relatedEndpoint
+                collect(res.items.map { it.toMooziacTrack() })
+            }
+        }
+
+        // 2) YouTube Music Radio Mix (RDAMVM) seeded by current/tail track
+        if (collected.size < 8 && seedId != null) {
+            val radioEp = WatchEndpoint(videoId = seedId, playlistId = "RDAMVM$seedId")
+            YouTube.next(radioEp).getOrNull()?.let { res ->
+                cursor.endpoint = res.endpoint
+                cursor.continuation = res.continuation
+                if (res.relatedEndpoint != null) cursor.related = res.relatedEndpoint
+                collect(res.items.map { it.toMooziacTrack() })
+            }
+        }
+
+        // 3) Plain Next / Automix fallback
+        if (collected.size < 6 && seedId != null) {
+            YouTube.next(WatchEndpoint(videoId = seedId)).getOrNull()?.let { res ->
+                if (res.relatedEndpoint != null && cursor.related == null) cursor.related = res.relatedEndpoint
+                if (cursor.endpoint == null) {
+                    cursor.endpoint = res.endpoint
+                    cursor.continuation = res.continuation
+                }
+                collect(res.items.map { it.toMooziacTrack() })
+            }
+        }
+
+        // 4) Related Browse endpoint ("You might also like" / similar tracks)
+        val relEp = cursor.related
+        if (collected.size < 6 && relEp != null) {
+            YouTube.related(relEp).getOrNull()?.songs?.let { relSongs ->
+                collect(relSongs.map { it.toMooziacTrack() })
+            }
+        }
+
+        // 5) Multi-seed taste mix across user's recent + liked songs (breaks out of repeated Heard loops)
+        if (collected.size < 6) {
+            val tasteSeeds = (db.fetchLikedTracks() + db.fetchRecentTracks(20))
+                .asSequence()
+                .filter { !it.isLocal && it.id != seed.id }
+                .distinctBy { it.id }
+                .take(4)
+                .toList()
+                .shuffled()
+                .take(2)
+            for (alt in tasteSeeds) {
+                YouTube.next(WatchEndpoint(videoId = alt.id, playlistId = "RDAMVM${alt.id}")).getOrNull()?.let { res ->
+                    collect(res.items.map { it.toMooziacTrack() })
+                }
+                if (collected.size >= 10) break
+            }
+        }
+
+        // 6) Final search fallback (handles local seed tracks or sparse InnerTube responses)
+        if (collected.size < 5) {
+            val q = seed.artist.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                ?: seed.title
+            if (q.isNotBlank()) {
+                YouTube.search(q, YouTube.SearchFilter.FILTER_SONG).getOrNull()?.items
+                    ?.filterIsInstance<SongItem>()
+                    ?.map { it.toMooziacTrack() }
+                    ?.let(::collect)
+            }
+        }
+
+        collected.values.take(18)
+    }
+
+    fun skipPrevious() {
+        val pos = controller?.currentPosition ?: 0L
+        if (pos > 3_500L) {
+            seekTo(0L)
+            return
+        }
+        if (!skipToPreviousTrack()) seekTo(0L)
+    }
+
+    // A horizontal swipe means change tracks, even several minutes into a song.
+    fun skipToPreviousTrack(): Boolean {
+        if (guestLocked()) return true
+        if (musicRoom?.isHost == false) {
+            jamClient.skip(next = false)
+            return true
+        }
+        val q = _state.value.queue
+        val prev = _state.value.queueIndex - 1
+        when {
+            prev in q.indices -> advanceInQueue(q, prev)
+            _state.value.repeatMode == MooziacRepeatMode.ALL && q.isNotEmpty() -> advanceInQueue(q, q.lastIndex)
+            else -> return false
+        }
+        return true
+    }
+
+    fun setSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        controller?.playbackParameters = PlaybackParameters(clamped, 1f)
+        _state.value = _state.value.copy(speed = clamped)
+    }
+
+    fun toggleVideoLoop() {
+        val next = if (_state.value.repeatMode == MooziacRepeatMode.ONE) MooziacRepeatMode.OFF else MooziacRepeatMode.ONE
+        controller?.repeatMode = if (next == MooziacRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        _state.value = _state.value.copy(repeatMode = next)
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_state.value.repeatMode) {
+            MooziacRepeatMode.OFF -> MooziacRepeatMode.ALL
+            MooziacRepeatMode.ALL -> MooziacRepeatMode.ONE
+            MooziacRepeatMode.ONE -> MooziacRepeatMode.OFF
+        }
+        controller?.repeatMode = if (next == MooziacRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        _state.value = _state.value.copy(repeatMode = next)
+    }
+
+    fun toggleShuffle() {
+        val cur = _state.value.currentTrack
+        val q = _state.value.queue
+        if (q.isEmpty() || cur == null) {
+            _state.value = _state.value.copy(isShuffleEnabled = !_state.value.isShuffleEnabled)
+            return
+        }
+        val enable = !_state.value.isShuffleEnabled
+        if (enable) {
+            if (originalQueue.isEmpty()) originalQueue = q
+            val rest = q.filter { it.id != cur.id }.shuffled()
+            val newQ = listOf(cur) + rest
+            _state.value = _state.value.copy(isShuffleEnabled = true, queue = newQ, queueIndex = 0)
+        } else {
+            val restored = if (originalQueue.isNotEmpty()) originalQueue else q
+            val idx = restored.indexOfFirst { it.id == cur.id }.let { if (it >= 0) it else 0 }
+            _state.value = _state.value.copy(isShuffleEnabled = false, queue = restored, queueIndex = idx)
+        }
+    }
+
+    fun toggleAutoplay() {
+        val next = !_state.value.autoplayEnabled
+        _state.value = _state.value.copy(autoplayEnabled = next)
+        scope.launch { prefs.setAutoplayEnabled(next) }
+        if (next) {
+            maybePrefetchUpNext(_state.value.queue, _state.value.queueIndex)
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        controller?.volume = 1f
+        if (minutes <= 0) {
+            _state.value = _state.value.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = false)
+            return
+        }
+        startSleepCountdown(minutes * 60)
+    }
+
+    private fun startSleepCountdown(totalSec: Int) {
+        _state.value = _state.value.copy(sleepTimerRemainingSec = totalSec, sleepAtEndOfTrack = false)
+        sleepTimerJob = scope.launch {
+            var remaining = totalSec
+            while (remaining > 0 && isActive) {
+                delay(1_000L)
+                remaining -= 1
+                _state.value = _state.value.copy(sleepTimerRemainingSec = remaining)
+                if (remaining in 1..3) {
+                    controller?.volume = remaining / 4f
+                }
+            }
+            if (isActive && remaining <= 0) {
+                controller?.pause()
+                controller?.volume = 1f
+                _state.value = _state.value.copy(sleepTimerRemainingSec = null)
+            }
+        }
+    }
+
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        controller?.volume = 1f
+        _state.value = _state.value.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = enabled)
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        controller?.volume = 1f
+        _state.value = _state.value.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = false)
+    }
+
+    private fun observeLikes() {
+        scope.launch {
+            val selection = state.map { it.currentTrack?.id to it.isYouTubePlayback }.distinctUntilChanged()
+            val library = accountSync.state.map { it.revision to it.groups }.distinctUntilChanged()
+            combine(selection, library) { selected, _ -> selected }.collectLatest { (id, video) ->
+                val track = state.value.currentTrack ?: return@collectLatest
+                if (track.id != id) return@collectLatest
+                val liked = withContext(Dispatchers.IO) { accountSync.isLiked(track, video) }
+                // A tap or track change during the lookup supersedes this result.
+                if (state.value.currentTrack === track && track.isLiked != liked) updateHeart(track.id, liked)
+            }
+        }
+    }
+
+    fun rateVideo(track: MooziacTrack, liked: Boolean, disliked: Boolean) {
+        videoFeedback(track.id, disliked)
+        ytTaste?.markLiked(track.id, liked)
+        ytTaste?.markDisliked(track.id, disliked)
+        updateHeart(track.id, liked)
+        accountSync.setLiked(track, liked, video = true, dislike = disliked)
+    }
+
+    fun toggleLikeCurrent() {
+        val cur = _state.value.currentTrack ?: return
+        if (_state.value.isYouTubePlayback) return rateVideo(cur, !cur.isLiked, false)
+        setLiked(cur, !cur.isLiked)
+    }
+
+    fun setLiked(track: MooziacTrack, liked: Boolean) {
+        val video = state.value.isYouTubePlayback && state.value.currentTrack?.id == track.id
+        updateHeart(track.id, liked)
+        accountSync.setLiked(track, liked, video)
+    }
+
+    private fun updateHeart(trackId: String, liked: Boolean) {
+        fun MooziacTrack.updated() = if (id == trackId) copy(isLiked = liked) else this
+        fun PlayerUiState.updated() = copy(currentTrack = currentTrack?.updated(), queue = queue.map { it.updated() })
+        _state.value = _state.value.updated()
+        originalQueue = originalQueue.map { it.updated() }
+        parked = parked?.let { p -> p.copy(state = p.state.updated(), originalQueue = p.originalQueue.map { it.updated() }) }
+    }
+
+    private fun observeJamEvents() {
+        scope.launch {
+            jamClient.events.collect { ev ->
+                val room = musicRoom ?: return@collect
+                if (ev is JamEvent.PeerSkip && room.isHost && ev.code == room.code) {
+                    if (ev.next) skipNext() else if (!skipToPreviousTrack()) seekTo(0L)
+                }
+                if (ev !is JamEvent.ApplyRemoteState || ev.snapshot.code != room.code) return@collect
+                // Read the latest room above even if a newer membership update arrived first.
+                val track = room.currentTrack ?: return@collect
+                val target = room.estimatedPositionMs()
+                val local = _state.value
+                applyingJamState = true
+                try {
+                    val needsReload = ev.force && !local.isLoading &&
+                        (local.error != null || controller?.currentMediaItem?.mediaId != track.id)
+                    if (local.currentTrack?.id != track.id || needsReload) {
+                        startTrack(listOf(track) + room.queue, 0, videoMode = local.isVideoMode && !local.isYouTubePlayback,
+                            isYouTubePlayback = false,
+                            miniPlayerDocked = local.isMiniPlayerDocked, startMs = target, playWhenReady = room.isPlaying)
+                    } else {
+                        if (!room.isHost && local.queue.drop(local.queueIndex + 1) != room.queue) {
+                            _state.value = local.copy(queue = listOf(track) + room.queue, queueIndex = 0)
+                        }
+                        val mc = controller ?: return@collect
+                        if (local.isLoading || mc.currentMediaItem?.mediaId != track.id) return@collect
+                        if (ev.force || abs(mc.currentPosition - target) > 700L) mc.seekTo(target)
+                        if (room.isPlaying != mc.playWhenReady) mc.playWhenReady = room.isPlaying
+                    }
+                } finally {
+                    applyingJamState = false
+                }
+            }
+        }
+    }
+}
+
+private var loudnessGain = 1f
+var normalizeLoudness by androidx.compose.runtime.mutableStateOf(true)
+var fadeBetweenSongs by androidx.compose.runtime.mutableStateOf(false)

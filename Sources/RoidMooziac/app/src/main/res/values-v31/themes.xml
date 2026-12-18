@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Mooziac" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#101012</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>
