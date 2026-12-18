@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://mooziac.pages.dev">
-  <img src="assets/banner5.png" alt="Mooziac Banner" width="100%">
+  <img src="assets/banner6.png" alt="Mooziac Banner" width="100%">
 </a>
 
 **The native desktop YouTube Music & 4K video client for macOS. Swift + AppKit, SponsorBlock, zero Electron.**
