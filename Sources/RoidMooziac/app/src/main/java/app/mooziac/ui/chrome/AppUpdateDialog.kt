@@ -8,8 +8,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.mooziac.AppGraph
+import app.mooziac.BuildConfig
 import app.mooziac.core.update.UpdateState
 import app.mooziac.ui.theme.LocalMooziacTokens
 import java.io.File
@@ -70,17 +75,27 @@ fun AppUpdateDialog(graph: AppGraph) {
 
     when (val state = updateState) {
         is UpdateState.Available -> if (state.showDialog) {
+            val formattedNotes = remember(state.release.notes) { formatCompactReleaseNotes(state.release.notes) }
             AlertDialog(
                 onDismissRequest = { graph.updater.dismissDialog() },
                 containerColor = tokens.dialogSurface,
                 titleContentColor = tokens.textPrimary,
                 textContentColor = tokens.textSecondary,
-                title = { Text("Update Available") },
+                title = { Text("New Update Available (${state.release.versionName})") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Mooziac ${state.release.versionName} is available.", color = tokens.textPrimary, fontSize = 14.sp)
-                        if (state.release.notes.isNotBlank()) {
-                            Text(state.release.notes, fontSize = 13.sp)
+                        Text(
+                            "You are currently running Mooziac ${BuildConfig.VERSION_NAME}.\n\nHighlights:",
+                            color = tokens.textPrimary,
+                            fontSize = 13.5.sp,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(formattedNotes, fontSize = 13.sp, lineHeight = 19.sp)
                         }
                     }
                 },
@@ -102,17 +117,27 @@ fun AppUpdateDialog(graph: AppGraph) {
         }
 
         is UpdateState.ReadyToInstall -> if (state.showDialog) {
+            val formattedNotes = remember(state.release.notes) { formatCompactReleaseNotes(state.release.notes) }
             AlertDialog(
                 onDismissRequest = { graph.updater.dismissDialog() },
                 containerColor = tokens.dialogSurface,
                 titleContentColor = tokens.textPrimary,
                 textContentColor = tokens.textSecondary,
-                title = { Text("Update Ready") },
+                title = { Text("Update Ready (${state.release.versionName})") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Mooziac ${state.release.versionName} has finished downloading.", color = tokens.textPrimary, fontSize = 14.sp)
-                        if (state.release.notes.isNotBlank()) {
-                            Text(state.release.notes, fontSize = 13.sp)
+                        Text(
+                            "Mooziac ${state.release.versionName} has finished downloading.\n\nHighlights:",
+                            color = tokens.textPrimary,
+                            fontSize = 13.5.sp,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(formattedNotes, fontSize = 13.sp, lineHeight = 19.sp)
                         }
                     }
                 },
@@ -148,5 +173,43 @@ fun AppUpdateDialog(graph: AppGraph) {
         }
 
         else -> Unit
+    }
+}
+
+private fun formatCompactReleaseNotes(raw: String): String {
+    if (raw.isBlank()) return "• Performance improvements and bug fixes."
+    val filteredLines = mutableListOf<String>()
+    var skippingCreditsSection = false
+
+    for (rawLine in raw.lines()) {
+        val line = rawLine.trim()
+        if (line.startsWith("#")) {
+            val lower = line.lowercase()
+            skippingCreditsSection = "special thanks" in lower ||
+                "contributors" in lower ||
+                "full changelog" in lower
+            continue
+        }
+        if (skippingCreditsSection) continue
+        if (line.isEmpty() ||
+            line.startsWith("---") ||
+            line.startsWith("|") ||
+            "Minimum System Requirements" in line ||
+            "buymeacoffee.com" in line.lowercase() ||
+            line.lowercase().startsWith("versioncode:")
+        ) {
+            continue
+        }
+        filteredLines += line
+    }
+
+    if (filteredLines.isEmpty()) return "• Performance improvements and bug fixes."
+    return filteredLines.joinToString("\n") { line ->
+        when {
+            line.startsWith("- ") -> "• ${line.drop(2)}"
+            line.startsWith("* ") -> "• ${line.drop(2)}"
+            line.startsWith("•") -> line
+            else -> "• $line"
+        }
     }
 }

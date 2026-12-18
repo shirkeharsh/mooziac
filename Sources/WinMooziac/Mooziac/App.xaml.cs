@@ -31,6 +31,7 @@ public partial class App : Application
         InitializeComponent();
         Program.LogStartup("App ctor: InitializeComponent() OK");
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+        Mooziac.Services.System.UpdateManager.Shared.UiDispatcher = _dispatcherQueue;
     }
 
     public TrayIconManager? TrayIconManager => _trayIconManager;

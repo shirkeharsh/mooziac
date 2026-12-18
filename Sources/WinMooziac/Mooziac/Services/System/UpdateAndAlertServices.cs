@@ -51,6 +51,7 @@ public sealed class UpdateManager
     }
 
     public Func<Task>? RequestGracefulShutdownAsync { get; set; }
+    public Microsoft.UI.Dispatching.DispatcherQueue? UiDispatcher { get; set; }
     public event Action<UpdateStage, string, double>? StatusChanged;
 
     private static string UpdatesDirectory => Path.Combine(SettingsService.DefaultDataDirectory, "updates");
@@ -174,6 +175,17 @@ public sealed class UpdateManager
                 return;
             }
 
+            if (UiDispatcher is not null)
+            {
+                string displayVersion = string.IsNullOrEmpty(asset.TagName) ? "Latest" : asset.TagName;
+                bool accepted = await PromptUpdateAvailableAsync(displayVersion, asset.ReleaseNotes);
+                if (!accepted)
+                {
+                    SetStatus(UpdateStage.Idle, "Update postponed", 0);
+                    return;
+                }
+            }
+
             Directory.CreateDirectory(UpdatesDirectory);
 
             // Reuse staged build if already downloaded and matching digest
@@ -279,6 +291,28 @@ public sealed class UpdateManager
         {
             SetStatus(UpdateStage.Failed, "Could not launch updater script", 0);
         }
+    }
+
+    private Task<bool> PromptUpdateAvailableAsync(string newVersion, string releaseNotes)
+    {
+        var dispatcher = UiDispatcher;
+        if (dispatcher is null) return Task.FromResult(true);
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dispatcher.TryEnqueue(() =>
+        {
+            try
+            {
+                var win = new UpdateAvailableWindow(CurrentVersion, newVersion, releaseNotes);
+                win.DecisionMade += accepted => tcs.TrySetResult(accepted);
+                win.Activate();
+            }
+            catch
+            {
+                tcs.TrySetResult(true);
+            }
+        });
+        return tcs.Task;
     }
 
     private async Task<GitHubExeReleaseAsset?> FetchLatestReleaseAssetAsync(CancellationToken ct = default)

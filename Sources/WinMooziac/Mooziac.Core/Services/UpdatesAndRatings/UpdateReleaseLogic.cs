@@ -7,7 +7,8 @@ public sealed record GitHubExeReleaseAsset(
     string DownloadUrl,
     string? Sha256Hex,
     long SizeBytes,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string ReleaseNotes = "");
 
 /// <summary>
 /// Pure GitHub Release JSON parser &amp; SHA-256 comparison logic for standalone Mooziac.exe self-updates.
@@ -39,6 +40,7 @@ public static class UpdateReleaseLogic
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "") : "";
+            string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
             if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
                 return null;
 
@@ -59,7 +61,7 @@ public static class UpdateReleaseLogic
                     updatedAt = parsed.ToUniversalTime();
                 }
 
-                return new GitHubExeReleaseAsset(tag, url, digest, size, updatedAt);
+                return new GitHubExeReleaseAsset(tag, url, digest, size, updatedAt, body);
             }
 
             return null;
@@ -87,5 +89,47 @@ public static class UpdateReleaseLogic
             return remote.UpdatedAtUtc > currentExeWriteUtc.Value.ToUniversalTime().AddMinutes(3);
 
         return false;
+    }
+
+    public static string FormatCompactReleaseNotes(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "• Performance improvements and bug fixes.";
+
+        var filtered = new List<string>();
+        bool skippingCredits = false;
+
+        foreach (string rawLine in raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        {
+            string line = rawLine.Trim();
+            if (line.StartsWith('#'))
+            {
+                string lower = line.ToLowerInvariant();
+                skippingCredits = lower.Contains("special thanks")
+                    || lower.Contains("contributors")
+                    || lower.Contains("full changelog");
+                continue;
+            }
+            if (skippingCredits) continue;
+            if (string.IsNullOrEmpty(line)
+                || line.StartsWith("---")
+                || line.StartsWith('|')
+                || line.Contains("Minimum System Requirements", StringComparison.Ordinal)
+                || line.Contains("buymeacoffee.com", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal))
+                filtered.Add("• " + line[2..]);
+            else if (line.StartsWith("•", StringComparison.Ordinal))
+                filtered.Add(line);
+            else
+                filtered.Add("• " + line);
+        }
+
+        return filtered.Count > 0
+            ? string.Join(Environment.NewLine, filtered)
+            : "• Performance improvements and bug fixes.";
     }
 }
