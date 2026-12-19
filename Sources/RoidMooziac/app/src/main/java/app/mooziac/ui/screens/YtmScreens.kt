@@ -210,7 +210,7 @@ fun MoodHost(graph: AppGraph) {
                     androidx.compose.material3.TextButton(onClick = { retry++ }) { Text("Try again") }
                 }
                 else -> LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(list) { item ->
+                    items(list, key = { item -> "${item.id}_${item.title}" }) { item ->
                         val cover = if (item is BrowseItem) rememberMoodArtwork(graph.musicExplore, item) else item.thumbnail
                         CollectionSheetRow(item = item, thumbnail = cover) {
                             when (item) {

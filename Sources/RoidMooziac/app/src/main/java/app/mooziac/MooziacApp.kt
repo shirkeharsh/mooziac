@@ -24,6 +24,7 @@ class MooziacApp : Application(), SingletonImageLoader.Factory {
         }
         graph = AppGraph(this)
         sendVersionCheckPing()
+        app.mooziac.core.touch.MooziTouch.restore(this)
     }
 
     private fun sendVersionCheckPing() {

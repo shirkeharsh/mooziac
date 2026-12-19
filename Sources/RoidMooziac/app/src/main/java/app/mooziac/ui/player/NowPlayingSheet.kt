@@ -69,7 +69,6 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -265,6 +264,8 @@ fun NowPlayingSheet(
     var dragOffsetY by if (showLyrics) lyricsOffset else playerOffset
     var settle by remember { mutableStateOf<Job?>(null) }
     var closing by remember { mutableStateOf(false) }
+    // True while the lyrics page is sliding down after it was dismissed.
+    var lyricsClosing by remember { mutableStateOf(false) }
     val collapse by rememberUpdatedState(onCollapse)
     val cdDurationMs = state.durationMs.coerceAtLeast(1L)
     val cdProgress = (state.positionMs.toFloat() / cdDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -386,11 +387,31 @@ fun NowPlayingSheet(
         if (visible) lyricsOffset.floatValue = 0f
         showLyrics = visible
     }
+    // Same spring as the Now Playing drop-down, so the lyrics page glides away instead of fading.
+    fun closeLyrics(speed: Float) {
+        if (closing || lyricsClosing || !showLyrics) return
+        settle?.cancel()
+        playerOffset.floatValue = 0f
+        lyricsClosing = true
+        showLyrics = false
+        settle = scope.launch {
+            try {
+                animate(
+                    initialValue = lyricsOffset.floatValue, targetValue = screenHeightPx, initialVelocity = speed,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = if (lowPower) 480f else 235f,
+                        visibilityThreshold = 0.6f),
+                ) { value, _ -> lyricsOffset.floatValue = value.coerceIn(0f, screenHeightPx) }
+            } finally {
+                lyricsClosing = false
+                lyricsOffset.floatValue = 0f
+            }
+        }
+    }
     fun settleSheet(dismiss: Boolean, speed: Float) {
-        if (closing) return
+        if (closing || lyricsClosing) return
         val action = playerDismissal(dismiss, showLyrics)
         if (action == PlayerDismissal.CLOSE_LYRICS) {
-            setLyricsVisible(false)
+            closeLyrics(speed)
             return
         }
         settle?.cancel()
@@ -417,7 +438,7 @@ fun NowPlayingSheet(
                 var sampleTime = 0L
                 detectVerticalDragGestures(
                     onDragStart = {
-                        if (!closing) settle?.cancel()
+                        if (!closing && !lyricsClosing) settle?.cancel()
                         tracker.resetTracking()
                     },
                     onDragEnd = {
@@ -428,7 +449,7 @@ fun NowPlayingSheet(
                     },
                     onDragCancel = { settleSheet(false, 0f) },
                 ) { change, delta ->
-                    if (!closing) {
+                    if (!closing && !lyricsClosing) {
                         sampleTime = change.uptimeMillis
                         tracker.addPosition(sampleTime, change.position)
                         dragOffsetY = (dragOffsetY + delta).coerceIn(0f, screenHeightPx)
@@ -854,6 +875,10 @@ fun NowPlayingSheet(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                AudioOutputIconButton(
+                                    tint = themeStyle.controlTint.copy(alpha = 0.84f),
+                                    onFallback = { onOpenMenu(PlayerMenu.SOUND) },
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -966,7 +991,7 @@ fun NowPlayingSheet(
                         ) {
                             IconButton(onClick = { haptics.tab(); setLyricsVisible(true) }) {
                                 Icon(
-                                    Icons.Rounded.Lyrics,
+                                    AppleLyricsIcon,
                                     contentDescription = "Lyrics",
                                     tint = themeStyle.controlTint.copy(0.84f),
                                 )
@@ -1041,16 +1066,31 @@ fun NowPlayingSheet(
 
                 // Keep the outgoing lyrics at full height while the player controls return.
                 val page = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 10.dp)
-                AnimatedContent(
-                    targetState = showLyrics,
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) },
-                    label = "playerPage",
-                ) { lyricsVisible ->
-                    if (lyricsVisible) {
+                // Both pages stay composed during a transition: the player fades in under the lyrics
+                // page while it slides down with the same spring as the Now Playing drop-down.
+                val playerAlpha by animateFloatAsState(
+                    targetValue = if (showLyrics) 0f else 1f,
+                    animationSpec = tween(200),
+                    label = "playerPageAlpha",
+                )
+                val lyricsFade by animateFloatAsState(
+                    targetValue = if (showLyrics) 1f else 0f,
+                    animationSpec = tween(200),
+                    label = "lyricsPageAlpha",
+                )
+                Box(Modifier.fillMaxSize()) {
+                    if (playerAlpha > 0f) {
+                        Column(
+                            page.graphicsLayer { alpha = playerAlpha },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            content = playerContent,
+                        )
+                    }
+                    if (showLyrics || lyricsClosing) {
                         // The blurred cover extends past the edges. Clip it to the moving page.
                         Box(Modifier.fillMaxSize().graphicsLayer {
                             translationY = lyricsOffset.floatValue
+                            alpha = if (lyricsClosing) 1f else lyricsFade
                         }.clipToBounds()) {
                             LyricsGlassBackdrop(
                                 painter = coverPainter.takeIf { hasArtwork },
@@ -1058,7 +1098,7 @@ fun NowPlayingSheet(
                                 grayscale = npTheme == NowPlayingTheme.VINTAGE_BW,
                             )
                             Column(page, horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = { haptics.tab(); setLyricsVisible(false) }) {
+                                IconButton(onClick = { haptics.tab(); closeLyrics(0f) }) {
                                     Icon(
                                         Icons.Rounded.ExpandMore,
                                         contentDescription = "Close lyrics",
@@ -1076,8 +1116,6 @@ fun NowPlayingSheet(
                                 )
                             }
                         }
-                    } else {
-                        Column(page, horizontalAlignment = Alignment.CenterHorizontally, content = playerContent)
                     }
                 }
             }
@@ -1475,47 +1513,59 @@ private fun FullArtworkBackdrop(
     landscape: Boolean,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().background(base)) {
-        ArtworkGlass(painter, opacity = 0.45f)
+        ArtworkGlass(painter, opacity = 0.48f)
         val cover = if (landscape) {
             Modifier.fillMaxHeight().fillMaxWidth(0.64f)
         } else {
-            Modifier.fillMaxWidth().height(minOf(maxHeight * 0.80f, maxWidth * 1.32f))
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .height(minOf(maxHeight * 0.70f, maxWidth * 1.15f))
         }
         Box(cover) {
             Image(
                 painter = painter,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithCache {
-                        val edge = Color.White.copy(alpha = 0.60f)
                         val sides = Brush.horizontalGradient(
-                            0f to edge, 0.085f to Color.White, 0.915f to Color.White, 1f to edge,
+                            0f to Color.Transparent,
+                            0.05f to Color.White,
+                            0.95f to Color.White,
+                            1f to Color.Transparent,
                         )
-                        val ends = Brush.verticalGradient(
-                            0f to edge, 0.07f to Color.White, 0.87f to Color.White, 1f to edge,
-                        )
-                        val fade = if (landscape) {
-                            Brush.horizontalGradient(0.50f to Color.White, 0.82f to edge, 1f to Color.Transparent)
+                        val vertical = if (landscape) {
+                            Brush.horizontalGradient(
+                                0.50f to Color.White,
+                                0.80f to Color.White.copy(alpha = 0.45f),
+                                1f to Color.Transparent,
+                            )
                         } else {
-                            Brush.verticalGradient(0.60f to Color.White, 0.80f to edge, 1f to Color.Transparent)
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.08f to Color.White,
+                                0.72f to Color.White,
+                                0.88f to Color.White.copy(alpha = 0.35f),
+                                1f to Color.Transparent,
+                            )
                         }
                         onDrawWithContent {
                             drawContent()
                             drawRect(sides, blendMode = BlendMode.DstIn)
-                            drawRect(ends, blendMode = BlendMode.DstIn)
-                            drawRect(fade, blendMode = BlendMode.DstIn)
+                            drawRect(vertical, blendMode = BlendMode.DstIn)
                         }
                     },
             )
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(0.48f),
-            0.18f to Color.Transparent,
-            (if (landscape) 0.68f else 0.40f) to Color.Transparent,
-            (if (landscape) 0.90f else 0.65f) to base.copy(if (landscape) 0.18f else 0.56f),
-            1f to base.copy(if (landscape) 0.38f else 0.75f),
+            0f to Color.Black.copy(0.16f),
+            0.10f to Color.Transparent,
+            (if (landscape) 0.68f else 0.50f) to Color.Transparent,
+            (if (landscape) 0.90f else 0.74f) to base.copy(if (landscape) 0.20f else 0.44f),
+            1f to base.copy(if (landscape) 0.40f else 0.66f),
         )))
     }
 }
@@ -1575,27 +1625,46 @@ fun PlayerOptionsSheet(
     }
 
     val switchColors = mooziacSwitchColors(tokens)
+    val isDarkSheet = !tokens.isLightSurface
+    val cardGlass = if (isDarkSheet) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.42f)
+    val outerGlassBorder = if (isDarkSheet) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = tokens.dialogSurface,
-        contentColor = LocalMooziacTokens.current.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = Color.Transparent,
+        scrimColor = Color.Black.copy(alpha = 0.22f),
+        contentColor = tokens.textPrimary,
+        dragHandle = null,
+        shape = RoundedCornerShape(28.dp),
     ) {
         BackHandler(enabled = menu != PlayerMenu.OPTIONS) { onOpenMenu(PlayerMenu.OPTIONS) }
         Column(
-            Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.68f)
-                .padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 14.dp)
+                .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.72f)
+                .clip(RoundedCornerShape(28.dp))
+                .background(if (isDarkSheet) Color(0xFF141216).copy(alpha = 0.90f) else Color(0xFFF6F7FA).copy(alpha = 0.92f))
+                .border(0.75.dp, Color.White.copy(alpha = if (isDarkSheet) 0.18f else 0.60f), RoundedCornerShape(28.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 10.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (isDarkSheet) Color.White.copy(alpha = 0.32f) else Color.Black.copy(alpha = 0.22f)),
+            )
             if (menu == PlayerMenu.OPTIONS) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(tokens.glassFill)
-                        .padding(12.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
                         modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))
@@ -1629,10 +1698,17 @@ fun PlayerOptionsSheet(
                     Text(menu.title, fontFamily = AppDisplayFontFamily, fontWeight = FontWeight.Bold, fontSize = 19.sp)
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                thickness = 0.5.dp,
+                color = outerGlassBorder.copy(alpha = 0.4f),
+            )
             val scroll = remember(menu) { androidx.compose.foundation.ScrollState(0) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)
-                .verticalScroll(scroll)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scroll),
+            ) {
                 when (menu) {
                     PlayerMenu.OPTIONS -> {
                         PlayerQuickActions(
@@ -1641,7 +1717,7 @@ fun PlayerOptionsSheet(
                             onQueue = { onOpenMenu(PlayerMenu.QUEUE) },
                             onShuffle = player::toggleShuffle,
                             onRepeat = player::cycleRepeatMode,
-                            onNext = player::skipNext,
+                            onPlaylist = { onOpenMenu(PlayerMenu.PLAYLIST) },
                             onDownload = onDownloadTrack,
                         )
                         SettingsDivider()
@@ -1805,8 +1881,8 @@ internal fun PlayerOptionRow(
     Row(
         modifier = Modifier.fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { haptics.click(); onClick() } else Modifier)
-            .heightIn(min = 50.dp)
-            .padding(horizontal = 14.dp, vertical = 2.dp),
+            .heightIn(min = 42.dp)
+            .padding(horizontal = 10.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

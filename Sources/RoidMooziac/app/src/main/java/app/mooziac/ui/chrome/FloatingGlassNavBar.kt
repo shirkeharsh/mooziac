@@ -172,7 +172,7 @@ private fun LastWaveSlidingNavPill(
 
     val lift by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
         label = "navLensLift",
     )
 
@@ -188,7 +188,7 @@ private fun LastWaveSlidingNavPill(
         }
         settledPosition.animateTo(
             visualIndex(selectedIndex, count, isRtl),
-            spring(dampingRatio = 0.92f, stiffness = 680f),
+            spring(dampingRatio = 0.90f, stiffness = 380f),
         )
     }
 
@@ -206,10 +206,14 @@ private fun LastWaveSlidingNavPill(
         }
     }
 
-    val railTint = if (isDark) Color(0xFF111319).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.36f)
-    val surfaceColor = if (isDark) Color(0xFF0E1015).copy(alpha = 0.62f) else Color(0xFFEFF2F0).copy(alpha = 0.72f)
+    val glassScale = app.mooziac.ui.theme.glassOpacityScale.coerceIn(0.25f, 1.6f)
+    val railTint = if (isDark) Color(0xFF111319).copy(alpha = (0.34f * glassScale).coerceIn(0.08f, 0.78f))
+        else Color.White.copy(alpha = (0.36f * glassScale).coerceIn(0.10f, 0.80f))
+    val surfaceColor = if (isDark) Color(0xFF0E1015).copy(alpha = (0.62f * glassScale).coerceIn(0.18f, 0.90f))
+        else Color(0xFFEFF2F0).copy(alpha = (0.72f * glassScale).coerceIn(0.22f, 0.92f))
     val neutralInk = tokens.textSecondary.copy(alpha = 0.85f)
-    val railState = rememberLiquidState()
+    val pillFill = if (isDark) Color.White.copy(alpha = (0.14f * glassScale).coerceIn(0.06f, 0.30f))
+        else Color.White.copy(alpha = (0.62f * glassScale).coerceIn(0.20f, 0.88f))
     val railHeight = 62.dp
     val pressedScale = railHeight.value / (railHeight.value - 8f)
 
@@ -229,42 +233,7 @@ private fun LastWaveSlidingNavPill(
         val tabPx = with(density) { tabWidth.toPx() }
         val lensPx = with(density) { lensWidth.toPx() }
 
-        // Layer 1: Optical copy recorded into railState (sampled by the floating lens droplet)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .clearAndSetSemantics { }
-                .clip(CircleShape)
-                .captureHeadroom(20.dp)
-                .liquefiable(railState)
-                .background(tokens.canvasBg)
-                .liquid(pageLiquidState) {
-                    shape = RoundedCornerShape(0.dp)
-                    frost = 0.dp
-                    refraction = 0f
-                    curve = 0f
-                    edge = 0f
-                }
-                .padding(20.dp),
-        ) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(surfaceColor, CircleShape)
-                    .frostedNavigationGlass(pageLiquidState, CircleShape, railTint, blurRadius = 1.5.dp),
-            )
-            NavGlyphRow(
-                tabs = tabs,
-                selectedIndex = selectedIndex,
-                neutral = neutralInk,
-                active = tokens.textPrimary,
-                captured = true,
-                onSelect = {},
-                modifier = Modifier.fillMaxSize().padding(4.dp),
-            )
-        }
-
-        // Layer 2: Frosted glass outer rail
+        // Single-pass frosted glass outer rail (no nested railState capture)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -346,14 +315,12 @@ private fun LastWaveSlidingNavPill(
             Box(
                 modifier = Modifier
                     .align(AbsoluteAlignment.TopLeft)
-                    .absoluteOffset {
-                        IntOffset((currentPosition() * tabPx + (tabPx - lensPx) / 2f).roundToInt(), 0)
-                    }
                     .width(lensWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
                         val amount = lift.coerceIn(0f, 1f)
                         val flow = if (pressed) ((currentPosition() - trailingPosition) * 2f).coerceIn(-1f, 1f) else 0f
+                        translationX = currentPosition() * tabPx + (tabPx - lensPx) / 2f
                         scaleX = 1f + amount * (pressedScale - 1f + 0.012f * abs(flow))
                         scaleY = scaleX
                         translationY = (-1.dp.toPx() + touchY * 4.dp.toPx()) * amount
@@ -363,18 +330,8 @@ private fun LastWaveSlidingNavPill(
                         ambientShadowColor = Color.Black.copy(alpha = 0.08f)
                         spotShadowColor = Color.Black.copy(alpha = 0.16f)
                     }
-                    .liquidBubbleHighlight(isDark = isDark) { 0.28f + 0.72f * lift.coerceIn(0f, 1f) }
-                    .liquid(railState) {
-                        val amount = lift.coerceIn(0f, 1f)
-                        shape = CircleShape
-                        frost = 0.dp
-                        refraction = 0.08f + 0.37f * amount
-                        curve = 0.04f + 0.16f * amount
-                        edge = 0.012f + 0.023f * amount
-                        dispersion = 0.14f * amount
-                        saturation = 1.10f
-                        tint = Color.White.copy(alpha = if (isDark) 0.016f else 0.024f)
-                    },
+                    .background(pillFill, CircleShape)
+                    .liquidBubbleHighlight(isDark = isDark) { 0.35f + 0.65f * lift.coerceIn(0f, 1f) },
             )
         }
     }
@@ -393,7 +350,12 @@ private fun NavGlyphRow(
     Row(modifier = modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         tabs.forEachIndexed { idx, tab ->
             val selected = selectedIndex == idx
-            val tint = if (selected) active else neutral
+            val targetTint = if (selected) active else neutral
+            val tint by animateColorAsState(
+                targetValue = targetTint,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+                label = "navTabTint",
+            )
             val selMod = if (captured) {
                 Modifier.clearAndSetSemantics { }
             } else {

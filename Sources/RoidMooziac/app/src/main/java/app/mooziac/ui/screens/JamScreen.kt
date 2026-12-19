@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -80,26 +81,66 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
         ) {
             item("stage") {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Lounge", color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
-                            fontSize = 33.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            "Lounge",
+                            color = tokens.textPrimary,
+                            fontFamily = AppDisplayFontFamily,
+                            fontSize = if (connected) 27.sp else 33.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.7).sp,
+                            maxLines = 1,
+                        )
                         Spacer(Modifier.weight(1f))
                         if (connected) {
-                            Row(Modifier.clip(CircleShape).background(tokens.glassStrongFill)
-                                .clickable(onClickLabel = "Room information") { info = true }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(7.dp).background(Color(0xFF35C87A), CircleShape))
-                                Text(room.code, color = tokens.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Icon(Icons.Rounded.Info, null, Modifier.size(15.dp), tint = tokens.textSecondary)
+                            Row(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(tokens.glassStrongFill)
+                                    .clickable(onClickLabel = "Room information") { info = true }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).background(Color(0xFF35C87A), CircleShape))
+                                Text(
+                                    room.code,
+                                    color = tokens.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Icon(Icons.Rounded.Info, null, Modifier.size(13.dp), tint = tokens.textSecondary)
                             }
-                            IconButton(onClick = { shareLounge(context, room.code) }) {
-                                Icon(Icons.Rounded.Share, "Invite to Lounge", tint = tokens.textPrimary)
+                            IconButton(
+                                onClick = { shareLounge(context, room.code) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.Share, "Invite to Lounge", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { client.disconnect() },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Leave Lounge",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
                         val haptics = app.mooziac.ui.chrome.rememberMooziacHaptics()
-                        IconButton(onClick = { haptics.click(); onOpenSettings() }) {
-                            Icon(Icons.Rounded.Person, "Account and settings", tint = tokens.textPrimary)
+                        IconButton(
+                            onClick = { haptics.click(); onOpenSettings() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 22.dp, avatarSize = 28.dp)
                         }
                     }
                     val showVideo = connected && active && playback.isVideoMode && !playback.isYouTubePlayback &&
@@ -161,8 +202,11 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                 }
                 item("room-controls") {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(tokens.glassFill)) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             val controls = room.canControl && room.currentTrack != null
                             IconButton(onClick = { client.skip(next = false) }, enabled = controls) {
                                 Icon(Icons.Rounded.SkipPrevious, "Previous track")
@@ -174,30 +218,73 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                             IconButton(onClick = graph.player::skipNext, enabled = controls) {
                                 Icon(Icons.Rounded.SkipNext, "Next track")
                             }
-                            TextButton(enabled = room.currentTrack != null, onClick = {
-                                graph.player.switchMode(false)
-                                client.syncNow()
-                                android.widget.Toast.makeText(context, "Syncing with Lounge…", android.widget.Toast.LENGTH_SHORT).show()
-                            }) {
-                                Icon(Icons.Rounded.Sync, null, Modifier.size(19.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Sync")
+                            IconButton(
+                                enabled = room.currentTrack != null,
+                                onClick = {
+                                    graph.player.switchMode(false)
+                                    client.syncNow()
+                                    android.widget.Toast.makeText(context, "Syncing with Lounge…", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Sync, "Sync with Lounge", modifier = Modifier.size(20.dp))
+                            }
+                            if (room.isHost) {
+                                IconButton(
+                                    onClick = {
+                                        val next = !room.queueOnly
+                                        client.setQueueOnly(next)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (next) "Host-only controls ON" else "Everyone can control",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (room.queueOnly) tokens.accent.copy(alpha = 0.2f) else Color.Transparent),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Host-only controls",
+                                        tint = if (room.queueOnly) tokens.accent else tokens.textSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val next = !room.isLocked
+                                        client.setLocked(next)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (next) "Lobby locked" else "Lobby unlocked",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (room.isLocked) tokens.accent.copy(alpha = 0.2f) else Color.Transparent),
+                                ) {
+                                    Icon(
+                                        imageVector = if (room.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = if (room.isLocked) "Unlock lobby" else "Lock lobby",
+                                        tint = if (room.isLocked) tokens.accent else tokens.textSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
-                        if (room.isHost) {
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.Tune, "Host-only controls", "Guests can still add songs to the queue.") {
-                                Switch(room.queueOnly, client::setQueueOnly, colors = app.mooziac.ui.theme.mooziacSwitchColors(tokens))
-                            }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.Lock, "Lock lobby", "Block new listeners from joining.") {
-                                Switch(room.isLocked, client::setLocked, colors = app.mooziac.ui.theme.mooziacSwitchColors(tokens))
-                            }
-                        } else if (room.queueOnly || room.isLocked) {
-                            Text(listOfNotNull(if (room.queueOnly) "Host-only controls" else null,
-                                if (room.isLocked) "Lobby locked" else null).joinToString(" · "),
-                                color = tokens.textSecondary, fontSize = 13.sp,
-                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp))
+                        if (!room.isHost && (room.queueOnly || room.isLocked)) {
+                            Text(
+                                listOfNotNull(
+                                    if (room.queueOnly) "Host-only controls" else null,
+                                    if (room.isLocked) "Lobby locked" else null,
+                                ).joinToString(" · "),
+                                color = tokens.textSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp),
+                            )
                         }
                     }
                 }
@@ -206,21 +293,54 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                         ReactionControls(graph)
                     }
                 }
-                item("listeners") { LoungeSection("Listening together", room.participants.size) }
-                items(room.participants, key = { "listener-${it.clientId}" }) { person ->
-                    Row(Modifier.fillMaxWidth().then(if (animateRows) Modifier.animateItem() else Modifier), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        ListenerAvatar(person)
-                        Text(person.displayName + if (person.clientId == client.localClientId) " (you)" else "",
-                            Modifier.weight(1f), color = tokens.textPrimary, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (person.isHost) {
-                            Text("Host", color = tokens.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-                                modifier = Modifier.background(tokens.accent.copy(0.12f), CircleShape)
-                                    .padding(horizontal = 11.dp, vertical = 5.dp))
-                        } else if (room.isHost) {
-                            TextButton(onClick = { client.kickGuest(person.clientId) }) {
-                                Text("Remove", color = MaterialTheme.colorScheme.error)
+                item("listeners") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LoungeSection("Listening together", room.participants.size)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(room.participants, key = { "listener-${it.clientId}" }) { person ->
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(tokens.glassFill)
+                                        .padding(start = 6.dp, end = if (room.isHost && !person.isHost) 6.dp else 12.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    ListenerAvatar(person)
+                                    Text(
+                                        text = person.displayName + if (person.clientId == client.localClientId) " (you)" else "",
+                                        color = tokens.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (person.isHost) {
+                                        Text(
+                                            text = "Host",
+                                            color = tokens.accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier
+                                                .background(tokens.accent.copy(0.14f), CircleShape)
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    } else if (room.isHost) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove ${person.displayName}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .clickable { client.kickGuest(person.clientId) }
+                                                .padding(2.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

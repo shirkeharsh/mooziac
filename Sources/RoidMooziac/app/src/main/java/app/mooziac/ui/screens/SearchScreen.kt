@@ -480,7 +480,7 @@ internal fun SearchScreen(
                             )
                         }
 
-                        items(APPLE_CATEGORIES.size) { i ->
+                        items(APPLE_CATEGORIES.size, key = { i -> i }) { i ->
                             val cat = APPLE_CATEGORIES[i]
                             val inter = remember { MutableInteractionSource() }
                             val pressed by inter.collectIsPressedAsState()
@@ -542,7 +542,7 @@ internal fun SearchScreen(
                                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                                 )
                             }
-                            items(suggestions) { sug ->
+                            items(suggestions, key = { sug -> sug }) { sug ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

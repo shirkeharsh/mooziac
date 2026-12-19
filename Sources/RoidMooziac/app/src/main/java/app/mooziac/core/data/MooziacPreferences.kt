@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -106,6 +107,18 @@ data class PlaybackPrefs(
     val autoplayEnabled: Boolean = true,
     val backgroundPlaybackEnabled: Boolean = true,
     val crossfadeSec: Int = 0,
+    val gaplessPlayback: Boolean = true,
+    val volumeNormalization: Boolean = false,
+    val pauseOnDisconnect: Boolean = true,
+    val resumeOnBluetooth: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val reducedMotion: Boolean = false,
+    val privateSession: Boolean = false,
+    val offlineMode: Boolean = false,
+    val explicitFilter: Boolean = false,
+    val defaultLaunchTab: String = "BROWSE",
+    val sleepTimerFadeOut: Boolean = true,
+    val sleepTimerEndOfTrack: Boolean = false,
 )
 
 class MooziacPreferences(private val context: Context) {
@@ -132,6 +145,19 @@ class MooziacPreferences(private val context: Context) {
         val DISCORD_SHOW_PAUSED = booleanPreferencesKey("discord_show_paused")
         val VOCAL_REDUCTION = floatPreferencesKey("vocal_reduction")
         val AUTO_UPDATE = booleanPreferencesKey("auto_update_enabled")
+        val CROSSFADE_SEC = intPreferencesKey("crossfade_sec")
+        val GAPLESS_PLAYBACK = booleanPreferencesKey("gapless_playback")
+        val VOLUME_NORMALIZATION = booleanPreferencesKey("volume_normalization")
+        val PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
+        val RESUME_ON_BLUETOOTH = booleanPreferencesKey("resume_on_bluetooth")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val PRIVATE_SESSION = booleanPreferencesKey("private_session")
+        val OFFLINE_MODE = booleanPreferencesKey("offline_mode")
+        val EXPLICIT_FILTER = booleanPreferencesKey("explicit_filter")
+        val DEFAULT_LAUNCH_TAB = stringPreferencesKey("default_launch_tab")
+        val SLEEP_TIMER_FADE_OUT = booleanPreferencesKey("sleep_timer_fade_out")
+        val SLEEP_TIMER_END_OF_TRACK = booleanPreferencesKey("sleep_timer_end_of_track")
     }
 
     private val syncPrefs: SharedPreferences by lazy {
@@ -216,6 +242,19 @@ class MooziacPreferences(private val context: Context) {
             sponsorBlockEnabled = p[Keys.SPONSOR_BLOCK] ?: true,
             autoplayEnabled = p[Keys.AUTOPLAY] ?: true,
             backgroundPlaybackEnabled = bg,
+            crossfadeSec = (p[Keys.CROSSFADE_SEC] ?: 0).coerceIn(0, 12),
+            gaplessPlayback = p[Keys.GAPLESS_PLAYBACK] ?: true,
+            volumeNormalization = p[Keys.VOLUME_NORMALIZATION] ?: false,
+            pauseOnDisconnect = p[Keys.PAUSE_ON_DISCONNECT] ?: true,
+            resumeOnBluetooth = p[Keys.RESUME_ON_BLUETOOTH] ?: false,
+            keepScreenOn = p[Keys.KEEP_SCREEN_ON] ?: false,
+            reducedMotion = p[Keys.REDUCED_MOTION] ?: false,
+            privateSession = p[Keys.PRIVATE_SESSION] ?: false,
+            offlineMode = p[Keys.OFFLINE_MODE] ?: false,
+            explicitFilter = p[Keys.EXPLICIT_FILTER] ?: false,
+            defaultLaunchTab = p[Keys.DEFAULT_LAUNCH_TAB] ?: "BROWSE",
+            sleepTimerFadeOut = p[Keys.SLEEP_TIMER_FADE_OUT] ?: true,
+            sleepTimerEndOfTrack = p[Keys.SLEEP_TIMER_END_OF_TRACK] ?: false,
         )
     }
 
@@ -284,6 +323,58 @@ class MooziacPreferences(private val context: Context) {
 
     suspend fun setAutoplayEnabled(enabled: Boolean) {
         context.mooziacDataStore.edit { it[Keys.AUTOPLAY] = enabled }
+    }
+
+    suspend fun setCrossfadeSec(seconds: Int) {
+        context.mooziacDataStore.edit { it[Keys.CROSSFADE_SEC] = seconds.coerceIn(0, 12) }
+    }
+
+    suspend fun setGaplessPlayback(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.GAPLESS_PLAYBACK] = enabled }
+    }
+
+    suspend fun setVolumeNormalization(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.VOLUME_NORMALIZATION] = enabled }
+    }
+
+    suspend fun setPauseOnDisconnect(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.PAUSE_ON_DISCONNECT] = enabled }
+    }
+
+    suspend fun setResumeOnBluetooth(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.RESUME_ON_BLUETOOTH] = enabled }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setReducedMotion(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setPrivateSession(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.PRIVATE_SESSION] = enabled }
+    }
+
+    suspend fun setOfflineMode(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.OFFLINE_MODE] = enabled }
+    }
+
+    suspend fun setExplicitFilter(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.EXPLICIT_FILTER] = enabled }
+    }
+
+    suspend fun setDefaultLaunchTab(tab: String) {
+        context.mooziacDataStore.edit { it[Keys.DEFAULT_LAUNCH_TAB] = tab }
+    }
+
+    suspend fun setSleepTimerFadeOut(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.SLEEP_TIMER_FADE_OUT] = enabled }
+    }
+
+    suspend fun setSleepTimerEndOfTrack(enabled: Boolean) {
+        context.mooziacDataStore.edit { it[Keys.SLEEP_TIMER_END_OF_TRACK] = enabled }
     }
 
     suspend fun setBackgroundPlayback(enabled: Boolean) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -67,7 +68,7 @@ internal fun PlayerQuickActions(
     onQueue: () -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
-    onNext: () -> Unit,
+    onPlaylist: () -> Unit,
     onDownload: () -> Unit,
 ) {
     val track = state.currentTrack ?: return
@@ -88,7 +89,7 @@ internal fun PlayerQuickActions(
             active = state.isShuffleEnabled, status = if (state.isShuffleEnabled) "On" else "Off")
         QuickAction("Repeat", if (state.repeatMode == MooziacRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
             onRepeat, active = state.repeatMode != MooziacRepeatMode.OFF, status = repeat)
-        QuickAction("Next", Icons.Rounded.SkipNext, onNext, enabled = state.canSkipNext)
+        QuickAction("Playlist", Icons.AutoMirrored.Rounded.PlaylistAdd, onPlaylist)
         QuickAction(
             label = if (saving && download?.transferPercent != null) "${download.transferPercent}%" else action.label,
             icon = if (saved) Icons.Rounded.DownloadDone else Icons.Rounded.Download,

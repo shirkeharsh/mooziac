@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.mooziac.core.playback.EqPresetStore
 import app.mooziac.core.playback.EqSettings
 import app.mooziac.core.playback.LoungeLevel
 import app.mooziac.ui.chrome.rememberMooziacHaptics
@@ -111,6 +113,9 @@ fun EqualizerHost() {
     var enabled by remember { mutableStateOf(EqSettings.enabled) }
     var pre by remember { mutableFloatStateOf(EqSettings.preampDb) }
     var preset by remember { mutableStateOf<String?>(null) }
+    var customPresets by remember { mutableStateOf(EqPresetStore.load(context)) }
+    var showSave by remember { mutableStateOf(false) }
+    var deletePreset by remember { mutableStateOf<String?>(null) }
 
     val meter = remember { LoungeLevel() }
     DisposableEffect(Unit) {
@@ -232,6 +237,53 @@ fun EqualizerHost() {
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, tokens.accent, CircleShape)
+                            .clickable { haptics.click(); showSave = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "+ Save current",
+                            color = tokens.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    // The user's own saved presets. Tap to apply, long-press to delete.
+                    customPresets.forEach { saved ->
+                        val selected = preset == saved.name
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) tokens.accent else tokens.fieldFill)
+                                .border(
+                                    width = if (selected) 1.dp else 0.6.dp,
+                                    color = if (selected) tokens.accent else tokens.glassBorder,
+                                    shape = CircleShape,
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        haptics.tab()
+                                        preset = saved.name
+                                        for (i in 0 until EqSettings.BANDS) gains[i] = saved.gains[i]
+                                        pre = saved.preampDb
+                                        enabled = true
+                                        commit()
+                                    },
+                                    onLongClick = { haptics.click(); deletePreset = saved.name },
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = saved.name,
+                                color = if (selected) tokens.onAccent else tokens.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
                     PRESETS.forEach { (name, values) ->
                         val selected = preset == name
                         Box(
@@ -263,6 +315,69 @@ fun EqualizerHost() {
                         }
                     }
                 }
+                if (customPresets.isNotEmpty()) {
+                    Text(
+                        text = "Long-press a saved preset to delete it",
+                        color = tokens.textTertiary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+
+            if (showSave) {
+                var name by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { showSave = false },
+                    containerColor = tokens.dialogSurface,
+                    titleContentColor = tokens.textPrimary,
+                    textContentColor = tokens.textPrimary,
+                    title = { Text("Save preset") },
+                    text = {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it.take(24) },
+                            singleLine = true,
+                            label = { Text("Preset name") },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = name.isNotBlank(),
+                            onClick = {
+                                val clean = name.trim()
+                                if (PRESETS.keys.any { it.equals(clean, ignoreCase = true) }) {
+                                    android.widget.Toast.makeText(
+                                        context, "That name is used by a built-in preset", android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    customPresets = EqPresetStore.save(context, clean, gains.toList(), pre)
+                                    preset = clean
+                                    showSave = false
+                                }
+                            },
+                        ) { Text("Save") }
+                    },
+                    dismissButton = { TextButton(onClick = { showSave = false }) { Text("Cancel") } },
+                )
+            }
+
+            deletePreset?.let { target ->
+                AlertDialog(
+                    onDismissRequest = { deletePreset = null },
+                    containerColor = tokens.dialogSurface,
+                    titleContentColor = tokens.textPrimary,
+                    textContentColor = tokens.textPrimary,
+                    title = { Text("Delete preset $target?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            customPresets = EqPresetStore.delete(context, target)
+                            if (preset == target) preset = null
+                            deletePreset = null
+                        }) { Text("Delete") }
+                    },
+                    dismissButton = { TextButton(onClick = { deletePreset = null }) { Text("Cancel") } },
+                )
             }
 
             // Interactive Lounge-style 10-band EQ field: drag anywhere to sculpt the curve

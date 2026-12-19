@@ -328,7 +328,7 @@ internal fun BrowseScreen(
                     .clickable { haptics.click(); onOpenSettings() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Person, "Account and settings", tint = tokens.textPrimary, modifier = Modifier.size(21.dp))
+                app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 21.dp, avatarSize = 32.dp)
             }
         }
         LazyColumn(

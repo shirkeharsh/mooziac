@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
             val playerState by graph.player.displayState.collectAsState()
             val inPipMode by isInPip.collectAsState()
             val lowPower by graph.prefs.lowPower.collectAsState()
+            val reduceMotion = lowPower || playbackPrefs.reducedMotion
             val jamCodePrompt by pendingJamCode.collectAsState()
             val bgBackdrop = rememberLayerBackdrop()
             val chromeBackdrop = rememberLayerBackdrop()
@@ -157,7 +158,11 @@ class MainActivity : ComponentActivity() {
 
             val mainTabs = MooziacTab.entries
             val initialTab = remember {
-                mainTabs.firstOrNull { it.name == graph.prefs.lastTabName() } ?: MooziacTab.BROWSE
+                val prefTab = kotlinx.coroutines.runBlocking {
+                    graph.prefs.playbackFlow.first().defaultLaunchTab
+                }
+                val targetName = if (prefTab == "LAST") graph.prefs.lastTabName() else prefTab
+                mainTabs.firstOrNull { it.name == targetName } ?: MooziacTab.BROWSE
             }
             var selectedTab by remember { mutableStateOf(initialTab) }
             var previousMainTab by remember {
@@ -169,6 +174,13 @@ class MainActivity : ComponentActivity() {
             var searchPlaylist by remember { mutableStateOf<Long?>(null) }
             var playerMenu by remember(youtubeMode, playerState.isYouTubePlayback, playerState.currentTrack != null) { mutableStateOf<PlayerMenu?>(null) }
             var nowPlayingExpanded by remember { mutableStateOf(false) }
+            LaunchedEffect(playbackPrefs.keepScreenOn, nowPlayingExpanded) {
+                if (playbackPrefs.keepScreenOn && nowPlayingExpanded) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
 
             val launchRoom by graph.openVideoRoom.collectAsState()
             LaunchedEffect(launchRoom) {
@@ -201,7 +213,10 @@ class MainActivity : ComponentActivity() {
                 if (abs(pagerState.currentPage - idx) > 1) {
                     pagerState.scrollToPage(idx)
                 } else if (pagerState.currentPage != idx || pagerState.currentPageOffsetFraction != 0f) {
-                    pagerState.animateScrollToPage(idx)
+                    pagerState.animateScrollToPage(
+                        page = idx,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+                    )
                 }
             }
 
@@ -264,7 +279,7 @@ class MainActivity : ComponentActivity() {
             MooziacTheme(
                 settings = themeSettings,
                 fonts = graph.fonts,
-                lowPower = lowPower,
+                lowPower = reduceMotion,
                 ambientColors = playerState.meshColors,
                 backdrop = bgBackdrop,
                 liquidState = pageLiquidState,
@@ -354,20 +369,11 @@ class MainActivity : ComponentActivity() {
                                 },
                             )
                         } else {
-                            // Preload adjacent screens for bottom bar navigation.
-                            var preloadTabs by remember { mutableStateOf(false) }
-                            LaunchedEffect(pagerState, lowPower) {
-                                preloadTabs = false
-                                if (!lowPower) {
-                                    kotlinx.coroutines.delay(180)
-                                    snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-                                    preloadTabs = true
-                                }
-                            }
+                            // Keep adjacent screens warm for instant bottom bar navigation (unless low power).
                             HorizontalPager(
                                 state = pagerState,
                                 userScrollEnabled = false,
-                                beyondViewportPageCount = if (preloadTabs) 1 else 0,
+                                beyondViewportPageCount = if (lowPower) 0 else 1,
                                 modifier = Modifier.fillMaxSize(),
                             ) { page ->
                                 when (mainTabs[page]) {

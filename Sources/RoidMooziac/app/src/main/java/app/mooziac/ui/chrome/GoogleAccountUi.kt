@@ -17,12 +17,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,5 +164,33 @@ fun YouTubeModeCapsule(
                 modifier = Modifier.semantics { contentDescription = "Switch to YouTube" },
             )
         }
+    }
+}
+
+@Composable
+fun AccountAvatarIcon(
+    graph: AppGraph,
+    tint: Color,
+    iconSize: androidx.compose.ui.unit.Dp = 21.dp,
+    avatarSize: androidx.compose.ui.unit.Dp = 30.dp,
+) {
+    val syncState by graph.accountSync.state.collectAsState()
+    val avatar = syncState.accountAvatarUrl?.takeIf { syncState.signedIn && it.isNotBlank() }
+    if (avatar != null) {
+        coil3.compose.AsyncImage(
+            model = avatar,
+            contentDescription = "Account and settings",
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier
+                .size(avatarSize)
+                .clip(CircleShape),
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Person,
+            contentDescription = "Account and settings",
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }

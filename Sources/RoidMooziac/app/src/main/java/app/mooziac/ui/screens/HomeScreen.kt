@@ -144,9 +144,17 @@ internal fun homeHeading(time: LocalDateTime): HomeHeading {
 }
 
 @Composable
-private fun HomeTitle(modifier: Modifier) {
+private fun HomeTitle(
+    playback: app.mooziac.core.playback.PlayerUiState,
+    media: app.mooziac.core.data.MediaOptions,
+    onExpandPlayer: () -> Unit,
+    modifier: Modifier,
+) {
     var heading by remember { mutableStateOf(homeHeading(LocalDateTime.now())) }
-    LaunchedEffect(Unit) {
+    val track = playback.currentTrack
+    val showLive = track != null
+    LaunchedEffect(showLive) {
+        if (showLive) return@LaunchedEffect
         while (true) {
             val now = LocalDateTime.now()
             heading = homeHeading(now)
@@ -155,53 +163,162 @@ private fun HomeTitle(modifier: Modifier) {
     }
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
+    val tokens = LocalMooziacTokens.current
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Crossfade(heading, Modifier.weight(1f), label = "Home title") { item ->
-            Text(
-                text = item.title,
-                color = LocalMooziacTokens.current.textPrimary,
-                fontFamily = AppDisplayFontFamily,
-                autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 30.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.6).sp,
-            )
-        }
-        IconButton(
-            onClick = {
-                runCatching { uriHandler.openUri(CoffeeUrl) }.onFailure {
-                    android.widget.Toast.makeText(context, "Couldn’t open the link", android.widget.Toast.LENGTH_SHORT).show()
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(app.mooziac.R.drawable.mooziac_header_logo),
+            contentDescription = "Mooziac",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp)),
+        )
+        Crossfade(
+            targetState = showLive,
+            modifier = Modifier.weight(1f),
+            label = "Home header state",
+        ) { hasTrack ->
+            if (hasTrack && track != null) {
+                val statusText = when {
+                    playback.isLoading -> "Loading…"
+                    playback.isPlaying -> "Now Playing"
+                    else -> "Paused"
                 }
-            },
-            modifier = Modifier.size(34.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LocalCafe,
-                contentDescription = "Buy me a coffee",
-                tint = LocalMooziacTokens.current.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        IconButton(
-            onClick = {
-                runCatching { uriHandler.openUri(ProjectUrl) }.onFailure {
-                    android.widget.Toast.makeText(context, "Couldn’t open the link", android.widget.Toast.LENGTH_SHORT).show()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onExpandPlayer() }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = statusText,
+                            color = tokens.accent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = track.title + if (track.artist.isNotBlank()) " · ${track.artist}" else "",
+                            color = tokens.textPrimary,
+                            fontFamily = AppDisplayFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            },
-            modifier = Modifier.size(34.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Star,
-                contentDescription = "Star on GitHub",
-                tint = LocalMooziacTokens.current.textSecondary,
-                modifier = Modifier.size(18.dp),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = heading.title,
+                        color = tokens.textPrimary,
+                        fontFamily = AppDisplayFontFamily,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = 24.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri(CoffeeUrl) }.onFailure {
+                                android.widget.Toast.makeText(context, "Couldn’t open the link", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        MinimalMugIcon(tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri(ProjectUrl) }.onFailure {
+                                android.widget.Toast.makeText(context, "Couldn’t open the link", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Star on GitHub",
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinimalMugIcon(tint: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.11f
+        // Cup body (no saucer line underneath)
+        val cupLeft = w * 0.18f
+        val cupTop = h * 0.24f
+        val cupWidth = w * 0.50f
+        val cupHeight = h * 0.56f
+        val cupPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(cupLeft, cupTop)
+            lineTo(cupLeft, cupTop + cupHeight * 0.68f)
+            quadraticTo(cupLeft, cupTop + cupHeight, cupLeft + cupWidth * 0.34f, cupTop + cupHeight)
+            lineTo(cupLeft + cupWidth * 0.66f, cupTop + cupHeight)
+            quadraticTo(cupLeft + cupWidth, cupTop + cupHeight, cupLeft + cupWidth, cupTop + cupHeight * 0.68f)
+            lineTo(cupLeft + cupWidth, cupTop)
+            close()
+        }
+        drawPath(
+            path = cupPath,
+            color = tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+            ),
+        )
+        // Handle
+        val handlePath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(cupLeft + cupWidth, cupTop + cupHeight * 0.18f)
+            lineTo(cupLeft + cupWidth + w * 0.12f, cupTop + cupHeight * 0.18f)
+            quadraticTo(
+                cupLeft + cupWidth + w * 0.19f,
+                cupTop + cupHeight * 0.18f,
+                cupLeft + cupWidth + w * 0.19f,
+                cupTop + cupHeight * 0.38f,
+            )
+            quadraticTo(
+                cupLeft + cupWidth + w * 0.19f,
+                cupTop + cupHeight * 0.58f,
+                cupLeft + cupWidth,
+                cupTop + cupHeight * 0.58f,
             )
         }
+        drawPath(
+            path = handlePath,
+            color = tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+            ),
+        )
     }
 }
 
@@ -259,7 +376,7 @@ internal fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(top = top + margin, bottom = 156.dp - margin - spacing * gaps),
             verticalArrangement = Arrangement.spacedBy(gap + spacing)) {
             val actions: @Composable () -> Unit = {
-                if (!hasYouTube) {
+                if (!hasYouTube && media.showHeaderYouTube) {
                     HomeAction(onOpenYouTube) {
                         YouTubePlayLogo(22, 16, Modifier.semantics { contentDescription = "Open YouTube" })
                     }
@@ -273,7 +390,7 @@ internal fun HomeScreen(
                     },
                 ) {
                     HomeAction(onOpenSettings) {
-                        Icon(Icons.Rounded.Person, "Account and settings", tint = tokens.textPrimary, modifier = Modifier.size(22.dp))
+                        app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 22.dp, avatarSize = 32.dp)
                     }
                 }
             }
@@ -281,7 +398,7 @@ internal fun HomeScreen(
                 Row(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    HomeTitle(Modifier.weight(1f))
+                    HomeTitle(playback = playback, media = media, onExpandPlayer = onExpandPlayer, modifier = Modifier.weight(1f))
                     actions()
                 }
             }
@@ -291,7 +408,7 @@ internal fun HomeScreen(
                 }
                 val tile = layout.tile(index)
                 SpaceSlot(tile, anchor, interactive, pages[index], { pages[index] = it }) { source, visible ->
-                    val autoplay = visible && tile.autoplay.enabled(network.wifi, media.dataSaver, lowPower)
+                    val autoplay = visible && media.homeAutoplay && tile.autoplay.enabled(network.wifi, media.dataSaver, lowPower)
                     val quality = media.thumbnailFor(network, lowPower)
                     val height = media.homeVideo.targetHeight(network.metered, network.downstreamKbps, media.dataSaver, lowPower)
                     when (source.kind) {

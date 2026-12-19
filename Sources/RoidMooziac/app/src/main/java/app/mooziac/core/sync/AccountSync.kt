@@ -29,6 +29,8 @@ data class SyncState(
     val running: Boolean = false,
     val queued: Boolean = false,
     val revision: Int = 0,
+    val accountName: String? = null,
+    val accountAvatarUrl: String? = null,
 )
 
 internal fun ratingGroup(track: MooziacTrack, video: Boolean, sync: SyncState): SyncGroup? {
@@ -55,6 +57,8 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         groups = SyncGroup.entries.filter { store.getBoolean(it.name, true) }.toSet(),
         lastSuccess = session?.let { store.getLong("success/$it", 0L) } ?: 0L,
         message = session?.let { store.getString("message/$it", "") }.orEmpty(),
+        accountName = session?.let { store.getString("account_name/$it", null) },
+        accountAvatarUrl = session?.let { store.getString("account_avatar/$it", null) },
     ))
     val state = current.asStateFlow()
 
@@ -130,7 +134,13 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         if (old != null) {
             work.cancelAllWorkByTag(old)
             scope.launch { lock.withLock { cache.clear(old) } }
-            store.edit().remove("attempt/$old").remove("success/$old").remove("message/$old").apply()
+            store.edit()
+                .remove("attempt/$old")
+                .remove("success/$old")
+                .remove("message/$old")
+                .remove("account_name/$old")
+                .remove("account_avatar/$old")
+                .apply()
         }
         YouTube.cookie = cookie
         YouTube.visitorData = null
@@ -138,7 +148,7 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         prefs.googleCookie = cookie
         session = prefs.loginSession
         current.update { it.copy(signedIn = session != null, lastSuccess = 0, running = false, queued = false,
-            message = "", revision = it.revision + 1) }
+            message = "", revision = it.revision + 1, accountName = null, accountAvatarUrl = null) }
         schedule()
     }
 
@@ -253,8 +263,17 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         var verified = false
         current.update { it.copy(running = true, queued = false, message = "Checking account…") }
         try {
-            YouTube.accountInfo().getOrThrow()
+            val info = YouTube.accountInfo().getOrThrow()
             verified = true
+            if (valid()) {
+                val avatar = info.thumbnailUrl?.takeIf { it.isNotBlank() }
+                val name = info.name.takeIf { it.isNotBlank() }
+                store.edit().apply {
+                    if (name != null) putString("account_name/$id", name)
+                    if (avatar != null) putString("account_avatar/$id", avatar)
+                }.apply()
+                current.update { it.copy(accountName = name ?: it.accountName, accountAvatarUrl = avatar ?: it.accountAvatarUrl) }
+            }
             suspend fun sync(group: SyncGroup, playlist: String? = null) {
                 currentCoroutineContext().ensureActive()
                 if (!valid() || group !in state.value.groups) return

@@ -183,22 +183,25 @@ internal fun PlayPauseButton(
     val label = if (playing) "Pause" else "Play"
     TransportButton(label, enabled, onClick, modifier.semantics { if (loading) stateDescription = "Loading" }) {
         Box(contentAlignment = Alignment.Center) {
-            if (loading) LoadingRing(tint, iconSize)
-            val path = remember { Path() }
-            Canvas(Modifier.size(iconSize).buttonMotion(style, true) { progress.value }) {
-                val t = when (style) {
-                    ButtonAnimation.SLIDE, ButtonAnimation.FLIP -> if (progress.value < 0.5f) 0f else 1f
-                    else -> progress.value
+            if (loading) {
+                LoadingRing(tint, iconSize)
+            } else {
+                val path = remember { Path() }
+                Canvas(Modifier.size(iconSize).buttonMotion(style, true) { progress.value }) {
+                    val t = when (style) {
+                        ButtonAnimation.SLIDE, ButtonAnimation.FLIP -> if (progress.value < 0.5f) 0f else 1f
+                        else -> progress.value
+                    }
+                    path.rewind()
+                    // Both halves meet on the triangle's center seam and open into two bars.
+                    val seamY = lerp(7.25f, 4f, t)
+                    val rounding = 1.45f * t
+                    path.bar(lerp(6f, 5f, t), lerp(13f, 10f, t), lerp(3.4f, 4f, t), seamY,
+                        lerp(2.5f, 1.45f, t), rounding)
+                    path.bar(lerp(13f, 14f, t), lerp(20f, 19f, t), seamY, lerp(11.1f, 4f, t),
+                        rounding, lerp(1.8f, 1.45f, t))
+                    scale(size.minDimension / 24f, pivot = Offset.Zero) { drawPath(path, tint) }
                 }
-                path.rewind()
-                // Both halves meet on the triangle's center seam and open into two bars.
-                val seamY = lerp(7.25f, 4f, t)
-                val rounding = 1.45f * t
-                path.bar(lerp(6f, 5f, t), lerp(13f, 10f, t), lerp(3.4f, 4f, t), seamY,
-                    lerp(2.5f, 1.45f, t), rounding)
-                path.bar(lerp(13f, 14f, t), lerp(20f, 19f, t), seamY, lerp(11.1f, 4f, t),
-                    rounding, lerp(1.8f, 1.45f, t))
-                scale(size.minDimension / 24f, pivot = Offset.Zero) { drawPath(path, tint) }
             }
         }
     }

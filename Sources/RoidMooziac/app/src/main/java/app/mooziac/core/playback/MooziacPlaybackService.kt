@@ -45,6 +45,7 @@ class MooziacPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    @Volatile private var resumeOnBtEnabled: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -189,11 +190,58 @@ class MooziacPlaybackService : MediaSessionService() {
                 }
             }
         })
+        serviceScope.launch {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            val wm = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            val wakeLock = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Mooziac::PlaybackWakeLock")?.apply {
+                setReferenceCounted(false)
+            }
+            @Suppress("DEPRECATION")
+            val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val wifiLock = wm?.createWifiLock(wifiMode, "Mooziac::WifiLock")?.apply {
+                setReferenceCounted(false)
+            }
+            try {
+                graph.player.state.collect { st ->
+                    val needLock = st.isPlaying || st.isLoading || st.isBuffering
+                    if (needLock) {
+                        if (wakeLock?.isHeld == false) wakeLock.acquire(15 * 60 * 1000L)
+                        if (wifiLock?.isHeld == false) wifiLock.acquire()
+                    } else {
+                        if (wakeLock?.isHeld == true) wakeLock.release()
+                        if (wifiLock?.isHeld == true) wifiLock.release()
+                    }
+                }
+            } finally {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+                if (wifiLock?.isHeld == true) wifiLock.release()
+            }
+        }
         // The fallback picker requests a media output for this player only.
         serviceScope.launch {
             val audio = getSystemService(AudioManager::class.java) ?: return@launch
             val preference = graph.player.preferredOutput
             val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                    if (!resumeOnBtEnabled) return
+                    val hasHeadset = added.any { d ->
+                        d.isSink && (
+                            d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                d.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                                d.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                            )
+                    }
+                    if (hasHeadset && !exoPlayer.isPlaying && exoPlayer.currentMediaItem != null) {
+                        exoPlayer.play()
+                    }
+                }
+
                 override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
                     if (removed.any { it.id == preference.value?.id }) preference.value = null
                 }
@@ -221,6 +269,9 @@ class MooziacPlaybackService : MediaSessionService() {
         serviceScope.launch {
             graph.prefs.playbackFlow.collect { prefs ->
                 exoPlayer.skipSilenceEnabled = prefs.skipSilence
+                exoPlayer.setHandleAudioBecomingNoisy(prefs.pauseOnDisconnect)
+                exoPlayer.pauseAtEndOfMediaItems = !prefs.gaplessPlayback
+                resumeOnBtEnabled = prefs.resumeOnBluetooth
             }
         }
         // The session player only holds the current item; Mooziac owns the real queue in AppGraph.

@@ -81,6 +81,9 @@ object GlassRecipe {
     const val PRESS_BLUR_DP = 2f
 }
 
+/** Default transparent Liquid Glass opacity multiplier. */
+var glassOpacityScale by mutableStateOf(0.55f)
+
 @Composable
 fun isDeviceGlassCapable(): Boolean {
     if (LocalLowPower.current) return false

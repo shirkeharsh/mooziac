@@ -155,7 +155,6 @@ fun KaraokeLyricsStage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .alpha(alpha)
-                                .then(if (!lowPower && !isActive && style == LyricsStyle.KARAOKE) Modifier.blur(1.8.dp) else Modifier)
                                 .clickable { onSeekTo(line.startMs) },
                         )
                     }

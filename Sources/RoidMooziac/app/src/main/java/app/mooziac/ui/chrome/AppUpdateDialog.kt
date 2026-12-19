@@ -7,13 +7,22 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,7 +84,6 @@ fun AppUpdateDialog(graph: AppGraph) {
 
     when (val state = updateState) {
         is UpdateState.Available -> if (state.showDialog) {
-            val formattedNotes = remember(state.release.notes) { formatCompactReleaseNotes(state.release.notes) }
             AlertDialog(
                 onDismissRequest = { graph.updater.dismissDialog() },
                 containerColor = tokens.dialogSurface,
@@ -83,21 +91,10 @@ fun AppUpdateDialog(graph: AppGraph) {
                 textContentColor = tokens.textSecondary,
                 title = { Text("New Update Available (${state.release.versionName})") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "You are currently running Mooziac ${BuildConfig.VERSION_NAME}.\n\nHighlights:",
-                            color = tokens.textPrimary,
-                            fontSize = 13.5.sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(formattedNotes, fontSize = 13.sp, lineHeight = 19.sp)
-                        }
-                    }
+                    UpdateNotesBody(
+                        subtitle = "You are currently running Mooziac ${BuildConfig.VERSION_NAME}.",
+                        rawNotes = state.release.notes,
+                    )
                 },
                 confirmButton = {
                     TextButton(onClick = { graph.updater.startDownload(state.release, showDialog = true) }) {
@@ -117,7 +114,6 @@ fun AppUpdateDialog(graph: AppGraph) {
         }
 
         is UpdateState.ReadyToInstall -> if (state.showDialog) {
-            val formattedNotes = remember(state.release.notes) { formatCompactReleaseNotes(state.release.notes) }
             AlertDialog(
                 onDismissRequest = { graph.updater.dismissDialog() },
                 containerColor = tokens.dialogSurface,
@@ -125,21 +121,10 @@ fun AppUpdateDialog(graph: AppGraph) {
                 textContentColor = tokens.textSecondary,
                 title = { Text("Update Ready (${state.release.versionName})") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Mooziac ${state.release.versionName} has finished downloading.\n\nHighlights:",
-                            color = tokens.textPrimary,
-                            fontSize = 13.5.sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(formattedNotes, fontSize = 13.sp, lineHeight = 19.sp)
-                        }
-                    }
+                    UpdateNotesBody(
+                        subtitle = "Mooziac ${state.release.versionName} has finished downloading.",
+                        rawNotes = state.release.notes,
+                    )
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -176,18 +161,92 @@ fun AppUpdateDialog(graph: AppGraph) {
     }
 }
 
-private fun formatCompactReleaseNotes(raw: String): String {
-    if (raw.isBlank()) return "• Performance improvements and bug fixes."
-    val filteredLines = mutableListOf<String>()
+private sealed interface ChangelogLine {
+    data class Header(val title: String) : ChangelogLine
+    data class Bullet(val text: String) : ChangelogLine
+}
+
+@Composable
+private fun UpdateNotesBody(subtitle: String, rawNotes: String) {
+    val tokens = LocalMooziacTokens.current
+    val items = remember(rawNotes) { parseChangelogLines(rawNotes) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(subtitle, color = tokens.textPrimary, fontSize = 13.5.sp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(tokens.glassFill)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items.forEach { entry ->
+                when (entry) {
+                    is ChangelogLine.Header -> Text(
+                        text = entry.title,
+                        color = tokens.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                    )
+                    is ChangelogLine.Bullet -> Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("•", color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = formatBoldSegments(entry.text, tokens.textPrimary),
+                            color = tokens.textSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatBoldSegments(text: String, boldColor: androidx.compose.ui.graphics.Color) = buildAnnotatedString {
+    var rest = text
+    while (true) {
+        val start = rest.indexOf("**")
+        if (start < 0) {
+            append(rest)
+            break
+        }
+        val end = rest.indexOf("**", start + 2)
+        if (end < 0) {
+            append(rest)
+            break
+        }
+        append(rest.substring(0, start))
+        withStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.SemiBold)) {
+            append(rest.substring(start + 2, end))
+        }
+        rest = rest.substring(end + 2)
+    }
+}
+
+private fun parseChangelogLines(raw: String): List<ChangelogLine> {
+    if (raw.isBlank()) return listOf(ChangelogLine.Bullet("Performance improvements and bug fixes."))
+    val out = mutableListOf<ChangelogLine>()
     var skippingCreditsSection = false
 
     for (rawLine in raw.lines()) {
         val line = rawLine.trim()
         if (line.startsWith("#")) {
-            val lower = line.lowercase()
+            val heading = line.trimStart('#').trim()
+            val lower = heading.lowercase()
             skippingCreditsSection = "special thanks" in lower ||
                 "contributors" in lower ||
                 "full changelog" in lower
+            if (!skippingCreditsSection && heading.isNotEmpty()) {
+                out += ChangelogLine.Header(heading)
+            }
             continue
         }
         if (skippingCreditsSection) continue
@@ -196,20 +255,18 @@ private fun formatCompactReleaseNotes(raw: String): String {
             line.startsWith("|") ||
             "Minimum System Requirements" in line ||
             "buymeacoffee.com" in line.lowercase() ||
+            "full changelog" in line.lowercase() ||
             line.lowercase().startsWith("versioncode:")
         ) {
             continue
         }
-        filteredLines += line
-    }
-
-    if (filteredLines.isEmpty()) return "• Performance improvements and bug fixes."
-    return filteredLines.joinToString("\n") { line ->
-        when {
-            line.startsWith("- ") -> "• ${line.drop(2)}"
-            line.startsWith("* ") -> "• ${line.drop(2)}"
-            line.startsWith("•") -> line
-            else -> "• $line"
+        val clean = when {
+            line.startsWith("- ") -> line.drop(2)
+            line.startsWith("* ") -> line.drop(2)
+            line.startsWith("•") -> line.drop(1).trimStart()
+            else -> line
         }
+        if (clean.isNotEmpty()) out += ChangelogLine.Bullet(clean)
     }
+    return out.ifEmpty { listOf(ChangelogLine.Bullet("Performance improvements and bug fixes.")) }
 }

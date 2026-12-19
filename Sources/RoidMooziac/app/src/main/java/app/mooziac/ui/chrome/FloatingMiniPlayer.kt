@@ -131,6 +131,7 @@ internal fun FloatingMiniPlayer(
 ) {
     val track = state.currentTrack ?: return
     val move by rememberUpdatedState(onMove)
+    val expand by rememberUpdatedState(onExpand)
     var pull by remember(track.id) { mutableFloatStateOf(0f) }
     val stretch by animateFloatAsState(
         targetValue = pull.coerceIn(0f, 1f),
@@ -147,7 +148,9 @@ internal fun FloatingMiniPlayer(
                 onDragEnd = {
                     pull = 0f
                     if (abs(distance.y) > abs(distance.x)) {
-                        if (canDock && distance.y >= size.height * 0.5f) move()
+                        // Swipe up opens Now Playing with the same spring as a tap.
+                        if (distance.y <= -size.height * 0.35f) expand()
+                        else if (canDock && distance.y >= size.height * 0.5f) move()
                     } else if (distance.x < -90f) {
                         player.skipNext()
                     } else if (distance.x > 90f) {

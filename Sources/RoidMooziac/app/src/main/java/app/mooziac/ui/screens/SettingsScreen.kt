@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -185,6 +187,8 @@ internal fun SettingsScreen(
     var showFontPicker by rememberSaveable { mutableStateOf(false) }
     var showAppThemePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+    var showCrossfadePicker by remember { mutableStateOf(false) }
+    var showLaunchTabPicker by remember { mutableStateOf(false) }
 
     val switchColors = mooziacSwitchColors(tokens)
 
@@ -294,19 +298,103 @@ internal fun SettingsScreen(
             if (section == null && query.isBlank()) item { SettingsFooter() }
             if (section == SettingsPage.ACCOUNT) item {
                 SettingsSection(title = "Account") {
-                    SettingsRow(
-                        icon = Icons.Rounded.AccountCircle,
-                        title = "Google / YouTube Music",
-                        subtitle = if (isGoogleSignedIn) "Signed in" else if (sync.auto) "Sign in to sync your library and recent history" else "Plays without login",
-                        trailing = {
-                            if (!isGoogleSignedIn) {
-                                SettingsTextAction("Sign In", tokens.accent) { showGoogleSignIn = true }
-                            } else {
-                                SettingsTextAction("Sign Out", SettingsDestructive) {
-                                    graph.changeAccount(null)
-                                    CookieManager.getInstance().removeAllCookies(null)
-                                }
+                    if (isGoogleSignedIn && !sync.accountAvatarUrl.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AsyncImage(
+                                model = sync.accountAvatarUrl,
+                                contentDescription = "Account profile picture",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.fieldFill),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = sync.accountName?.takeIf { it.isNotBlank() } ?: "Google / YouTube Music",
+                                    color = tokens.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Signed in",
+                                    color = tokens.textSecondary,
+                                    fontSize = 12.5.sp,
+                                )
                             }
+                            SettingsTextAction("Sign Out", SettingsDestructive) {
+                                graph.changeAccount(null)
+                                CookieManager.getInstance().removeAllCookies(null)
+                            }
+                        }
+                    } else {
+                        SettingsRow(
+                            icon = Icons.Rounded.AccountCircle,
+                            title = "Google / YouTube Music",
+                            subtitle = if (isGoogleSignedIn) (sync.accountName?.takeIf { it.isNotBlank() } ?: "Signed in") else if (sync.auto) "Sign in to sync your library and recent history" else "Plays without login",
+                            trailing = {
+                                if (!isGoogleSignedIn) {
+                                    SettingsTextAction("Sign In", tokens.accent) { showGoogleSignIn = true }
+                                } else {
+                                    SettingsTextAction("Sign Out", SettingsDestructive) {
+                                        graph.changeAccount(null)
+                                        CookieManager.getInstance().removeAllCookies(null)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (section == SettingsPage.PRIVACY) item {
+                val tabLabel = when (playbackPrefs.defaultLaunchTab) {
+                    "LAST" -> "Last opened"
+                    "HOME" -> "Home"
+                    "SEARCH" -> "Search"
+                    "LIBRARY" -> "Library"
+                    else -> "For You"
+                }
+                SettingsSection(title = "Library & Privacy") {
+                    SettingsRow(
+                        icon = Icons.Rounded.PlayCircle,
+                        title = "Default Launch Tab",
+                        subtitle = tabLabel,
+                        onClick = { showLaunchTabPicker = true },
+                        trailing = { SettingsChevron() },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Visibility,
+                        title = "Private Session",
+                        subtitle = "Pause watch history and scrobbling",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.privateSession,
+                                onCheckedChange = { scope.launch { graph.prefs.setPrivateSession(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Explicit Content Filter",
+                        subtitle = "Skip tracks marked explicit",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.explicitFilter,
+                                onCheckedChange = { scope.launch { graph.prefs.setExplicitFilter(it) } },
+                                colors = switchColors,
+                            )
                         },
                     )
                 }
@@ -357,17 +445,66 @@ internal fun SettingsScreen(
 
             if (section == SettingsPage.SPACES) item { SpacesSettings(graph) }
             if (section == SettingsPage.PERFORMANCE) item {
+                val mediaOptions by graph.media.options.collectAsState()
+                val pm = context.getSystemService(android.os.PowerManager::class.java)
+                val unrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
                 SettingsSection(title = "Performance") {
                     SettingsRow(icon = Icons.Rounded.BatterySaver, title = "Low Power Mode",
                         subtitle = "Reduces motion and polling, pauses previews and auto-sync") {
                         Switch(checked = lowPower, onCheckedChange = graph.accountSync::setLowPower, colors = switchColors)
                     }
+                    SettingsDivider()
+                    SettingsRow(icon = Icons.Rounded.BatterySaver, title = "Data Saver",
+                        subtitle = "Reduces audio and Home video data use") {
+                        Switch(checked = mediaOptions.dataSaver, onCheckedChange = { graph.media.update { copy(dataSaver = it) } }, colors = switchColors)
+                    }
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.BatterySaver,
+                        title = "Battery Optimization",
+                        subtitle = if (unrestricted) "Unrestricted (recommended for locked playback)" else "Tap to allow unrestricted background use",
+                        onClick = {
+                            val pkgUri = android.net.Uri.parse("package:${context.packageName}")
+                            val opened = if (!unrestricted) {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                    true
+                                }.getOrDefault(false)
+                            } else false
+                            if (!opened) {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }
+                        },
+                        trailing = { SettingsChevron() },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Visibility,
+                        title = "Keep Screen On",
+                        subtitle = "Prevent screen sleep while Now Playing is open",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.keepScreenOn,
+                                onCheckedChange = { scope.launch { graph.prefs.setKeepScreenOn(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
                 }
             }
 
             if (section == SettingsPage.APPEARANCE) item {
                 val playerState by graph.player.displayState.collectAsState()
-                SettingsSection(title = "App Theme") {
+                val headerMedia by graph.media.options.collectAsState()
+                SettingsSection(title = "Theme & Display") {
                     SettingsRow(
                         icon = Icons.Rounded.Palette,
                         title = "App Theme",
@@ -387,10 +524,11 @@ internal fun SettingsScreen(
                             }
                         },
                     )
-                }
-                SettingsSection(title = "Typography") {
                     SettingsRow(Icons.Rounded.TextFields, "App Font", theme.appFont.title,
                         onClick = { showFontPicker = true }, trailing = { SettingsChevron() })
+                    SettingsRow(Icons.Rounded.Videocam, "Show YouTube icon", "Show the YouTube mode shortcut on For You") {
+                        Switch(headerMedia.showHeaderYouTube, { graph.media.update { copy(showHeaderYouTube = it) } }, colors = switchColors)
+                    }
                 }
                 SettingsSection(title = "Now Playing") {
                     SettingsRow(
@@ -470,12 +608,121 @@ internal fun SettingsScreen(
                     )
                     SettingsDivider()
                     SettingsRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Crossfade",
+                        subtitle = if (playbackPrefs.crossfadeSec == 0) "Off" else "${playbackPrefs.crossfadeSec}s smooth transition",
+                        onClick = { showCrossfadePicker = true },
+                        trailing = { SettingsChevron() },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.PlayCircle,
+                        title = "Autoplay Similar Songs",
+                        subtitle = "Continue with radio when queue finishes",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.autoplayEnabled,
+                                onCheckedChange = { scope.launch { graph.prefs.setAutoplayEnabled(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Gapless Playback",
+                        subtitle = "Eliminate silence between consecutive tracks",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.gaplessPlayback,
+                                onCheckedChange = { scope.launch { graph.prefs.setGaplessPlayback(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "Volume Normalization",
+                        subtitle = "Balance loudness across tracks",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.volumeNormalization,
+                                onCheckedChange = { scope.launch { graph.prefs.setVolumeNormalization(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    var cacheBytes by remember {
+                        mutableStateOf(
+                            context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+                        )
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        title = "Clear App Cache",
+                        subtitle = "${cacheBytes / (1024L * 1024L)} MB used",
+                        onClick = {
+                            context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                            cacheBytes = 0L
+                            Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                        },
+                        trailing = { SettingsChevron() },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
                         icon = Icons.Rounded.Headphones,
                         title = "Background Playback",
                         trailing = {
                             Switch(
                                 checked = playbackPrefs.backgroundPlaybackEnabled,
                                 onCheckedChange = { scope.launch { graph.prefs.setBackgroundPlayback(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                }
+            }
+
+            if (section == SettingsPage.CONTROLS) item {
+                SettingsSection(title = "Controls & Touch") {
+                    MooziTouchSettingsRow()
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Headphones,
+                        title = "Pause on Disconnect",
+                        subtitle = "Pause playback when headphones unplug or disconnect",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.pauseOnDisconnect,
+                                onCheckedChange = { scope.launch { graph.prefs.setPauseOnDisconnect(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Headphones,
+                        title = "Resume on Bluetooth",
+                        subtitle = "Auto-resume when headphones or Bluetooth audio connect",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.resumeOnBluetooth,
+                                onCheckedChange = { scope.launch { graph.prefs.setResumeOnBluetooth(it) } },
+                                colors = switchColors,
+                            )
+                        },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.LibraryMusic,
+                        title = "Offline Mode",
+                        subtitle = "Play only downloaded & cached tracks",
+                        trailing = {
+                            Switch(
+                                checked = playbackPrefs.offlineMode,
+                                onCheckedChange = { scope.launch { graph.prefs.setOfflineMode(it) } },
                                 colors = switchColors,
                             )
                         },
@@ -696,6 +943,90 @@ internal fun SettingsScreen(
             meshColors = playerState.meshColors,
             onSelectTheme = { chosen -> scope.launch { graph.prefs.setNowPlayingTheme(chosen) } },
             onDismiss = { showThemePicker = false },
+        )
+    }
+
+    if (showCrossfadePicker) {
+        val options = listOf(0, 2, 4, 6, 8, 10, 12)
+        AlertDialog(
+            onDismissRequest = { showCrossfadePicker = false },
+            containerColor = tokens.dialogSurface,
+            title = { Text("Crossfade Duration", color = tokens.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEach { sec ->
+                        val selected = playbackPrefs.crossfadeSec == sec
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) tokens.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable {
+                                    scope.launch { graph.prefs.setCrossfadeSec(sec) }
+                                    showCrossfadePicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (sec == 0) "Off" else "$sec seconds",
+                                color = if (selected) tokens.accent else tokens.textPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) Icon(Icons.Rounded.Check, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCrossfadePicker = false }) { Text("Close", color = tokens.accent) }
+            },
+        )
+    }
+
+    if (showLaunchTabPicker) {
+        val tabs = listOf(
+            "BROWSE" to "For You",
+            "HOME" to "Home",
+            "SEARCH" to "Search",
+            "LIBRARY" to "Library",
+            "LAST" to "Last opened",
+        )
+        AlertDialog(
+            onDismissRequest = { showLaunchTabPicker = false },
+            containerColor = tokens.dialogSurface,
+            title = { Text("Default Launch Tab", color = tokens.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tabs.forEach { (id, label) ->
+                        val selected = playbackPrefs.defaultLaunchTab == id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) tokens.accent.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable {
+                                    scope.launch { graph.prefs.setDefaultLaunchTab(id) }
+                                    showLaunchTabPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                label,
+                                color = if (selected) tokens.accent else tokens.textPrimary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) Icon(Icons.Rounded.Check, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLaunchTabPicker = false }) { Text("Close", color = tokens.accent) }
+            },
         )
     }
 
@@ -1094,6 +1425,8 @@ private val SettingsPage.icon: ImageVector
         SettingsPage.SPACES -> Icons.Rounded.Tune
         SettingsPage.STORAGE -> Icons.Rounded.Download
         SettingsPage.PERFORMANCE -> Icons.Rounded.BatterySaver
+        SettingsPage.PRIVACY -> Icons.Rounded.Visibility
+        SettingsPage.CONTROLS -> Icons.Rounded.Tune
         SettingsPage.SOCIAL -> Icons.Rounded.Group
         SettingsPage.UPDATES -> Icons.Rounded.SystemUpdate
     }
@@ -1106,14 +1439,10 @@ private fun SettingsIndex(query: String, open: (SettingsPage) -> Unit) {
         Text("No matching settings", color = tokens.textSecondary, modifier = Modifier.padding(16.dp))
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        matches.chunked(if (query.isBlank()) 4 else matches.size).forEach { group ->
-            Column(Modifier.clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)) {
-                group.forEachIndexed { index, (page, detail) ->
-                    if (index > 0) SettingsDivider()
-                    SettingsRow(page.icon, page.title, detail, onClick = { open(page) }) { SettingsChevron() }
-                }
-            }
+    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)) {
+        matches.forEachIndexed { index, (page, detail) ->
+            if (index > 0) SettingsDivider()
+            SettingsRow(page.icon, page.title, detail, onClick = { open(page) }) { SettingsChevron() }
         }
     }
 }
@@ -1156,7 +1485,7 @@ private fun StreamingSettings(graph: AppGraph) {
     val options by graph.media.options.collectAsState()
     val playing by graph.media.playingFormat.collectAsState()
     val colors = mooziacSwitchColors(LocalMooziacTokens.current)
-    val hint = "Applies to the next song. Automatic uses network conditions. Lossless requires a FLAC or ALAC source and falls back to the best available stream."
+    val hint = "Applies to the next song. Automatic adjusts to your network. Actual bitrate depends on the source (typically 128–256 kbps Opus/AAC on YouTube Music)."
     SettingsSection("Streaming quality") {
         ChoiceRow("Wi-Fi quality", Icons.Rounded.Wifi, options.wifi, AudioQuality.entries, { it.label }, hint) {
             graph.media.update { copy(wifi = it) }
@@ -1168,18 +1497,12 @@ private fun StreamingSettings(graph: AppGraph) {
         SettingsDivider()
         ChoiceRow("Home video quality", Icons.Rounded.Videocam, options.homeVideo,
             HomeVideoQuality.entries, { it.label },
-            "Auto chooses 240p to 480p for your connection and lowers quality if playback stalls. " +
-                "Data Saver targets 240p and Low Power Mode limits video to 360p. Audio quality stays separate.") {
-            graph.media.update { copy(homeVideo = it) }
+            "Off disables Home video previews. Auto chooses 240p to 480p for your connection and lowers quality if playback stalls. " +
+                "Data Saver targets 240p and Low Power Mode limits video to 360p.") {
+            graph.media.update { copy(homeVideo = it, homeAutoplay = it != HomeVideoQuality.OFF) }
         }
         SettingsDivider()
-        SettingsRow(Icons.Rounded.BatterySaver, "Data Saver", "Reduces audio and Home video data use") {
-            Switch(options.dataSaver, { graph.media.update { copy(dataSaver = it) } }, colors = colors)
-        }
-        if (playing != null) {
-            SettingsDivider()
-            SettingsRow(Icons.Rounded.MusicNote, "Current audio", playing) {}
-        }
+        SettingsRow(Icons.Rounded.MusicNote, "Current audio", playing ?: "Play a track to see real bitrate & codec") {}
     }
 }
 

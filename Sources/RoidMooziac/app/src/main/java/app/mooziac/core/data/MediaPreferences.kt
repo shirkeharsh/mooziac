@@ -12,9 +12,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class HomeVideoQuality(val label: String, private val height: Int? = null) {
-    AUTO("Auto"), P240("240p", 240), P360("360p", 360), P480("480p", 480), P720("720p", 720);
+    OFF("Off", 0), AUTO("Auto"), P240("240p", 240), P360("360p", 360), P480("480p", 480), P720("720p", 720);
 
     fun targetHeight(metered: Boolean, downstreamKbps: Int, dataSaver: Boolean, lowPower: Boolean): Int {
+        if (this == OFF) return 0
         val target = height ?: when {
             downstreamKbps in 1..999 -> 240
             metered || downstreamKbps < 3500 -> 360
@@ -37,6 +38,12 @@ data class MediaOptions(
     val wifiDownloads: Boolean = false,
     val cacheMiB: Int = 512,
     val homeVideo: HomeVideoQuality = HomeVideoQuality.AUTO,
+    val homeAutoplay: Boolean = true,
+    val showHeaderLogo: Boolean = true,
+    val showHeaderGreeting: Boolean = true,
+    val showHeaderNowPlaying: Boolean = true,
+    val showHeaderYouTube: Boolean = true,
+    val showHeaderSupport: Boolean = true,
     val thumbnail: ThumbnailQuality = ThumbnailQuality.AUTO,
     val mobileHd: Boolean = false,
 )
@@ -61,6 +68,12 @@ class MediaPreferences(context: Context) {
         mobileHd = store.getBoolean("mobileHd", false),
         homeVideo = HomeVideoQuality.entries.find { it.name == store.getString("homeVideo", null) }
             ?: HomeVideoQuality.AUTO,
+        homeAutoplay = store.getBoolean("homeAutoplay", true),
+        showHeaderLogo = store.getBoolean("showHeaderLogo", true),
+        showHeaderGreeting = store.getBoolean("showHeaderGreeting", true),
+        showHeaderNowPlaying = store.getBoolean("showHeaderNowPlaying", true),
+        showHeaderYouTube = store.getBoolean("showHeaderYouTube", true),
+        showHeaderSupport = store.getBoolean("showHeaderSupport", true),
     ))
     val options = current.asStateFlow()
     val playingFormat = MutableStateFlow<String?>(null)
@@ -72,6 +85,12 @@ class MediaPreferences(context: Context) {
             .putString("download", next.download.name).putString("format", next.format.name)
             .putBoolean("saver", next.dataSaver).putBoolean("wifiDownloads", next.wifiDownloads)
             .putInt("cacheMiB", next.cacheMiB).putString("homeVideo", next.homeVideo.name)
+            .putBoolean("homeAutoplay", next.homeAutoplay)
+            .putBoolean("showHeaderLogo", next.showHeaderLogo)
+            .putBoolean("showHeaderGreeting", next.showHeaderGreeting)
+            .putBoolean("showHeaderNowPlaying", next.showHeaderNowPlaying)
+            .putBoolean("showHeaderYouTube", next.showHeaderYouTube)
+            .putBoolean("showHeaderSupport", next.showHeaderSupport)
             .putString("thumbnail", next.thumbnail.name).putBoolean("mobileHd", next.mobileHd).apply()
         current.value = next
     }

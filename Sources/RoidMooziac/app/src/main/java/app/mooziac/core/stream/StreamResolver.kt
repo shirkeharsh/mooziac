@@ -896,7 +896,7 @@ class StreamResolver(
     }
 
     /**
-     * BitChord-style CDN range probe: requests a byte window past [AUTH_BOUNDARY_BYTES] (1 MiB)
+     * CDN range probe: requests a byte window past [AUTH_BOUNDARY_BYTES] (1 MiB)
      * when the asset is larger, verifies HTTP 200/206 + media MIME type, and reads [PROBE_READ_BYTES]
      * to reject edge 403/stall traps before handing the URL to ExoPlayer.
      */

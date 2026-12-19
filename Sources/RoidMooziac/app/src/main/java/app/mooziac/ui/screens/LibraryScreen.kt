@@ -150,6 +150,7 @@ fun LibraryScreen(
     var activeId by rememberSaveable { mutableStateOf<Long?>(null) }
     var activePlaylistTracks by remember(activeId) { mutableStateOf<Pair<MooziacPlaylist, List<MooziacTrack>>?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showAddPlaylistMenu by rememberSaveable { mutableStateOf(false) }
     var showSpotify by rememberSaveable { mutableStateOf(false) }
     val spotify by graph.spotifyImport.state.collectAsState()
     var trimTarget by remember { mutableStateOf<MooziacTrack?>(null) }
@@ -330,15 +331,9 @@ fun LibraryScreen(
                     IconButton(onClick = { sheet = "add" }) {
                         Icon(Icons.Rounded.Add, "New download", tint = tokens.accent)
                     }
-                } else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
-                        Icon(Icons.Rounded.FileOpen, contentDescription = "Import Playlist", tint = tokens.textPrimary)
-                    }
-                    IconButton(onClick = { showSpotify = true }) {
-                        Icon(Icons.Rounded.Link, contentDescription = "Import from Spotify", tint = tokens.textPrimary)
-                    }
-                    IconButton(onClick = { showCreateDialog = true }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Playlist", tint = tokens.accent)
+                } else {
+                    IconButton(onClick = { showAddPlaylistMenu = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add or import playlist", tint = tokens.accent)
                     }
                 }
             }
@@ -614,6 +609,68 @@ fun LibraryScreen(
         graph.spotifyImport.start(playlist.sourceUrl, playlist.id)
         showSpotify = true
     } }
+    if (showAddPlaylistMenu) {
+        AlertDialog(
+            onDismissRequest = { showAddPlaylistMenu = false },
+            containerColor = tokens.dialogSurface,
+            title = { Text("Add Playlist", color = tokens.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.fieldFill)
+                            .clickable { showAddPlaylistMenu = false; showCreateDialog = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("New Playlist", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Create an empty local playlist", color = tokens.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.fieldFill)
+                            .clickable { showAddPlaylistMenu = false; showSpotify = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Link, null, tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Import from Spotify Link", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Paste a public Spotify playlist URL", color = tokens.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.fieldFill)
+                            .clickable { showAddPlaylistMenu = false; importLauncher.launch(arrayOf("*/*")) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.FileOpen, null, tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Import from File", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Supports .m3u, .m3u8, .csv, or .json", color = tokens.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddPlaylistMenu = false }) { Text("Close", color = tokens.textSecondary) }
+            },
+        )
+    }
     if (showSpotify) SpotifyImportDialog(graph.spotifyImport) { showSpotify = false }
     songMenu?.let { song ->
         SongActions(graph, song, dismiss = { songMenu = null }, trim = { trimTarget = song },

@@ -205,6 +205,7 @@ class MooziacPlayerCoordinator(
     private var prefetchJob: Job? = null
     private var extrasJob: Job? = null
     private var tasteMixJob: Job? = null
+    private var privateSessionEnabled = false
     private class RadioCursor(
         var endpoint: WatchEndpoint? = null,
         var continuation: String? = null,
@@ -316,6 +317,10 @@ class MooziacPlayerCoordinator(
         scope.launch {
             prefs.playbackFlow.collect { p ->
                 sponsorEnabled = p.sponsorBlockEnabled
+                crossfadeDurationSec = p.crossfadeSec
+                fadeBetweenSongs = p.crossfadeSec > 0
+                normalizeLoudness = p.volumeNormalization
+                privateSessionEnabled = p.privateSession
                 _state.value = _state.value.copy(autoplayEnabled = p.autoplayEnabled)
             }
         }
@@ -341,13 +346,43 @@ class MooziacPlayerCoordinator(
                 .getOrNull()?.takeIf { it.isConnected } ?: return@launch
             controller = mc
             mc.addListener(object : Player.Listener {
+                private var bufferingWatchdogJob: Job? = null
+                private var lastRetriedTrackId: String? = null
+
                 override fun onEvents(player: Player, events: Player.Events) {
                     // While paused, Media3 supplies seeks, timeline changes and the final position.
-                    if (player.currentMediaItem?.mediaId == _state.value.currentTrack?.id) {
+                    val trackId = _state.value.currentTrack?.id
+                    val buffering = player.playbackState == Player.STATE_BUFFERING
+                    if (player.currentMediaItem?.mediaId == trackId) {
                         _state.value = _state.value.copy(
                             playWhenReady = player.playWhenReady,
-                            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                            isBuffering = buffering,
                         )
+                    }
+                    if (buffering && player.playWhenReady && trackId != null) {
+                        if (bufferingWatchdogJob?.isActive != true) {
+                            bufferingWatchdogJob = scope.launch {
+                                delay(15_000L)
+                                val st = _state.value
+                                val stillBuffering = mc.playbackState == Player.STATE_BUFFERING &&
+                                    mc.playWhenReady &&
+                                    st.currentTrack?.id == trackId &&
+                                    !st.isLoading
+                                if (stillBuffering) {
+                                    if (lastRetriedTrackId != trackId) {
+                                        lastRetriedTrackId = trackId
+                                        timber.log.Timber.w("Buffering stalled 15s on %s, retrying stream", trackId)
+                                        playAt(st.queue, st.queueIndex)
+                                    } else {
+                                        timber.log.Timber.w("Buffering stalled twice on %s, skipping next", trackId)
+                                        skipNext()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        bufferingWatchdogJob?.cancel()
+                        bufferingWatchdogJob = null
                     }
                     if (!player.isPlaying) {
                         positionJob?.cancel()
@@ -449,8 +484,10 @@ class MooziacPlayerCoordinator(
         if (state.isYouTubePlayback && !state.isLoading) ytTaste?.checkpoint(track.id, pos, dur)
 
         if ((state.sleepTimerRemainingSec ?: 5) > 4) {
-            val edge = if (fadeBetweenSongs && dur > 8000L) {
-                (minOf(pos, dur - pos) / 3000f).coerceIn(0.1f, 1f)
+            val fadeSec = crossfadeDurationSec.coerceIn(0, 12)
+            val fadeMs = fadeSec * 1000L
+            val edge = if (fadeBetweenSongs && fadeSec > 0 && dur > fadeMs * 2L) {
+                (minOf(pos, dur - pos) / fadeMs.toFloat()).coerceIn(0.05f, 1f)
             } else 1f
             val target = (if (normalizeLoudness) loudnessGain else 1f) * edge
             if (player.volume != target) player.volume = target
@@ -462,7 +499,7 @@ class MooziacPlayerCoordinator(
         if (state.isVideoMode && !track.isLocal && tracker.takeEngagement(pos, dur)) {
             ytTaste?.markEngaged(track.id)
         }
-        if (!(state.isYouTubePlayback && privateVideo()) && tracker.takeScrobble(pos, dur)) {
+        if (!privateSessionEnabled && !(state.isYouTubePlayback && privateVideo()) && tracker.takeScrobble(pos, dur)) {
             val started = tracker.startedAtSec
             scope.launch(Dispatchers.IO) {
                 val flags = prefs.integrationFlagsFlow.first()
@@ -899,7 +936,7 @@ class MooziacPlayerCoordinator(
             )
             if (!startPlaying) return@launch
             val fromYouTube = _state.value.isYouTubePlayback
-            if (fromYouTube && privateVideo()) return@launch
+            if (privateSessionEnabled || (fromYouTube && privateVideo())) return@launch
             if (fromYouTube) ytTaste?.recordWatch(track)
             if (!fromYouTube || ytTaste?.recording?.invoke() != false) withContext(Dispatchers.IO) { db.recordPlay(track, isVideo = fromYouTube) }
 
@@ -1087,7 +1124,7 @@ class MooziacPlayerCoordinator(
     }
 
     /**
-     * Builds continuous taste-matched recommendations modeled on YouTube Music Radio & LiMusic/BitChord queues:
+     * Builds continuous taste-matched recommendations using a multi-step fallback chain:
      * 1) Active Radio continuation pagination if available
      * 2) Song Radio (`RDAMVM<id>`) personalized mix
      * 3) Plain watch `next` fallback
@@ -1393,3 +1430,4 @@ class MooziacPlayerCoordinator(
 private var loudnessGain = 1f
 var normalizeLoudness by androidx.compose.runtime.mutableStateOf(true)
 var fadeBetweenSongs by androidx.compose.runtime.mutableStateOf(false)
+var crossfadeDurationSec by androidx.compose.runtime.mutableIntStateOf(3)

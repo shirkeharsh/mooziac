@@ -537,7 +537,7 @@ fun YouTubeHomeScreen(
                         .clickable { onOpenSettings() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Person, contentDescription = "Account and settings", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
+                    app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 19.dp, avatarSize = 28.dp)
                 }
             }
         }
@@ -654,7 +654,7 @@ fun YouTubeHomeScreen(
             contentPadding = PaddingValues(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(categoryChips) { label ->
+            items(categoryChips, key = { it }) { label ->
                 val selected = activeSearch == null && activeTab == label
                 val icon = when (label) {
                     YouTubeFeedState.TAB_SHORTS -> Icons.Rounded.PlayArrow

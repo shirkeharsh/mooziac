@@ -63,16 +63,18 @@ internal fun RadioToggle(active: Boolean, onToggle: () -> Unit, animate: Boolean
         else -> tokens.glassFill
     }, tween(180), label = "Radio tint")
     val ink = if (active) tokens.onAccent else tokens.textPrimary
-    Row(Modifier.then(if (menu) Modifier.fillMaxWidth() else Modifier)
+    Row(Modifier.then(if (menu) Modifier.fillMaxWidth() else Modifier.size(40.dp))
         .clip(shape).background(fill)
         .then(if (!menu && !active) Modifier.border(1.dp, tokens.glassBorder, shape) else Modifier)
         .toggleable(value = active, role = Role.Switch, onValueChange = { onToggle() })
-        .padding(horizontal = if (menu) 9.dp else 13.dp, vertical = if (menu) 13.dp else 8.dp),
+        .then(if (menu) Modifier.padding(horizontal = 9.dp, vertical = 13.dp) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (menu) 14.dp else 6.dp)) {
-        val size = Modifier.size(if (menu) 22.dp else 19.dp)
+        horizontalArrangement = if (menu) Arrangement.spacedBy(14.dp) else Arrangement.Center) {
+        val size = Modifier.size(if (menu) 22.dp else 20.dp)
         if (active) RadioWaves(ink, size, animate)
-        else Icon(Icons.Rounded.Radio, null, size, tint = tokens.accent)
-        Text("Radio", color = ink, fontWeight = FontWeight.SemiBold, fontSize = if (menu) 16.sp else 13.sp, maxLines = 1)
+        else Icon(Icons.Rounded.Radio, "Radio", size, tint = tokens.accent)
+        if (menu) {
+            Text("Radio", color = ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1)
+        }
     }
 }

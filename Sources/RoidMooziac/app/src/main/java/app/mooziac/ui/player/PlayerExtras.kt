@@ -123,6 +123,7 @@ fun EqPresetPills() {
 fun AudioEnhancementRows(switchColors: SwitchColors) {
     var normalize by remember { mutableStateOf(app.mooziac.core.playback.normalizeLoudness) }
     var crossfade by remember { mutableStateOf(app.mooziac.core.playback.fadeBetweenSongs) }
+    var crossfadeSec by remember { mutableIntStateOf(app.mooziac.core.playback.crossfadeDurationSec) }
 
     PlayerOptionRow(Icons.Rounded.GraphicEq, "Sound Check (Even Loudness)") {
         Switch(
@@ -135,7 +136,7 @@ fun AudioEnhancementRows(switchColors: SwitchColors) {
         )
     }
 
-    PlayerOptionRow(Icons.Rounded.Shuffle, "Crossfade Songs") {
+    PlayerOptionRow(Icons.Rounded.Shuffle, if (crossfade && crossfadeSec > 0) "Crossfade Songs (${crossfadeSec}s)" else "Crossfade Songs") {
         Switch(
             checked = crossfade,
             onCheckedChange = {
@@ -143,6 +144,20 @@ fun AudioEnhancementRows(switchColors: SwitchColors) {
                 app.mooziac.core.playback.fadeBetweenSongs = it
             },
             colors = switchColors,
+        )
+    }
+
+    if (crossfade) {
+        androidx.compose.material3.Slider(
+            value = crossfadeSec.toFloat(),
+            onValueChange = {
+                val sec = it.toInt().coerceIn(0, 12)
+                crossfadeSec = sec
+                app.mooziac.core.playback.crossfadeDurationSec = sec
+            },
+            valueRange = 0f..12f,
+            steps = 11,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
     }
 }
