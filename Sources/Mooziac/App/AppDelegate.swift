@@ -94,6 +94,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Track session for non-intrusive support prompt milestones
         RatingPromptManager.shared.recordAppLaunch()
 
+        // Show one-time first-launch Discord community prompt after launch animation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            DiscordInviteManager.shared.presentFirstLaunchPopupIfNeeded()
+        }
+
         // Check for updates in background (throttled to once every 24h)
         DispatchQueue.global().asyncAfter(deadline: .now() + 6.0) {
             UpdateManager.shared.checkForUpdates(userInitiated: false)

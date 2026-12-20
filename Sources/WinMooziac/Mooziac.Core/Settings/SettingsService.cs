@@ -74,6 +74,7 @@ public sealed class MooziacSettingsData
     [JsonPropertyName("ratingLaunchCount")] public int RatingLaunchCount { get; set; } = 0;
     [JsonPropertyName("ratingSongsCompletedCount")] public int RatingSongsCompletedCount { get; set; } = 0;
     [JsonPropertyName("ratingHasInteracted")] public bool RatingHasInteracted { get; set; } = false;
+    [JsonPropertyName("discordFirstLaunchPopupShown")] public bool DiscordFirstLaunchPopupShown { get; set; } = false;
     [JsonPropertyName("ratingPromptShownCount")] public int RatingPromptShownCount { get; set; } = 0;
     [JsonPropertyName("ratingLastPromptDate")] public double RatingLastPromptDate { get; set; } = 0.0;
     [JsonPropertyName("loudnessNormalizationEnabled")] public bool LoudnessNormalizationEnabled { get; set; } = true;

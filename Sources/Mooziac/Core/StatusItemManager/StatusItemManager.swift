@@ -154,12 +154,24 @@ class StatusItemManager: NSObject {
     
     private func restoreDefaultIcon(_ button: NSStatusBarButton) {
         if let customIcon = Bundle.main.image(forResource: "MenuBarIcon") ?? Bundle.main.image(forResource: "MOOZIAC_transparent") {
-            let resized = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
-                customIcon.draw(in: rect)
+            let size = NSSize(width: 18, height: 18)
+            let festive = NSImage(size: size, flipped: false) { [weak button] _ in
+                let iconRect = NSRect(x: 1, y: 0.5, width: 13.5, height: 13.5)
+                let drawBody = {
+                    customIcon.draw(in: iconRect)
+                    NSColor.labelColor.setFill()
+                    iconRect.fill(using: .sourceAtop)
+                }
+                if let appearance = button?.effectiveAppearance {
+                    appearance.performAsCurrentDrawingAppearance(drawBody)
+                } else {
+                    drawBody()
+                }
+                Self.drawMiniSantaCap(origin: NSPoint(x: 7.5, y: 11.2), scale: 1.0)
                 return true
             }
-            resized.isTemplate = true
-            button.image = resized
+            festive.isTemplate = false
+            button.image = festive
         } else {
             let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
             if let image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Mooziac")?.withSymbolConfiguration(config) {
@@ -167,6 +179,38 @@ class StatusItemManager: NSObject {
                 button.image = image
             }
         }
+    }
+
+    /// Draws a small festive Santa cap perched on the menubar logo.
+    private static func drawMiniSantaCap(origin: NSPoint, scale: CGFloat) {
+        let s = scale
+        let hatBody = NSBezierPath()
+        hatBody.move(to: NSPoint(x: origin.x, y: origin.y))
+        hatBody.curve(
+            to: NSPoint(x: origin.x + 7.5 * s, y: origin.y + 4.8 * s),
+            controlPoint1: NSPoint(x: origin.x + 1.4 * s, y: origin.y + 4.6 * s),
+            controlPoint2: NSPoint(x: origin.x + 4.6 * s, y: origin.y + 5.6 * s)
+        )
+        hatBody.curve(
+            to: NSPoint(x: origin.x + 8.6 * s, y: origin.y + 2.2 * s),
+            controlPoint1: NSPoint(x: origin.x + 8.6 * s, y: origin.y + 4.4 * s),
+            controlPoint2: NSPoint(x: origin.x + 9.0 * s, y: origin.y + 3.0 * s)
+        )
+        hatBody.line(to: NSPoint(x: origin.x + 6.4 * s, y: origin.y - 0.3 * s))
+        hatBody.close()
+        NSColor(srgbRed: 0.90, green: 0.14, blue: 0.20, alpha: 1.0).setFill()
+        hatBody.fill()
+
+        // White fluffy brim
+        let brimRect = NSRect(x: origin.x - 0.6 * s, y: origin.y - 1.1 * s, width: 7.4 * s, height: 2.0 * s)
+        let brim = NSBezierPath(roundedRect: brimRect, xRadius: 1.0 * s, yRadius: 1.0 * s)
+        NSColor.white.setFill()
+        brim.fill()
+
+        // White pom-pom at tip
+        let pomRect = NSRect(x: origin.x + 7.6 * s, y: origin.y + 1.3 * s, width: 2.2 * s, height: 2.2 * s)
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: pomRect).fill()
     }
 
     func updateMenuBarListenTogetherIcon(isInRoom: Bool) {

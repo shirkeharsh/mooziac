@@ -118,6 +118,7 @@ public sealed class TrayIconManager : IDisposable
         {
             try { Process.Start(new ProcessStartInfo("https://mooziac.pages.dev/support.html") { UseShellExecute = true }); } catch { }
         };
+        _contextMenu.JoinDiscordRequested += () => _ = Core.Services.UpdatesAndRatings.DiscordInviteService.Shared.OpenInviteAsync();
         _contextMenu.CheckForUpdatesRequested += () => _ = UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: true);
         _contextMenu.QuitRequested += () => _ = QuitAsync();
 
@@ -180,7 +181,9 @@ public sealed class TrayIconManager : IDisposable
             await Task.Delay(3500);
             await UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: false);
         });
-        RatingPromptManager.Shared.CheckAndShowIfEligible();
+        _ = RatingPromptManager.Shared;
+        if (Core.Services.UpdatesAndRatings.DiscordInviteService.Shared.TryConsumeFirstLaunchPopup())
+            new DiscordPromptWindow().Activate();
     }
 
     private void OnTrayLeftClick()

@@ -41,7 +41,7 @@ public sealed class RatingPromptLogic
         get
         {
             if (HasInteracted) return false;
-            if (PromptShownCount >= 3) return false;
+            if (PromptShownCount >= 2) return false;
 
             double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             double lastPrompt = LastPromptDateUnix;
@@ -50,7 +50,7 @@ public sealed class RatingPromptLogic
 
             double firstLaunch = _settings.Read(d => d.RatingFirstLaunchDate);
             if (firstLaunch <= 0) return false;
-            return (now - firstLaunch) >= 3 * 86400 && (LaunchCount >= 5 || SongsCompletedCount >= 20);
+            return (now - firstLaunch) >= 3 * 86400 && LaunchCount >= 5 && SongsCompletedCount >= 50;
         }
     }
 

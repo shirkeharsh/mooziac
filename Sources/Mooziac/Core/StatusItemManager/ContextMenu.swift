@@ -524,6 +524,7 @@ extension StatusItemManager {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "u"))
         menu.addItem(NSMenuItem(title: "Help & Support", action: #selector(openSupportFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Join Discord", action: #selector(openDiscordFromMenu), keyEquivalent: ""))
 
         menu.addItem(NSMenuItem(title: "Quit Mooziac", action: #selector(quitFromMenu), keyEquivalent: "q"))
         
@@ -700,6 +701,10 @@ extension StatusItemManager {
         if let url = URL(string: "https://mooziac.pages.dev/support.html") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func openDiscordFromMenu() {
+        DiscordInviteManager.shared.openDiscordInvite()
     }
 
     @objc private func importPlaylistFileFromMenu() {

@@ -414,6 +414,10 @@ class MooziacPreferences(private val context: Context) {
         get() = syncPrefs.getInt("dismissed_update_version", 0)
         set(value) = syncPrefs.edit().putInt("dismissed_update_version", value).apply()
 
+    var discordFirstLaunchPopupShown: Boolean
+        get() = syncPrefs.getBoolean("discord_first_launch_popup_shown", false)
+        set(value) = syncPrefs.edit().putBoolean("discord_first_launch_popup_shown", value).apply()
+
     // The account response has no immutable channel ID. Scope imports to one login.
     val loginSession: String?
         get() {

@@ -125,7 +125,7 @@ public sealed class UpdateManager
         TryGetStandaloneExecutablePath(out string? exePath);
         string? curSha = !string.IsNullOrEmpty(exePath) ? ComputeFileSha256Hex(exePath) : null;
         DateTimeOffset? curWrite = !string.IsNullOrEmpty(exePath) ? File.GetLastWriteTimeUtc(exePath) : null;
-        bool hasUpdate = UpdateReleaseLogic.IsUpdateAvailable(curSha, curWrite, asset);
+        bool hasUpdate = UpdateReleaseLogic.IsUpdateAvailable(curSha, curWrite, asset, CurrentVersion);
         return (hasUpdate, string.IsNullOrEmpty(asset.TagName) ? "ci-latest" : asset.TagName, asset.DownloadUrl);
     }
 
@@ -171,7 +171,7 @@ public sealed class UpdateManager
 
             string? currentSha = ComputeFileSha256Hex(exePath);
             DateTimeOffset currentWriteUtc = File.GetLastWriteTimeUtc(exePath);
-            if (!UpdateReleaseLogic.IsUpdateAvailable(currentSha, currentWriteUtc, asset))
+            if (!UpdateReleaseLogic.IsUpdateAvailable(currentSha, currentWriteUtc, asset, CurrentVersion))
             {
                 SetStatus(UpdateStage.UpToDate, "You're on the latest build", 1.0);
                 return;
@@ -334,19 +334,17 @@ public sealed class UpdateManager
 
     private async Task<GitHubExeReleaseAsset?> FetchLatestReleaseAssetAsync(CancellationToken ct = default)
     {
-        foreach (string url in new[] { LatestReleaseApiUrl, CiLatestApiUrl })
+        try
         {
-            try
-            {
-                using var resp = await _http.GetAsync(url, ct);
-                if (!resp.IsSuccessStatusCode) continue;
-                string json = await resp.Content.ReadAsStringAsync(ct);
-                var parsed = UpdateReleaseLogic.ParseReleaseAsset(json);
-                if (parsed is not null) return parsed;
-            }
-            catch { }
+            using var resp = await _http.GetAsync(LatestReleaseApiUrl, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            string json = await resp.Content.ReadAsStringAsync(ct);
+            return UpdateReleaseLogic.ParseReleaseAsset(json);
         }
-        return null;
+        catch
+        {
+            return null;
+        }
     }
 
     private static bool LaunchUpdaterScript(string targetExePath)
@@ -493,6 +491,7 @@ public sealed class TrackAndUpNextAlertService
             {
                 _lastTrackId = st.TrackId;
                 RatingPromptManager.Shared.RecordSongCompleted();
+                RatingPromptManager.Shared.CheckAndShowIfEligible();
                 if (SettingsService.Shared.Read(d => d.IsUpNextAlertEnabled) && !FloatingLyricsBarWindow.Shared.IsEnabled)
                     FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"♪ {st.Title} — {st.Artist}");
             }

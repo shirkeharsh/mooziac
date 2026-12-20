@@ -11,6 +11,7 @@
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/shirkeharsh/mooziac/total?style=for-the-badge&label=DOWNLOADS&color=30d158"></a>
   <a href="https://github.com/shirkeharsh/mooziac/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/shirkeharsh/mooziac?style=for-the-badge&color=8b7bff"></a>
   <a href="https://mooziac.pages.dev"><img alt="Website" src="https://img.shields.io/badge/WEBSITE-mooziac-fa4059?style=for-the-badge&logo=safari&logoColor=white"></a>
+  <a href="https://discord.gg/hUYKMwc6pr"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPLv3-34c759?style=for-the-badge"></a>
 </p>
 
@@ -353,6 +354,7 @@ If you find Mooziac useful, please consider **starring the repository**!
 
 [![Star History Chart](https://api.star-history.com/svg?repos=shirkeharsh/mooziac&type=Date)](https://star-history.com/#shirkeharsh/mooziac&Date)
 
+- **Join the Community:** [Discord Server](https://discord.gg/hUYKMwc6pr)
 - **Write Us (Help & Feedback):** [mooziac.pages.dev/support](https://mooziac.pages.dev/support)
 - **Found a bug?** [Open an issue](https://github.com/shirkeharsh/mooziac/issues)
 - **Official Website:** [mooziac.pages.dev](https://mooziac.pages.dev)

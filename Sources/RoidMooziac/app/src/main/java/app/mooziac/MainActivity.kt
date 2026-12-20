@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -261,6 +264,14 @@ class MainActivity : ComponentActivity() {
                 graph.prefs.migrateProgressStyle()
             }
 
+            var showDiscordInvitePopup by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (!graph.prefs.discordFirstLaunchPopupShown) {
+                    graph.prefs.discordFirstLaunchPopupShown = true
+                    showDiscordInvitePopup = true
+                }
+            }
+
             LaunchedEffect(Unit) {
                 val tok = graph.prefs.discordToken
                 if (!tok.isNullOrBlank()) {
@@ -292,6 +303,40 @@ class MainActivity : ComponentActivity() {
                 app.mooziac.ui.screens.SongMenuHost(graph)
                 app.mooziac.ui.screens.EqualizerHost()
                 app.mooziac.ui.screens.DownloadDeletionHost(graph)
+                if (showDiscordInvitePopup) {
+                    val discordScope = rememberCoroutineScope()
+                    AlertDialog(
+                        onDismissRequest = { showDiscordInvitePopup = false },
+                        containerColor = tokens.surfaceCard,
+                        titleContentColor = tokens.textPrimary,
+                        textContentColor = tokens.textSecondary,
+                        title = { Text("Join the Mooziac Discord") },
+                        text = {
+                            Text("Get release alerts, share feedback, and hang out with other Mooziac listeners.")
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showDiscordInvitePopup = false
+                                    discordScope.launch {
+                                        app.mooziac.core.discord.DiscordInviteResolver.openInvite(this@MainActivity, graph.httpClient)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF5865F2),
+                                    contentColor = Color.White,
+                                ),
+                            ) {
+                                Text("Join Discord")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDiscordInvitePopup = false }) {
+                                Text("Maybe Later", color = tokens.textSecondary)
+                            }
+                        },
+                    )
+                }
                 val hasTrack = playerState.currentTrack != null
                 val musicActive = hasTrack && !youtubeMode && !playerState.isYouTubePlayback
                 val dock = remember(graph.player) { MiniPlayerDock(graph.player) }

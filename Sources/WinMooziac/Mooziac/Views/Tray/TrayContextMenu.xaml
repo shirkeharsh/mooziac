@@ -59,6 +59,7 @@
     <MenuFlyoutItem x:Name="CheckUpdatesItem" Text="Check for Updates..." Click="OnCheckUpdatesClick" />
     <MenuFlyoutItem x:Name="AboutItem" Text="About Mooziac..." Click="OnAboutClick" />
     <MenuFlyoutItem x:Name="SupportItem" Text="Help &amp; Support" Click="OnSupportClick" />
+    <MenuFlyoutItem x:Name="JoinDiscordItem" Text="Join Discord Server" Click="OnJoinDiscordClick" />
     <MenuFlyoutSeparator />
     <MenuFlyoutItem x:Name="QuitItem" Text="Quit Mooziac" Click="OnQuitClick" />
 </MenuFlyout>

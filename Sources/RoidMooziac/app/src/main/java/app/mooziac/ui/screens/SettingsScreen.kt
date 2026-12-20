@@ -829,6 +829,18 @@ internal fun SettingsScreen(
                         onClick = { showDiscordDialog = true },
                         trailing = { SettingsValueChevron(if (integrations.discordEnabled) "On" else "Off") },
                     )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Group,
+                        title = "Join Discord Server",
+                        subtitle = "Community, releases & support",
+                        onClick = {
+                            scope.launch {
+                                app.mooziac.core.discord.DiscordInviteResolver.openInvite(context, graph.httpClient)
+                            }
+                        },
+                        trailing = { SettingsValueChevron("Open") },
+                    )
                 }
             }
 

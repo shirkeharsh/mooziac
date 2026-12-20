@@ -37,6 +37,7 @@ public sealed partial class TrayContextMenu : MenuFlyout
     public event Action? CheckForUpdatesRequested;
     public event Action? AboutRequested;
     public event Action? SupportRequested;
+    public event Action? JoinDiscordRequested;
     public event Action? QuitRequested;
 
     public TrayContextMenu()
@@ -172,5 +173,6 @@ public sealed partial class TrayContextMenu : MenuFlyout
     private void OnCheckUpdatesClick(object sender, RoutedEventArgs e) => CheckForUpdatesRequested?.Invoke();
     private void OnAboutClick(object sender, RoutedEventArgs e) => AboutRequested?.Invoke();
     private void OnSupportClick(object sender, RoutedEventArgs e) => SupportRequested?.Invoke();
+    private void OnJoinDiscordClick(object sender, RoutedEventArgs e) => JoinDiscordRequested?.Invoke();
     private void OnQuitClick(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
 }
