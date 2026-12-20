@@ -91,10 +91,18 @@ public static class UpdateReleaseLogic
     public static bool IsUpdateAvailable(
         string? currentExeSha256Hex,
         DateTimeOffset? currentExeWriteUtc,
-        GitHubExeReleaseAsset remote)
+        GitHubExeReleaseAsset remote,
+        string? currentVersion = null)
     {
         if (remote.SizeBytes > 0 && remote.SizeBytes < MinimumValidExeBytes)
             return false;
+
+        if (!string.IsNullOrWhiteSpace(currentVersion) &&
+            TryParseRemoteVersion(remote, out var remoteVer) &&
+            Version.TryParse(currentVersion.TrimStart('v', 'V'), out var localVer))
+        {
+            return remoteVer > localVer;
+        }
 
         string? remoteSha = NormalizeSha256(remote.Sha256Hex);
         string? localSha = NormalizeSha256(currentExeSha256Hex);
@@ -104,6 +112,24 @@ public static class UpdateReleaseLogic
         if (remote.UpdatedAtUtc > DateTimeOffset.MinValue && currentExeWriteUtc.HasValue)
             return remote.UpdatedAtUtc > currentExeWriteUtc.Value.ToUniversalTime().AddMinutes(3);
 
+        return false;
+    }
+
+    private static bool TryParseRemoteVersion(GitHubExeReleaseAsset remote, out Version version)
+    {
+        // Check release notes for "### Windows (vX.Y.Z)" first, then fall back to TagName (e.g. "v1.3.0")
+        var winMatch = System.Text.RegularExpressions.Regex.Match(
+            remote.ReleaseNotes ?? "",
+            @"###\s*Windows\s*\(\s*v?(\d+\.\d+(?:\.\d+)?)\s*\)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (winMatch.Success && Version.TryParse(winMatch.Groups[1].Value, out version!))
+            return true;
+
+        string tag = (remote.TagName ?? "").Trim().TrimStart('v', 'V');
+        if (Version.TryParse(tag, out version!))
+            return true;
+
+        version = new Version(0, 0, 0);
         return false;
     }
 
