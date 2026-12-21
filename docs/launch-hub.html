@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mooziac — App Launch &amp; Submission Hub</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #131722;
+      --surface-2: #1a2030;
+      --border: #273046;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #fa4059;
+      --accent-2: #8b7bff;
+      --green: #30d158;
+      --amber: #f59e0b;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 13, 18, 0.9);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand span {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .progress-bar {
+      width: 160px;
+      height: 8px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.2s ease;
+    }
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 440px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .container { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .kit-panel {
+      position: sticky;
+      top: 76px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field {
+      margin-bottom: 14px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .field-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .field-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .char-count {
+      font-size: 11px;
+      color: var(--muted);
+      margin-left: auto;
+      margin-right: 6px;
+    }
+    .field-text {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      resize: vertical;
+      outline: none;
+      padding: 0;
+      margin: 0;
+    }
+    .copy-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { border-color: var(--accent-2); color: #fff; }
+    .copy-btn.copied { background: var(--green); border-color: var(--green); color: #041308; }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+      align-items: center;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 220px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--accent-2); }
+    .toggle-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .toggle-btn.active {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--accent-2);
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      transition: border-color 0.15s ease, opacity 0.15s ease;
+    }
+    .card:hover { border-color: #3b486b; }
+    .card.done { opacity: 0.55; border-color: rgba(48, 209, 88, 0.35); }
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .badge.free { color: var(--green); border-color: rgba(48, 209, 88, 0.35); }
+    .badge.paid { color: var(--amber); border-color: rgba(245, 158, 11, 0.35); }
+    .badge.pr { color: var(--accent-2); border-color: rgba(139, 123, 255, 0.35); }
+    .card-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .card-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .btn-group {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .open-link {
+      text-decoration: none;
+      background: var(--accent-2);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 7px;
+    }
+    .open-link:hover { opacity: 0.9; }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-label input {
+      accent-color: var(--green);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Mooziac Launch &amp; Submission Hub</h1>
+      <span>No Reddit / IG / YT / TikTok</span>
+    </div>
+    <div class="progress-wrap">
+      <span id="progressText">0 / 0 submitted</span>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- LEFT: COPY-PASTE LAUNCH KIT -->
+    <aside class="panel kit-panel">
+      <h2>Copy-Paste Launch Kit</h2>
+      <div id="kitFields"></div>
+    </aside>
+
+    <!-- RIGHT: WEBSITES DIRECTORY -->
+    <section>
+      <div class="controls">
+        <input type="text" id="searchInput" class="search-input" placeholder="Search websites, categories, or requirements..." />
+        <button id="freeOnlyBtn" class="toggle-btn active">Free Only</button>
+        <button id="hideDoneBtn" class="toggle-btn">Hide Submitted</button>
+        <button id="resetBtn" class="toggle-btn" title="Clear all checkboxes">Reset Progress</button>
+      </div>
+      <div class="pills" id="categoryPills"></div>
+      <div class="cards" id="siteCards"></div>
+    </section>
+  </main>
+
+  <script>
+    const KIT_FIELDS = [
+      {
+        label: "App Name / Title",
+        rows: 1,
+        value: "Mooziac"
+      },
+      {
+        label: "Tagline (~60 chars)",
+        rows: 2,
+        value: "Native macOS YouTube Music & 4K video client—zero Electron."
+      },
+      {
+        label: "Short Description (~160 chars)",
+        rows: 3,
+        value: "A 100% native Swift & AppKit desktop client for YouTube Music and 4K YouTube videos with VideoToolbox decoding, live 3D lyrics, SponsorBlock, and Listen Along rooms."
+      },
+      {
+        label: "Medium Description (~260 chars)",
+        rows: 4,
+        value: "Mooziac is a free, open-source native macOS client for YouTube Music and 4K YouTube videos built in pure Swift and AppKit. Enjoy hardware-accelerated VideoToolbox playback, live 3D synchronized lyrics, private Listen Along rooms, a Smart Audio & Video Trimmer, and native SponsorBlock—without Electron bloat."
+      },
+      {
+        label: "Full Description (Directories & Launchpads)",
+        rows: 8,
+        value: `Mooziac delivers a native macOS desktop home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers.
+
+Built in 100% pure Swift and AppKit with direct hardware decoding via Apple VideoToolbox, Mooziac includes:
+• Native macOS performance (macOS 13.0+, Universal Apple Silicon & Intel)
+• Hardware-accelerated 4K video & YouTube Music playback
+• Live 3D synchronized lyrics
+• Private Listen Along rooms
+• Built-in Smart Audio & Video Trimmer
+• Invisible 1mm trackpad edge volume slider
+• Native SponsorBlock ad-skipping
+
+Free & Open Source under the GPL-3.0 License.`
+      },
+      {
+        label: "Categories / Tags",
+        rows: 2,
+        value: "macOS, Music, YouTube Music, Open Source, Swift, Audio, Video, Menu Bar, Utilities"
+      },
+      {
+        label: "Website URL",
+        rows: 1,
+        value: "https://mooziac.pages.dev"
+      },
+      {
+        label: "GitHub Repository URL",
+        rows: 1,
+        value: "https://github.com/shirkeharsh/mooziac"
+      },
+      {
+        label: "Direct Download (.dmg)",
+        rows: 1,
+        value: "https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg"
+      },
+      {
+        label: "Direct Download (.zip)",
+        rows: 1,
+        value: "https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.zip"
+      },
+      {
+        label: "System Requirements & License",
+        rows: 1,
+        value: "macOS 13.0+ (Universal: Apple Silicon & Intel) • Free & Open Source (GPL-3.0 License)"
+      },
+      {
+        label: "GitHub Awesome-List PR Line",
+        rows: 2,
+        value: "- [Mooziac](https://github.com/shirkeharsh/mooziac) - Native Swift + AppKit YouTube Music & 4K video client for macOS with VideoToolbox, live 3D lyrics, and SponsorBlock."
+      },
+      {
+        label: "Show HN Title + First Comment",
+        rows: 6,
+        value: `Title: Show HN: Mooziac – Native Swift/AppKit YouTube Music & 4K client for macOS
+
+Comment:
+Hey HN! I built Mooziac because I wanted a desktop YouTube Music and 4K YouTube player on macOS without running a heavy Chromium/Electron wrapper.
+
+It's written in pure Swift + AppKit using Apple VideoToolbox for hardware decoding, and includes live 3D synchronized lyrics, private Listen Along rooms, a built-in audio/video trimmer, a 1mm trackpad edge volume slider, and native SponsorBlock support.
+
+It's GPL-3.0 open-source and runs natively on macOS 13+ (Apple Silicon & Intel). Would love feedback on the architecture or features!`
+      },
+      {
+        label: "Press / Newsletter Pitch Email",
+        rows: 8,
+        value: `Subject: App Launch: Mooziac brings a native Swift YouTube Music & 4K client to macOS
+
+Hi [Name],
+
+I'm reaching out to share Mooziac, a free, open-source macOS app built in 100% native Swift and AppKit for YouTube Music and 4K YouTube video playback—with zero Electron or Chromium overhead.
+
+Highlights:
+• Direct hardware decoding via Apple VideoToolbox
+• Live 3D synchronized lyrics & private Listen Along rooms
+• Built-in Smart Audio & Video Trimmer + native SponsorBlock
+• Universal binary for Apple Silicon & Intel (macOS 13+)
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Happy to share screenshots, a demo video, or answer any questions!
+
+Best,
+Harsh`
+      }
+    ];
+
+    const SITES = [
+      // macOS Menu Bar & Indie Mac
+      { id: "macmenubar", name: "MacMenuBar", category: "Menu Bar & Mac", cost: "Free", url: "https://macmenubar.com", note: "Largest macOS menu bar directory (1,200+ apps). Submit via site form; include screenshots showing menu bar/popover UI." },
+      { id: "menubarapps", name: "MenuBarApps", category: "Menu Bar & Mac", cost: "Free", url: "https://menubarapps.com", note: "Quick free submission form that parses your app link." },
+      { id: "mac-menubar-megalist", name: "Mac-Menubar-Megalist", category: "Menu Bar & Mac", cost: "GitHub PR", url: "https://github.com/SKaplanOfficial/Mac-Menubar-Megalist", note: "Already listed in README.md." },
+      { id: "abordage-awesome-mac", name: "abordage/awesome-mac", category: "Menu Bar & Mac", cost: "GitHub PR", url: "https://github.com/abordage/awesome-mac", note: "Already listed in repositories.yaml & README.md." },
+      { id: "gh-topic-menubar", name: "GitHub Topic: menu-bar-app", category: "Menu Bar & Mac", cost: "Free", url: "https://github.com/topics/menu-bar-app", note: "Already tagged with 'menubar-app', 'macos', and 'swift' on GitHub." },
+      { id: "macappslibrary", name: "Mac Apps Library", category: "Menu Bar & Mac", cost: "Free", url: "https://macapps.libhunt.com", note: "Hand-checked library for native indie Mac software & menu bar utilities." },
+      { id: "indieappcatalog", name: "Indie App Catalog", category: "Menu Bar & Mac", cost: "Free", url: "https://indieappcatalog.com", note: "Use the 'Submit App' pipeline for indie Mac/iOS/web software." },
+
+      // macOS Package Managers & GitHub Lists
+      { id: "homebrew-cask", name: "Homebrew Cask", category: "macOS & Open Source", cost: "GitHub PR", url: "https://github.com/Homebrew/homebrew-cask", note: "Fork homebrew-cask, add a Ruby cask file for Mooziac.dmg/.zip, and submit a PR." },
+      { id: "opentosh", name: "OpenTosh", category: "macOS & Open Source", cost: "Free", url: "https://opentosh.com", note: "Open-source macOS app directory (Intel & Apple Silicon). Use web submission form." },
+      { id: "open-source-mac-apps", name: "open-source-mac-os-apps", category: "macOS & Open Source", cost: "GitHub PR", url: "https://github.com/serhii-londar/open-source-mac-os-apps", note: "Already listed in applications.json." },
+      { id: "jaywcjlove-awesome-mac", name: "jaywcjlove/awesome-mac", category: "macOS & Open Source", cost: "GitHub PR", url: "https://github.com/jaywcjlove/awesome-mac", note: "Already listed in README*.md." },
+      { id: "onmyway133-awesome-mac", name: "awesome-open-source-mac-apps", category: "macOS & Open Source", cost: "GitHub PR", url: "https://github.com/onmyway133/awesome-open-source-mac-apps", note: "Requires 1,000+ GitHub stars. Submit PR once you cross 1k stars." },
+
+      // macOS Download Portals
+      { id: "macupdate", name: "MacUpdate", category: "Mac Portals", cost: "Free", url: "https://www.macupdate.com", note: "Developer submission flow: app name, direct .dmg/.zip URL, features, and changelog." },
+      { id: "softpedia-mac", name: "Softpedia (Mac)", category: "Mac Portals", cost: "Free", url: "https://mac.softpedia.com", note: "Publisher submission section. Manual + malware screening; provide direct .dmg link & screenshots." },
+      { id: "macnative", name: "MacNative", category: "Mac Portals", cost: "Free", url: "https://macnative.io", note: "Submit native macOS app via site form." },
+      { id: "macsignal", name: "MacSignal", category: "Mac Portals", cost: "Free", url: "https://macsignal.app", note: "Submit app name, website, pricing (free), and download/GitHub link." },
+      { id: "pure-mac", name: "Pure Mac", category: "Mac Portals", cost: "Free", url: "https://www.pure-mac.com", note: "Classic Mac freeware/shareware archive." },
+
+      // Major Tech & Indie Launchpads
+      { id: "producthunt", name: "Product Hunt", category: "Launchpads", cost: "Free", url: "https://www.producthunt.com", note: "Create account, schedule launch (Tue/Wed peak), add tagline, screenshots, and maker comment." },
+      { id: "hackernews", name: "Hacker News (Show HN)", category: "Launchpads", cost: "Free", url: "https://news.ycombinator.com/submit", note: "Sign in and submit using the Show HN template in the Launch Kit." },
+      { id: "betalist", name: "BetaList", category: "Launchpads", cost: "Free / Paid", url: "https://betalist.com/submit", note: "Free queue (slower) or paid fast-track for early-stage launches." },
+      { id: "peerlist", name: "Peerlist Launchpad", category: "Launchpads", cost: "Free", url: "https://peerlist.io/launchpad", note: "Create verified profile, attach Mooziac, and launch on a Monday." },
+      { id: "indiehackers", name: "Indie Hackers", category: "Launchpads", cost: "Free", url: "https://www.indiehackers.com", note: "Add Mooziac to the Products DB and share build-in-public updates." },
+      { id: "uneed", name: "Uneed", category: "Launchpads", cost: "Paid", url: "https://www.uneed.best/submit-a-tool", note: "Paid launch/submission ($14.99–$29.99+); no longer free." },
+      { id: "microlaunch", name: "Microlaunch", category: "Launchpads", cost: "Free / Paid", url: "https://microlaunch.net", note: "Sign up, log in, and click 'New Launch' in the dashboard." },
+      { id: "fazier", name: "Fazier", category: "Launchpads", cost: "Free / Paid", url: "https://fazier.com/submit", note: "Free with backlink badge or paid from $29." },
+      { id: "tinylaunch", name: "TinyLaunch", category: "Launchpads", cost: "Free / Paid", url: "https://tinylaunch.com", note: "Weekly curated launch platform (free queue or $39 paid)." },
+      { id: "openlaunch", name: "Open Launch", category: "Launchpads", cost: "Free / Paid", url: "https://openlaunch.ai", note: "Daily launch platform (free queue or $9)." },
+      { id: "peerpush", name: "PeerPush", category: "Launchpads", cost: "Free", url: "https://peerpush.com", note: "Indie maker launch board with verified dofollow links." },
+      { id: "devhunt", name: "DevHunt", category: "Launchpads", cost: "Free", url: "https://devhunt.org", note: "Launch platform for developer & open-source tools." },
+      { id: "pitchwall", name: "PitchWall", category: "Launchpads", cost: "Free / Paid", url: "https://pitchwall.co", note: "Showcase pitches, video demos, and app links." },
+      { id: "launchingnext", name: "Launching Next", category: "Launchpads", cost: "Free", url: "https://www.launchingnext.com/submit", note: "Simple free startup submission form." },
+      { id: "startupfame", name: "Startup Fame", category: "Launchpads", cost: "Free", url: "https://startupfa.me", note: "Log in to access the product submission/claim dashboard." },
+      { id: "twelvetools", name: "Twelve Tools", category: "Launchpads", cost: "Free", url: "https://twelve.tools", note: "Click 'Submit your Tool' in the header or footer." },
+      { id: "sideprojectors", name: "SideProjectors", category: "Launchpads", cost: "Free", url: "https://www.sideprojectors.com", note: "Showcase side projects for exposure." },
+      { id: "tinystartups", name: "Tiny Startups", category: "Launchpads", cost: "Free", url: "https://tinystartups.com", note: "Free review queue for indie & bootstrapped products." },
+      { id: "postmaker", name: "PostMaker", category: "Launchpads", cost: "Free", url: "https://postmaker.app", note: "Indie maker tool directory with simple submissions." },
+      { id: "makerthrive", name: "Makerthrive", category: "Launchpads", cost: "Free", url: "https://makerthrive.com", note: "Indie maker community with launch listings." },
+      { id: "builtbyindies", name: "BuiltByIndies", category: "Launchpads", cost: "Free", url: "https://builtbyindies.com", note: "Showcase of products built by indie developers." },
+      { id: "indiegoodies", name: "Indie Goodies", category: "Launchpads", cost: "Free", url: "https://indiegoodies.com", note: "Curated list of indie apps and tools." },
+      { id: "wip", name: "WIP", category: "Launchpads", cost: "Free / Paid", url: "https://wip.co", note: "Maker community for shipping updates and product profiles." },
+
+      // Software & Alternative Directories
+      { id: "alternativeto", name: "AlternativeTo", category: "Software & SEO", cost: "Free", url: "https://alternativeto.net", note: "High priority: list Mooziac as an open-source native alternative to YouTube Music Desktop App." },
+      { id: "saashub", name: "SaaSHub", category: "Software & SEO", cost: "Free", url: "https://www.saashub.com", note: "Software marketplace organized by categories and alternatives." },
+      { id: "sourceforge", name: "SourceForge", category: "Software & SEO", cost: "Free", url: "https://sourceforge.net", note: "High-authority open-source software directory." },
+      { id: "startupranking", name: "Startup Ranking", category: "Software & SEO", cost: "Free", url: "https://www.startupranking.com", note: "Public ranking profile with dofollow link upon approval." },
+      { id: "startupstash", name: "Startup Stash", category: "Software & SEO", cost: "Free / Paid", url: "https://startupstash.com", note: "Curated tech tools directory." },
+      { id: "startupbuffer", name: "Startup Buffer", category: "Software & SEO", cost: "Free / Paid", url: "https://startupbuffer.com", note: "Startup discovery directory." },
+      { id: "crunchbase", name: "Crunchbase", category: "Software & SEO", cost: "Free", url: "https://www.crunchbase.com", note: "Create a free basic profile for brand legitimacy and AI search indexing." },
+      { id: "wellfound", name: "Wellfound", category: "Software & SEO", cost: "Free", url: "https://wellfound.com", note: "Startup ecosystem profile." },
+      { id: "g2", name: "G2 / Capterra / GetApp", category: "Software & SEO", cost: "Free", url: "https://www.g2.com", note: "Optional free basic listing for desktop software credibility." },
+
+      // Dev Communities & Publishing
+      { id: "lobsters", name: "Lobsters", category: "Dev & Blogs", cost: "Free (Invite)", url: "https://lobste.rs", note: "Invite-only. Use the 'show' tag and focus on Swift/AppKit/VideoToolbox engineering." },
+      { id: "devto", name: "Dev.to", category: "Dev & Blogs", cost: "Free", url: "https://dev.to", note: "Publish an article with #opensource #showdev #swift #macos tags." },
+      { id: "hashnode", name: "Hashnode", category: "Dev & Blogs", cost: "Free", url: "https://hashnode.com", note: "Publish release/milestone posts and syndicate to Open Source feed." },
+      { id: "hackernoon", name: "HackerNoon", category: "Dev & Blogs", cost: "Free", url: "https://hackernoon.com", note: "Submit a technical deep-dive article via their dashboard." },
+      { id: "mastodon", name: "Mastodon / Fediverse", category: "Dev & Blogs", cost: "Free", url: "https://mastodon.social", note: "Share a demo clip + screenshots with #FOSS #OpenSource #macOS #Swift." },
+      { id: "medium", name: "Medium (macOS / Menu Bar)", category: "Dev & Blogs", cost: "Free", url: "https://medium.com", note: "Publish a build-story or pitch Mac power-user roundup writers." },
+
+      // Newsletters & Apple Press
+      { id: "console", name: "Console.dev", category: "Press & Newsletters", cost: "Email Pitch", url: "mailto:hello@console.dev", note: "Email hello@console.dev with your project details (favors early-stage/pre-1.0 open-source)." },
+      { id: "changelog", name: "The Changelog", category: "Press & Newsletters", cost: "Free Pitch", url: "https://changelog.com", note: "Submit open-source news/milestones to Changelog News." },
+      { id: "tldr", name: "TLDR Newsletter", category: "Press & Newsletters", cost: "Organic / Paid", url: "https://tldr.tech", note: "Editors pick from HN/GitHub trending; paid ads at advertise.tldr.tech." },
+      { id: "9to5mac", name: "9to5Mac", category: "Press & Newsletters", cost: "Email Pitch", url: "mailto:tips@9to5mac.com", note: "Email tips@9to5mac.com using the Press Pitch template + screenshots." },
+      { id: "macrumors", name: "MacRumors", category: "Press & Newsletters", cost: "Email Pitch", url: "https://www.macrumors.com/contact/", note: "Use their Tips/Contact form with the Press Pitch template." },
+      { id: "macstories", name: "MacStories", category: "Press & Newsletters", cost: "Email Pitch", url: "https://www.macstories.net/contact/", note: "Pitch native Swift/macOS craftsmanship and workflow features." },
+      { id: "sixcolors", name: "Six Colors", category: "Press & Newsletters", cost: "Email Pitch", url: "https://sixcolors.com/contact/", note: "Apple-focused editorial site that highlights clever indie Mac utilities." },
+      { id: "cultofmac", name: "Cult of Mac / AppleInsider", category: "Press & Newsletters", cost: "Email Pitch", url: "https://www.cultofmac.com/contact/", note: "Send news tips / press pitch with DMG link & screenshots." },
+      { id: "makeuseof", name: "MakeUseOf", category: "Press & Newsletters", cost: "Email Pitch", url: "https://www.makeuseof.com/contact/", note: "Pitch for 'Best free open-source macOS apps' roundups." }
+    ];
+
+    const STORAGE_KEY = "mooziac_submitted_sites_v1";
+    const DEFAULT_SUBMITTED = {
+      "mac-menubar-megalist": true,
+      "abordage-awesome-mac": true,
+      "gh-topic-menubar": true,
+      "open-source-mac-apps": true,
+      "jaywcjlove-awesome-mac": true
+    };
+    let submitted = { ...DEFAULT_SUBMITTED, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") };
+    let activeCategory = "All";
+    let hideDone = false;
+    let freeOnly = true;
+
+    // Render Launch Kit
+    const kitContainer = document.getElementById("kitFields");
+    KIT_FIELDS.forEach((f, idx) => {
+      const div = document.createElement("div");
+      div.className = "field";
+      const countText = `${f.value.length} chars`;
+      div.innerHTML = `
+        <div class="field-head">
+          <span class="field-label">${f.label}</span>
+          <span class="char-count">${countText}</span>
+          <button class="copy-btn" data-kit="${idx}">Copy</button>
+        </div>
+        <textarea class="field-text" rows="${f.rows}" readonly>${f.value}</textarea>
+      `;
+      kitContainer.appendChild(div);
+    });
+
+    kitContainer.addEventListener("click", (e) => {
+      const btn = e.target.closest(".copy-btn");
+      if (!btn) return;
+      const text = KIT_FIELDS[btn.dataset.kit].value;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = "Copied!";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = "Copy";
+          btn.classList.remove("copied");
+        }, 1400);
+      });
+    });
+
+    // Categories
+    const categories = ["All", ...new Set(SITES.map(s => s.category))];
+    const pillsEl = document.getElementById("categoryPills");
+
+    function renderPills() {
+      pillsEl.innerHTML = "";
+      categories.forEach(cat => {
+        const count = cat === "All" ? SITES.length : SITES.filter(s => s.category === cat).length;
+        const btn = document.createElement("button");
+        btn.className = `pill ${activeCategory === cat ? "active" : ""}`;
+        btn.textContent = `${cat} (${count})`;
+        btn.onclick = () => { activeCategory = cat; renderPills(); renderCards(); };
+        pillsEl.appendChild(btn);
+      });
+    }
+
+    function updateProgress() {
+      const doneCount = SITES.filter(s => submitted[s.id]).length;
+      const pct = Math.round((doneCount / SITES.length) * 100);
+      document.getElementById("progressText").textContent = `${doneCount} / ${SITES.length} submitted (${pct}%)`;
+      document.getElementById("progressFill").style.width = `${pct}%`;
+    }
+
+    function badgeClass(cost) {
+      if (cost.includes("Free") && !cost.includes("Paid")) return "free";
+      if (cost.includes("PR")) return "pr";
+      if (cost.includes("Paid")) return "paid";
+      return "";
+    }
+
+    function renderCards() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const cardsEl = document.getElementById("siteCards");
+      cardsEl.innerHTML = "";
+
+      const filtered = SITES.filter(s => {
+        if (activeCategory !== "All" && s.category !== activeCategory) return false;
+        if (freeOnly && s.cost === "Paid") return false;
+        if (hideDone && submitted[s.id]) return false;
+        if (q && !(s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q) || s.note.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      filtered.forEach(s => {
+        const isDone = !!submitted[s.id];
+        const utmUrl = s.url.startsWith("mailto:")
+          ? ""
+          : `https://mooziac.pages.dev?utm_source=${encodeURIComponent(s.id)}&utm_medium=directory`;
+
+        const card = document.createElement("div");
+        card.className = `card ${isDone ? "done" : ""}`;
+        card.innerHTML = `
+          <div>
+            <div class="card-top">
+              <h3 class="card-title">${s.name}</h3>
+            </div>
+            <div class="badges">
+              <span class="badge">${s.category}</span>
+              <span class="badge ${badgeClass(s.cost)}">${s.cost}</span>
+            </div>
+            <p class="card-desc" style="margin-top:10px;">${s.note}</p>
+          </div>
+          <div class="card-actions">
+            <label class="check-label">
+              <input type="checkbox" data-id="${s.id}" ${isDone ? "checked" : ""} />
+              Submitted
+            </label>
+            <div class="btn-group">
+              ${utmUrl ? `<button class="copy-btn" data-utm="${utmUrl}" title="Copy Mooziac URL with UTM tag for ${s.name}">Copy UTM</button>` : ""}
+              <a class="open-link" href="${s.url}" target="_blank" rel="noopener noreferrer">Open ↗</a>
+            </div>
+          </div>
+        `;
+        cardsEl.appendChild(card);
+      });
+      updateProgress();
+    }
+
+    document.getElementById("siteCards").addEventListener("change", (e) => {
+      if (e.target.matches("input[type='checkbox']")) {
+        const id = e.target.dataset.id;
+        submitted[id] = e.target.checked;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(submitted));
+        renderCards();
+      }
+    });
+
+    document.getElementById("siteCards").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-utm]");
+      if (!btn) return;
+      navigator.clipboard.writeText(btn.dataset.utm).then(() => {
+        btn.textContent = "Copied!";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = "Copy UTM";
+          btn.classList.remove("copied");
+        }, 1400);
+      });
+    });
+
+    document.getElementById("searchInput").addEventListener("input", renderCards);
+    document.getElementById("freeOnlyBtn").addEventListener("click", (e) => {
+      freeOnly = !freeOnly;
+      e.target.classList.toggle("active", freeOnly);
+      renderCards();
+    });
+    document.getElementById("hideDoneBtn").addEventListener("click", (e) => {
+      hideDone = !hideDone;
+      e.target.classList.toggle("active", hideDone);
+      renderCards();
+    });
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      if (confirm("Reset all submitted checkboxes?")) {
+        submitted = {};
+        localStorage.removeItem(STORAGE_KEY);
+        renderCards();
+      }
+    });
+
+    renderPills();
+    renderCards();
+  </script>
+</body>
+</html>

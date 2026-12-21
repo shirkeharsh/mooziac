@@ -4,6 +4,37 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Android 1.0.2] - 2026-12-21
+
+### Added
+- **Jam Session Controls**: Hosts can now accept or reject incoming listener join requests.
+- **Live Emoji Reactions**: Express yourself in the Jam lounge using the new emoji reaction button and grid menu.
+- **Discord Community**: Easily join the Mooziac community with a new welcome prompt and direct links in the settings footer.
+
+### Improved
+- **Jam Screen Redesign**: Refreshed the lounge layout with fixed headers and controls, keeping only the queue list scrollable.
+- **Smoother Progress Bar**: Enjoy smoother dragging, tap-to-seek functionality, and a dynamic thumb indicator in the Jam lounge player.
+- **App Updates**: The update system now more accurately parses platform-specific release notes for Android.
+
+## [Windows 1.0.1] - 2026-12-21
+
+### Added
+- **Discord Community Integration**: Added a welcome prompt on first launch and a quick shortcut in the system tray menu so you can easily join our community server.
+
+### Improved
+- **Smart Rating Prompts**: Adjusted our rating prompt criteria to feel less intrusive by requiring fewer total prompts and more completed songs.
+- **Smoother Updates**: Enhanced update checks to accurately target Windows releases and properly compare semantic versions.
+
+## [1.3.1] - 2026-12-21
+
+### Added
+- Added a friendly first-launch welcome prompt and menu bar option to join the official Mooziac Discord community.
+- Introduced live audio route monitoring to display connected headphones or earphones directly in the status menu.
+
+### Improved
+- Enhanced the menu bar status icon to dynamically reflect active headphones or festive icons.
+- Optimized app startup, update checking for macOS releases, and InnerTube client reliability with cached rules and faster window reopening.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added & Improved

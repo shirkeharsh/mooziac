@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mooziac — One-Click Creator &amp; Press Email Outreach</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #131722;
+      --surface-2: #1a2030;
+      --border: #273046;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #fa4059;
+      --accent-2: #8b7bff;
+      --green: #30d158;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 13, 18, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    header p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .progress { font-size: 13px; color: var(--muted); }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 600px) {
+      .container { grid-template-columns: 1fr; padding: 14px; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card.sent { opacity: 0.55; border-color: rgba(48, 209, 88, 0.4); }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .card-head h2 { margin: 0; font-size: 16px; }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .tag.direct { color: var(--green); border-color: rgba(48, 209, 88, 0.35); }
+    .to-row {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .to-row code { color: var(--text); font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
+    .subject-box, .body-box {
+      width: 100%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      padding: 9px 11px;
+      outline: none;
+    }
+    .body-box { resize: vertical; min-height: 190px; }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+    }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn:hover { border-color: var(--accent-2); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.secondary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+    .btn.copied { background: var(--green); border-color: var(--green); color: #041308; }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-label input { accent-color: var(--green); width: 15px; height: 15px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Mooziac — One-Click Email &amp; Creator Outreach</h1>
+      <p>Click <strong>Open in Mail App ↗</strong> to pre-fill To, Subject &amp; Body, or copy-paste into contact forms. Tip: attach <code>assets/gif.gif</code>!</p>
+    </div>
+    <div class="progress" id="progress">0 / 0 sent</div>
+  </header>
+
+  <main class="container" id="cards"></main>
+
+  <script>
+    const CONTACTS = [
+      {
+        id: "snazzylabs",
+        name: "Snazzy Labs (Quinn Nelson)",
+        type: "Direct Email",
+        email: "videos@snazzylabs.com",
+        altNote: "Backup: q@snazzylabs.com",
+        subject: "Native Swift Mac Menu Bar App for YouTube Music & 4K Video (No Electron)",
+        body: `Hi Quinn,
+
+Longtime viewer—your spotlights on native indie Mac utilities like One Thing and Folder Peek inspired a lot of how I approached this. I built Mooziac, a free, GPL-3.0 open-source macOS client for YouTube Music and 4K YouTube written in 100% pure Swift + AppKit (zero Electron/Chromium).
+
+A few Mac-native touches you might appreciate:
+• Hardware-accelerated playback via Apple VideoToolbox (Apple Silicon & Intel, macOS 13+)
+• Menu bar player + Hero Player mode with live 3D synchronized lyrics
+• An invisible 1mm trackpad edge volume slider, built-in Smart Audio/Video Trimmer, private Listen Along rooms, and native SponsorBlock
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Would love for you to check it out if you're ever putting together a Mac apps roundup!
+
+Best,
+Harsh`
+      },
+      {
+        id: "andrewtsai",
+        name: "Andrew Tsai",
+        type: "Direct Email",
+        email: "andrewtsai@intheblackmedia.com",
+        subject: "Native Swift + VideoToolbox YouTube 4K & Music Client for Apple Silicon",
+        body: `Hi Andrew,
+
+Big fan of your Apple Silicon & macOS deep dives! I built Mooziac, a free, GPL-3.0 open-source native macOS app written in pure Swift + AppKit (no Electron) for YouTube Music and 4K YouTube video playback.
+
+Because it uses Apple VideoToolbox for direct hardware decoding, it avoids the RAM and battery overhead of browser/Electron wrappers—plus it adds live 3D synced lyrics, an invisible 1mm trackpad edge volume slider, a built-in audio/video trimmer, and native SponsorBlock.
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Sharing in case it fits a future macOS / Apple Silicon utilities video!
+
+Best,
+Harsh`
+      },
+      {
+        id: "console",
+        name: "Console.dev (Open-Source Newsletter)",
+        type: "Direct Email",
+        email: "hello@console.dev",
+        subject: "Tool Submission: Mooziac – Native Swift/AppKit YouTube Music & 4K Mac Client",
+        body: `Hi Console.dev team,
+
+I'd love to submit Mooziac, a free, GPL-3.0 open-source macOS desktop client for YouTube Music and 4K YouTube built in 100% pure Swift and AppKit (zero Electron).
+
+Highlights:
+• Direct hardware decoding via Apple VideoToolbox (macOS 13+, Apple Silicon & Intel)
+• Live 3D synchronized lyrics & private Listen Along rooms
+• Built-in Smart Audio & Video Trimmer, 1mm trackpad edge volume slider, and native SponsorBlock
+
+GitHub: https://github.com/shirkeharsh/mooziac
+Website: https://mooziac.pages.dev
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Thanks for considering it!
+
+Best,
+Harsh`
+      },
+      {
+        id: "9to5mac",
+        name: "9to5Mac (Tips)",
+        type: "Direct Email",
+        email: "tips@9to5mac.com",
+        subject: "App Launch: Mooziac brings a native Swift YouTube Music & 4K client to macOS",
+        body: `Hi 9to5Mac team,
+
+I'm reaching out to share Mooziac, a free, open-source macOS app built in 100% native Swift and AppKit for YouTube Music and 4K YouTube video playback—with zero Electron or Chromium overhead.
+
+Highlights:
+• Direct hardware decoding via Apple VideoToolbox (Apple Silicon & Intel, macOS 13+)
+• Menu bar player + live 3D synchronized lyrics & private Listen Along rooms
+• Built-in Smart Audio & Video Trimmer, invisible 1mm trackpad edge volume slider, and native SponsorBlock
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Happy to share screenshots or a quick demo clip if you'd like to cover it!
+
+Best,
+Harsh`
+      },
+      {
+        id: "stephenrobles",
+        name: "Stephen Robles",
+        type: "Contact Form",
+        contactUrl: "https://beard.fm/contact",
+        subject: "Free Native Swift Mac App: Mooziac (YouTube Music + 4K Client)",
+        body: `Hi Stephen,
+
+Love your Mac workflow and menu bar app videos! I built Mooziac, a free, open-source macOS app in pure Swift + AppKit (zero Electron) for YouTube Music and 4K YouTube playback.
+
+Highlights:
+• Apple VideoToolbox hardware decoding (Apple Silicon & Intel, macOS 13+)
+• Menu bar music player + live 3D synchronized lyrics + private Listen Along rooms
+• Built-in Smart Audio/Video Trimmer, invisible 1mm trackpad edge volume slider, and native SponsorBlock
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Would be awesome if you'd like to try it for a future Mac apps episode!
+
+Best,
+Harsh`
+      },
+      {
+        id: "macmost",
+        name: "MacMost (Gary Rosenzweig)",
+        type: "Contact Form",
+        contactUrl: "https://macmost.com/contact",
+        subject: "App Suggestion: Mooziac (Free Open-Source Native Mac YouTube & Music Player)",
+        body: `Hi Gary,
+
+Thank you for all your Mac tutorials over the years! I'd love to share Mooziac, a free, open-source macOS app built in pure Swift and AppKit for YouTube Music and 4K YouTube videos—without the RAM or battery drain of browser/Electron wrappers.
+
+It supports macOS 13+ (both Apple Silicon and Intel) and includes menu bar controls, live 3D synced lyrics, a built-in audio/video trimmer, and SponsorBlock.
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Sharing in case it's helpful for a future free Mac utilities roundup!
+
+Best,
+Harsh`
+      },
+      {
+        id: "createdtech",
+        name: "Created Tech",
+        type: "YouTube About Email",
+        contactUrl: "https://www.youtube.com/@CreatedTech/about",
+        subject: "Free, Native Swift Mac App for Your Next \"Best Mac Apps\" Video",
+        body: `Hi Created Tech team,
+
+Big fan of your Mac app & menu bar setup videos! I built Mooziac, a free, GPL-3.0 open-source macOS app written in 100% pure Swift + AppKit (zero Electron) for YouTube Music and 4K YouTube playback.
+
+Features your viewers will love:
+• Menu bar music player + Hero Player mode with live 3D synchronized lyrics
+• Hardware-accelerated 4K playback via Apple VideoToolbox (Apple Silicon & Intel)
+• Invisible 1mm trackpad edge volume slider, Smart Audio/Video Trimmer, private Listen Along rooms, and native SponsorBlock
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Happy to send screenshots or a quick demo clip if you'd like to feature it!
+
+Best,
+Harsh`
+      },
+      {
+        id: "properhonesttech",
+        name: "Proper Honest Tech",
+        type: "YouTube About Email",
+        contactUrl: "https://www.youtube.com/@ProperHonestTech/about",
+        subject: "Free Open-Source Mac Utility: Mooziac (Native Swift YouTube Music & 4K Player)",
+        body: `Hi there,
+
+Love your practical macOS app guides! I built Mooziac, a free, open-source macOS app in pure Swift + AppKit (zero Electron) that turns YouTube Music and 4K YouTube into a lightweight native Mac experience.
+
+It includes Apple VideoToolbox hardware decoding, menu bar controls, live 3D synced lyrics, a built-in audio/video trimmer, a 1mm trackpad edge volume slider, and native SponsorBlock—all free under the GPL-3.0 license (macOS 13+, Apple Silicon & Intel).
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Sharing in case it fits a future free Mac apps roundup!
+
+Best,
+Harsh`
+      },
+      {
+        id: "macstories",
+        name: "MacStories",
+        type: "Contact Form",
+        contactUrl: "https://www.macstories.net/contact/",
+        subject: "App Launch: Mooziac – Native Swift + AppKit YouTube Music & 4K Client for macOS",
+        body: `Hi MacStories team,
+
+Sharing Mooziac, a free, open-source macOS app crafted in pure Swift + AppKit (zero Electron) for YouTube Music and 4K YouTube playback.
+
+Built with Apple VideoToolbox hardware decoding, it features a menu bar player, live 3D synchronized lyrics, private Listen Along rooms, a built-in Smart Audio & Video Trimmer, an invisible 1mm trackpad edge volume slider, and native SponsorBlock.
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Best,
+Harsh`
+      },
+      {
+        id: "macrumors",
+        name: "MacRumors (Tips)",
+        type: "Contact Form",
+        contactUrl: "https://www.macrumors.com/contact/",
+        subject: "App Launch: Mooziac – Free Open-Source Native Swift YouTube Music & 4K Mac App",
+        body: `Hi MacRumors team,
+
+Sharing Mooziac, a free, GPL-3.0 open-source macOS app built in pure Swift + AppKit (zero Electron) for YouTube Music and 4K YouTube playback on Apple Silicon & Intel (macOS 13+).
+
+Highlights: VideoToolbox hardware decoding, menu bar controls, live 3D synced lyrics, Listen Along rooms, Smart Audio/Video Trimmer, and native SponsorBlock.
+
+Website: https://mooziac.pages.dev
+GitHub: https://github.com/shirkeharsh/mooziac
+Direct DMG: https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg
+
+Best,
+Harsh`
+      },
+      {
+        id: "oliur",
+        name: "Oliur (X DM)",
+        type: "X DM (@oliur)",
+        contactUrl: "https://x.com/oliur",
+        subject: "Mooziac – Native Swift Mac App",
+        body: `Hey Oliur—built a free, open-source native Swift/AppKit YouTube Music & 4K Mac app called Mooziac (zero Electron, live 3D lyrics, invisible 1mm trackpad edge volume slider). Sharing in case you ever do a Mac apps showcase: https://mooziac.pages.dev`
+      }
+    ];
+
+    const STORAGE_KEY = "mooziac_outreach_sent_v1";
+    let sent = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const container = document.getElementById("cards");
+
+    function updateProgress() {
+      const done = CONTACTS.filter(c => sent[c.id]).length;
+      document.getElementById("progress").textContent = `${done} / ${CONTACTS.length} sent`;
+    }
+
+    function flashCopied(btn, originalText) {
+      btn.textContent = "Copied!";
+      btn.classList.add("copied");
+      setTimeout(() => {
+        btn.textContent = originalText;
+        btn.classList.remove("copied");
+      }, 1300);
+    }
+
+    function render() {
+      container.innerHTML = "";
+      CONTACTS.forEach(c => {
+        const isSent = !!sent[c.id];
+        const card = document.createElement("div");
+        card.className = `card ${isSent ? "sent" : ""}`;
+
+        const mailtoHref = c.email
+          ? `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(c.subject)}&body=${encodeURIComponent(c.body)}`
+          : "";
+
+        card.innerHTML = `
+          <div class="card-head">
+            <h2>${c.name}</h2>
+            <span class="tag ${c.email ? "direct" : ""}">${c.type}</span>
+          </div>
+          <div class="to-row">
+            <code>${c.email || c.contactUrl}</code>
+            ${c.email ? `<button class="btn" data-copy="${c.email}">Copy Email</button>` : ""}
+          </div>
+          <input class="subject-box" type="text" readonly value="${c.subject.replace(/"/g, "&quot;")}" />
+          <textarea class="body-box" readonly>${c.body}</textarea>
+          <div class="actions">
+            <label class="check-label">
+              <input type="checkbox" data-sent="${c.id}" ${isSent ? "checked" : ""} />
+              Sent
+            </label>
+            <div class="btns">
+              <button class="btn" data-copy-subj="${c.id}">Copy Subject</button>
+              <button class="btn" data-copy-body="${c.id}">Copy Body</button>
+              ${mailtoHref
+                ? `<a class="btn primary" href="${mailtoHref}">Open in Mail App ↗</a>`
+                : `<a class="btn secondary" href="${c.contactUrl}" target="_blank" rel="noopener noreferrer">Open Contact Page ↗</a>`
+              }
+            </div>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+      updateProgress();
+    }
+
+    container.addEventListener("click", (e) => {
+      const copyValBtn = e.target.closest("[data-copy]");
+      if (copyValBtn) {
+        navigator.clipboard.writeText(copyValBtn.dataset.copy).then(() => flashCopied(copyValBtn, "Copy Email"));
+        return;
+      }
+      const subjBtn = e.target.closest("[data-copy-subj]");
+      if (subjBtn) {
+        const item = CONTACTS.find(c => c.id === subjBtn.dataset.copySubj);
+        navigator.clipboard.writeText(item.subject).then(() => flashCopied(subjBtn, "Copy Subject"));
+        return;
+      }
+      const bodyBtn = e.target.closest("[data-copy-body]");
+      if (bodyBtn) {
+        const item = CONTACTS.find(c => c.id === bodyBtn.dataset.copyBody);
+        navigator.clipboard.writeText(item.body).then(() => flashCopied(bodyBtn, "Copy Body"));
+      }
+    });
+
+    container.addEventListener("change", (e) => {
+      if (e.target.matches("[data-sent]")) {
+        sent[e.target.dataset.sent] = e.target.checked;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sent));
+        render();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
