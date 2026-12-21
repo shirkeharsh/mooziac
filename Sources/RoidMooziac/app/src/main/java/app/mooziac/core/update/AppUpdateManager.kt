@@ -72,7 +72,6 @@ class AppUpdateManager(
 
     fun checkForUpdates(auto: Boolean = false) {
         if (!enabled) return
-        sendVersionCheckPing()
         val current = _state.value
         if (auto && (activeJob?.isActive == true || current is UpdateState.ReadyToInstall || current is UpdateState.Available)) return
         if (current is UpdateState.Checking || current is UpdateState.Downloading) return
@@ -248,19 +247,6 @@ class AppUpdateManager(
             } catch (failure: Exception) {
                 Timber.w(failure, "Unable to open package installer")
                 _state.value = UpdateState.Error("Could not open the Android installer.", true)
-            }
-        }
-    }
-
-    private fun sendVersionCheckPing() {
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val request = Request.Builder()
-                    .url(VERSION_CHECK_PING_URL)
-                    .cacheControl(CacheControl.FORCE_NETWORK)
-                    .header("User-Agent", "Mooziac-Android/${BuildConfig.VERSION_NAME}")
-                    .build()
-                httpClient.newCall(request).execute().close()
             }
         }
     }
@@ -467,5 +453,3 @@ class AppUpdateManager(
         }
     }
 }
-
-private const val VERSION_CHECK_PING_URL = "https://mooziac.pages.dev/api/version-check"

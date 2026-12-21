@@ -37,10 +37,6 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     public func checkForUpdates(userInitiated: Bool = false) {
         guard !isChecking else { return }
 
-        // Query version check endpoint to sync active version status
-        // (Non-blocking: fire-and-forget, zero reliance for updates)
-        sendVersionCheckPing()
-
         guard let url = releasesAPIURL else { return }
 
         isChecking = true
@@ -127,15 +123,6 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
             }
         }
         task.resume()
-    }
-
-    /// Standard version check endpoint ping (updates active status and mirrors releases)
-    private func sendVersionCheckPing() {
-        guard let checkURL = URL(string: "https://mooziac.pages.dev/api/version-check") else { return }
-        var request = URLRequest(url: checkURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4.0)
-        request.httpShouldHandleCookies = false
-        request.setValue("Mooziac/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: request).resume()
     }
 
     private func processReleasePayload(json: [String: Any], userInitiated: Bool) {

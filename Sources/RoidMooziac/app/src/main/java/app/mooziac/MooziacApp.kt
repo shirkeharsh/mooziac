@@ -23,24 +23,7 @@ class MooziacApp : Application(), SingletonImageLoader.Factory {
             Timber.plant(Timber.DebugTree())
         }
         graph = AppGraph(this)
-        sendVersionCheckPing()
         app.mooziac.core.touch.MooziTouch.restore(this)
-    }
-
-    private fun sendVersionCheckPing() {
-        runCatching {
-            val req = okhttp3.Request.Builder()
-                .url("https://mooziac.pages.dev/api/version-check")
-                .header("User-Agent", "Mooziac-Android/${BuildConfig.VERSION_NAME}")
-                .header("Cache-Control", "no-cache")
-                .build()
-            graph.httpClient.newCall(req).enqueue(object : okhttp3.Callback {
-                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
-                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                    response.close()
-                }
-            })
-        }
     }
 
     override fun newImageLoader(context: Context): ImageLoader {
