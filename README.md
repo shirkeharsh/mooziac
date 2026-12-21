@@ -197,6 +197,10 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 1. Download [`Mooziac-arm64-v8a.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-arm64-v8a.apk) (modern 64-bit devices), [`Mooziac-armeabi-v7a-32bit.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-armeabi-v7a-32bit.apk) (32-bit devices), or [`Mooziac-universal.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-universal.apk) from Releases.
 2. Open the APK on your Android device (Android 8.0+) and allow installation from your browser or file manager.
 
+**Auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
+- App source URL: `https://github.com/shirkeharsh/mooziac`
+- APK Filter RegEx: `arm64-v8a\.apk$` (or `armeabi-v7a.*\.apk$` for 32-bit / `universal\.apk$` for universal)
+
 ---
 
 ## Shortcuts & Gestures (Desktop)
