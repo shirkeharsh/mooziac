@@ -296,7 +296,11 @@ class AppUpdateManager(
 
     /** Parses a single GitHub Release JSON object. */
     private fun parseGitHubRelease(obj: JsonObject): UpdateRelease {
-        val tagName = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
+        val rawTag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
+        if (rawTag.startsWith("mac-", ignoreCase = true) || rawTag.startsWith("win-", ignoreCase = true)) {
+            return UpdateRelease(versionCode = 0, versionName = BuildConfig.VERSION_NAME)
+        }
+        val tagName = rawTag.removePrefix("android-").removePrefix("ANDROID-")
         val notes = obj["body"]?.jsonPrimitive?.content.orEmpty()
         val assets = obj["assets"]?.jsonArray.orEmpty().mapNotNull { el ->
             val asset = el.jsonObject
@@ -339,10 +343,41 @@ class AppUpdateManager(
         return UpdateRelease(
             versionCode = parsedCode,
             versionName = parsedVersionName,
-            notes = notes,
+            notes = extractPlatformSection(notes, "android"),
             apkUrl = fallbackApk,
             apks = apks,
         )
+    }
+
+    private fun extractPlatformSection(raw: String, platform: String): String {
+        val lines = raw.lines()
+        val hasPlatformHeadings = lines.any { line ->
+            val t = line.trim().lowercase()
+            t.startsWith("## ") || t.startsWith("### ")
+        }.let { hasH ->
+            hasH && lines.any { l ->
+                val t = l.trim().lowercase()
+                (t.startsWith("## ") || t.startsWith("### ")) &&
+                    (t.contains("macos") || t.contains("windows") || t.contains("android"))
+            }
+        }
+        if (!hasPlatformHeadings) return raw
+        val picked = mutableListOf<String>()
+        var inTarget = false
+        for (line in lines) {
+            val t = line.trim().lowercase()
+            if (t.startsWith("## ") || t.startsWith("### ")) {
+                if (t.contains(platform)) {
+                    inTarget = true
+                    continue
+                } else if (inTarget) {
+                    break
+                }
+            } else if (inTarget) {
+                picked.add(line)
+            }
+        }
+        return if (picked.isNotEmpty()) picked.joinToString("\n") else raw
     }
 
     private fun isNewerRelease(release: UpdateRelease): Boolean {

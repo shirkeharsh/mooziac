@@ -3,6 +3,7 @@ import CoreAudio
 
 final class AudioRouteMonitor {
     static let shared = AudioRouteMonitor()
+    static let outputDeviceDidChangeNotification = Notification.Name("Mooziac_OutputDeviceDidChange")
     
     var isAutoPauseOnDisconnectEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "YTM_isAutoPauseOnDisconnectEnabled") as? Bool ?? true }
@@ -93,6 +94,72 @@ final class AudioRouteMonitor {
             }
         }
         lastOutputDeviceID = newDeviceID
+        NotificationCenter.default.post(name: Self.outputDeviceDidChangeNotification, object: nil)
+    }
+
+    /// Returns an Apple SF Symbol name (AirPods / Headphones) when earphones or headphones
+    /// are the active output device, or `nil` for speakers / other outputs.
+    var currentEarphoneSymbolName: String? {
+        let deviceID = getCurrentOutputDeviceID()
+        guard deviceID != kAudioObjectUnknown else { return nil }
+
+        let transport = getTransportType(deviceID)
+        let name = (getDeviceName(deviceID) ?? "").lowercased()
+
+        if transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE {
+            if name.contains("airpods max") { return "airpodsmax" }
+            if name.contains("airpods pro") { return "airpodspro" }
+            if name.contains("airpods") { return "airpods" }
+            // Non-Apple Bluetooth headphones/earbuds: still show Apple's AirPods / earpiece symbol as requested
+            return "airpods"
+        }
+
+        if transport == kAudioDeviceTransportTypeBuiltIn {
+            // 'hdpn' (0x6864706E) = wired 3.5mm headphone jack active
+            if getOutputDataSource(deviceID) == 0x6864706E || name.contains("headphone") {
+                return "airpods"
+            }
+        }
+
+        return nil
+    }
+
+    private func getTransportType(_ deviceID: AudioObjectID) -> UInt32 {
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &transport)
+        return status == noErr ? transport : 0
+    }
+
+    private func getOutputDataSource(_ deviceID: AudioObjectID) -> UInt32 {
+        var source: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &source)
+        return status == noErr ? source : 0
+    }
+
+    private func getDeviceName(_ deviceID: AudioObjectID) -> String? {
+        var name: CFString = "" as CFString
+        var size = UInt32(MemoryLayout<CFString>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = withUnsafeMutablePointer(to: &name) { ptr in
+            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, ptr)
+        }
+        return status == noErr ? (name as String) : nil
     }
     
     private func getCurrentOutputDeviceID() -> AudioObjectID {

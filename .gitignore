@@ -67,3 +67,4 @@ webplayer/
 README.old.md
 
 .working_state_backup/
+.release/

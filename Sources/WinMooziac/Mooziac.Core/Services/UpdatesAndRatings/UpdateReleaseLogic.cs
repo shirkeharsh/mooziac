@@ -61,6 +61,9 @@ public static class UpdateReleaseLogic
     private static GitHubExeReleaseAsset? ParseSingleRelease(JsonElement root)
     {
         string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "") : "";
+        if (tag.StartsWith("mac-", StringComparison.OrdinalIgnoreCase) ||
+            tag.StartsWith("android-", StringComparison.OrdinalIgnoreCase))
+            return null;
         string body = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
@@ -125,7 +128,10 @@ public static class UpdateReleaseLogic
         if (winMatch.Success && Version.TryParse(winMatch.Groups[1].Value, out version!))
             return true;
 
-        string tag = (remote.TagName ?? "").Trim().TrimStart('v', 'V');
+        string tag = (remote.TagName ?? "").Trim();
+        if (tag.StartsWith("win-", StringComparison.OrdinalIgnoreCase))
+            tag = tag[4..];
+        tag = tag.TrimStart('v', 'V');
         if (Version.TryParse(tag, out version!))
             return true;
 
@@ -133,15 +139,49 @@ public static class UpdateReleaseLogic
         return false;
     }
 
+    private static string ExtractPlatformSection(string raw, string platform)
+    {
+        var lines = raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+        bool hasPlatformHeadings = lines.Any(line =>
+        {
+            string t = line.Trim().ToLowerInvariant();
+            return (t.StartsWith("## ") || t.StartsWith("### "))
+                && (t.Contains("macos") || t.Contains("windows") || t.Contains("android"));
+        });
+        if (!hasPlatformHeadings) return raw;
+
+        var picked = new List<string>();
+        bool inTarget = false;
+        foreach (string line in lines)
+        {
+            string t = line.Trim().ToLowerInvariant();
+            if (t.StartsWith("## ") || t.StartsWith("### "))
+            {
+                if (t.Contains(platform, StringComparison.Ordinal))
+                {
+                    inTarget = true;
+                    continue;
+                }
+                if (inTarget) break;
+            }
+            else if (inTarget)
+            {
+                picked.Add(line);
+            }
+        }
+        return picked.Count > 0 ? string.Join("\n", picked) : raw;
+    }
+
     public static string FormatCompactReleaseNotes(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return "• Performance improvements and bug fixes.";
 
+        string scoped = ExtractPlatformSection(raw, "windows");
         var filtered = new List<string>();
         bool skippingCredits = false;
 
-        foreach (string rawLine in raw.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        foreach (string rawLine in scoped.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
         {
             string line = rawLine.Trim();
             if (line.StartsWith('#'))

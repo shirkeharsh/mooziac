@@ -86,12 +86,26 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
                 if let list = rawObj as? [[String: Any]] {
                     selected = list.first { rel in
                         if (rel["draft"] as? Bool) == true || (rel["prerelease"] as? Bool) == true { return false }
+                        let tag = ((rel["tag_name"] as? String) ?? "").lowercased()
+                        if tag.hasPrefix("win-") || tag.hasPrefix("android-") { return false }
                         let assets = (rel["assets"] as? [[String: Any]]) ?? []
                         return assets.contains { a in
-                            let n = (a["name"] as? String) ?? ""
-                            return n.hasSuffix(".zip") || n.hasSuffix(".dmg")
+                            let n = ((a["name"] as? String) ?? "").lowercased()
+                            return n == "mooziac.zip" || n.hasSuffix(".dmg")
                         }
-                    } ?? list.first
+                    }
+                    if selected == nil {
+                        if userInitiated {
+                            DispatchQueue.main.async {
+                                self.showAlert(
+                                    title: "You're up to date!",
+                                    message: "Mooziac \(self.currentVersion) is currently the newest version available.",
+                                    style: .informational
+                                )
+                            }
+                        }
+                        return
+                    }
                 } else {
                     selected = rawObj as? [String: Any]
                 }
@@ -196,10 +210,15 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    /// Compare semantic versions (e.g. "v1.0.1" vs "1.0.0")
+    /// Compare semantic versions (e.g. "mac-v1.3.2" or "v1.0.1" vs "1.0.0")
     public func isVersion(_ remote: String, newerThan local: String) -> Bool {
-        let cleanRemote = remote.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-        let cleanLocal = local.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        let normalize: (String) -> String = { raw in
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.lowercased().hasPrefix("mac-") { s = String(s.dropFirst(4)) }
+            return s.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        }
+        let cleanRemote = normalize(remote)
+        let cleanLocal = normalize(local)
 
         let remoteParts = cleanRemote.split(separator: ".").compactMap { Int($0) }
         let localParts = cleanLocal.split(separator: ".").compactMap { Int($0) }
@@ -214,11 +233,39 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
         return false
     }
 
+    private static func extractPlatformSection(_ raw: String, platform: String) -> String {
+        let lines = raw.components(separatedBy: .newlines)
+        let hasPlatformHeadings = lines.contains { line in
+            let t = line.trimmingCharacters(in: .whitespaces).lowercased()
+            return (t.hasPrefix("## ") || t.hasPrefix("### "))
+                && (t.contains("macos") || t.contains("windows") || t.contains("android"))
+        }
+        guard hasPlatformHeadings else { return raw }
+
+        var picked: [String] = []
+        var inTarget = false
+        for line in lines {
+            let t = line.trimmingCharacters(in: .whitespaces).lowercased()
+            if t.hasPrefix("## ") || t.hasPrefix("### ") {
+                if t.contains(platform) {
+                    inTarget = true
+                    continue
+                } else if inTarget {
+                    break
+                }
+            } else if inTarget {
+                picked.append(line)
+            }
+        }
+        return picked.isEmpty ? raw : picked.joined(separator: "\n")
+    }
+
     private func formatCompactReleaseNotes(_ raw: String) -> String {
+        let scoped = Self.extractPlatformSection(raw, platform: "macos")
         var filteredLines: [String] = []
         var skippingCreditsSection = false
 
-        for rawLine in raw.components(separatedBy: .newlines) {
+        for rawLine in scoped.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.starts(with: "#") {
                 let lower = line.lowercased()

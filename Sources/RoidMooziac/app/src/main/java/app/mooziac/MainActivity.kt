@@ -20,21 +20,33 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.spring
 import kotlin.math.abs
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -45,14 +57,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -307,7 +324,6 @@ class MainActivity : ComponentActivity() {
                     val discordScope = rememberCoroutineScope()
                     AlertDialog(
                         onDismissRequest = { showDiscordInvitePopup = false },
-                        containerColor = tokens.surfaceCard,
                         titleContentColor = tokens.textPrimary,
                         textContentColor = tokens.textSecondary,
                         title = { Text("Join the Mooziac Discord") },
@@ -339,6 +355,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val hasTrack = playerState.currentTrack != null
                 val musicActive = hasTrack && !youtubeMode && !playerState.isYouTubePlayback
+                val jamRoom by graph.jamClient.snapshot.collectAsState()
+                val hideMiniPlayerForLounge = selectedTab == MooziacTab.JAM && !showSettings && !detailShowing && jamRoom.joined
                 val dock = remember(graph.player) { MiniPlayerDock(graph.player) }
                 LaunchedEffect(musicActive) {
                     if (!musicActive) dock.move?.let(dock::finish)
@@ -498,7 +516,7 @@ class MainActivity : ComponentActivity() {
                                     .padding(bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                if (musicActive && (!showSettings || hasMiniPlayer)) {
+                                if (musicActive && !hideMiniPlayerForLounge && (!showSettings || hasMiniPlayer)) {
                                     // Keep a non-interactive landing spot above navigation for the return trip.
                                     Box(
                                         Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(62.dp)
@@ -544,7 +562,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                            if (musicActive) MovingMiniPlayer(dock, playerState, cover)
+                            if (musicActive && !hideMiniPlayerForLounge) MovingMiniPlayer(dock, playerState, cover)
                         }
                     }
 
@@ -625,6 +643,76 @@ class MainActivity : ComponentActivity() {
                                 .padding(bottom = if (sheetShowing) 0.dp else 136.dp)
                                 .height(if (sheetShowing) 240.dp else 166.dp),
                         )
+                    }
+
+                    val pendingJoin = if (jamRoom.isHost) jamRoom.pendingRequests.firstOrNull() else null
+                    AnimatedVisibility(
+                        visible = pendingJoin != null,
+                        enter = slideInVertically { -it } + fadeIn(),
+                        exit = slideOutVertically { -it } + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        pendingJoin?.let { req ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = tokens.dialogSurface,
+                                tonalElevation = 8.dp,
+                                shadowElevation = 10.dp,
+                                border = BorderStroke(1.dp, tokens.glassBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.accent.copy(alpha = 0.18f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = req.displayName.take(1).uppercase(),
+                                            color = tokens.accent,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${req.displayName} wants to join",
+                                            color = tokens.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val extra = jamRoom.pendingRequests.size - 1
+                                        Text(
+                                            text = if (extra > 0) "Lounge ${jamRoom.code} · +$extra more waiting" else "Lounge ${jamRoom.code}",
+                                            color = tokens.textSecondary,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                    TextButton(onClick = { graph.jamClient.denyGuest(req.clientId) }) {
+                                        Text("Reject", color = MaterialTheme.colorScheme.error)
+                                    }
+                                    Button(
+                                        onClick = { graph.jamClient.approveGuest(req.clientId) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = tokens.accent,
+                                            contentColor = tokens.onAccent,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Accept")
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     playerMenu?.let { menu ->

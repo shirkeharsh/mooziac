@@ -20,12 +20,20 @@ public sealed class DiscordPromptWindow : WindowEx
         Title = "Join Mooziac Discord";
         IsResizable = false;
         IsMaximizable = false;
+        IsMinimizable = false;
+        ExtendsContentIntoTitleBar = true;
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
         if (AppWindow.Presenter is OverlappedPresenter p)
+        {
             p.IsAlwaysOnTop = true;
+            p.IsMinimizable = false;
+            p.IsMaximizable = false;
+            p.IsResizable = false;
+            p.SetBorderAndTitleBar(true, false);
+        }
 
-        AppWindow.Resize(new SizeInt32(340, 250));
+        this.SetWindowSize(360, 300);
         this.CenterOnScreen();
 
         Content = BuildUi();

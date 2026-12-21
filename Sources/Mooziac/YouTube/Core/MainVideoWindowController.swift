@@ -903,13 +903,13 @@ public class MainVideoWindowController: NSWindowController, NSWindowDelegate, Mo
         VideoPlayerCoordinator.shared.pause()
         HoverPreviewManager.shared.teardown()
         if nativeShell != nil {
-            // Keep the (blank, silent) web view warm for a while so the next open is fast.
-            // It is still torn down automatically after `webViewIdleTeardownDelay`.
+            // Keep the (blank, silent) web view and InnerTubeClient warm so the next open is fast.
+            // Both tear down automatically after their idle timeouts.
             stopHiddenWebPlayer()
         } else {
             teardownWebView()
+            InnerTubeClient.shared.shutdown()
         }
-        InnerTubeClient.shared.shutdown()
         isPlayerFullscreen = false
         wasWindowAlreadyInFullScreenBeforePlayer = false
         NSApp.presentationOptions = []

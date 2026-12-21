@@ -150,9 +150,30 @@ class StatusItemManager: NSObject {
         }
         
         setupScrollMonitors()
+
+        NotificationCenter.default.addObserver(
+            forName: AudioRouteMonitor.outputDeviceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, let button = self.statusItem?.button else { return }
+            if !ListenTogetherManager.shared.isInRoom {
+                self.restoreDefaultIcon(button)
+            }
+        }
     }
     
     private func restoreDefaultIcon(_ button: NSStatusBarButton) {
+        if let symbolName = AudioRouteMonitor.shared.currentEarphoneSymbolName {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            if let icon = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mooziac")
+                ?? NSImage(systemSymbolName: "airpods", accessibilityDescription: "Mooziac")
+                ?? NSImage(systemSymbolName: "headphones", accessibilityDescription: "Mooziac"))?.withSymbolConfiguration(config) {
+                icon.isTemplate = true
+                button.image = icon
+                return
+            }
+        }
         if let customIcon = Bundle.main.image(forResource: "MenuBarIcon") ?? Bundle.main.image(forResource: "MOOZIAC_transparent") {
             let size = NSSize(width: 18, height: 18)
             let festive = NSImage(size: size, flipped: false) { [weak button] _ in

@@ -22,11 +22,12 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
     static let shared = InnerTubeClient()
 
     private var webView: WKWebView?
+    private var cachedRuleList: WKContentRuleList?
     private var isReady = false
     private var isStarting = false
     private var waiting: [(Bool) -> Void] = []
     private var idleWorkItem: DispatchWorkItem?
-    private static let idleTimeoutSeconds: TimeInterval = 60
+    private static let idleTimeoutSeconds: TimeInterval = 600
 
     private override init() { super.init() }
 
@@ -79,6 +80,12 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
         wv.navigationDelegate = self
         self.webView = wv
 
+        if let cached = cachedRuleList {
+            wv.configuration.userContentController.add(cached)
+            wv.load(URLRequest(url: URL(string: "https://www.youtube.com/")!))
+            return
+        }
+
         // The hidden page never needs pictures, video or fonts: block them to keep it light.
         let rules = """
         [{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]
@@ -89,7 +96,10 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
         ) { [weak self, weak wv] list, _ in
             DispatchQueue.main.async {
                 guard let self, let wv, self.webView === wv else { return }
-                if let list { wv.configuration.userContentController.add(list) }
+                if let list {
+                    self.cachedRuleList = list
+                    wv.configuration.userContentController.add(list)
+                }
                 wv.load(URLRequest(url: URL(string: "https://www.youtube.com/")!))
             }
         }
@@ -113,7 +123,16 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        failIfCurrent(webView)
+        guard webView === self.webView else { return }
+        self.webView?.navigationDelegate = nil
+        self.webView = nil
+        self.isReady = false
+        if !waiting.isEmpty {
+            self.isStarting = true
+            start()
+        } else {
+            self.isStarting = false
+        }
     }
 
     private func failIfCurrent(_ wv: WKWebView) {
@@ -128,9 +147,9 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
         const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s));
         return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
     };
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 100; i++) {
         if (window.ytcfg && ytcfg.get && ytcfg.get('INNERTUBE_API_KEY') && ytcfg.get('INNERTUBE_CONTEXT')) break;
-        await new Promise(r => setTimeout(r, 100));
+        await new Promise(r => setTimeout(r, 50));
     }
     if (!(window.ytcfg && ytcfg.get && ytcfg.get('INNERTUBE_API_KEY'))) throw new Error('ytcfg unavailable');
     const key = ytcfg.get('INNERTUBE_API_KEY');
@@ -154,12 +173,17 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
     return await res.text();
     """#
 
-    private func request(endpoint: String, body: [String: Any], completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
+    private func request(endpoint: String, body: [String: Any], canRetry: Bool = true, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
         whenReady { [weak self] ok in
             guard ok, let self, let wv = self.webView,
                   let data = try? JSONSerialization.data(withJSONObject: body),
                   let bodyString = String(data: data, encoding: .utf8) else {
-                completion(.failure(InnerTubeError.notReady))
+                if canRetry, let self {
+                    self.shutdown()
+                    self.request(endpoint: endpoint, body: body, canRetry: false, completion: completion)
+                } else {
+                    completion(.failure(InnerTubeError.notReady))
+                }
                 return
             }
             wv.callAsyncJavaScript(
@@ -171,7 +195,12 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
                 DispatchQueue.main.async {
                     switch result {
                     case .failure(let error):
-                        completion(.failure(error))
+                        if canRetry {
+                            self.shutdown()
+                            self.request(endpoint: endpoint, body: body, canRetry: false, completion: completion)
+                        } else {
+                            completion(.failure(error))
+                        }
                     case .success(let value):
                         guard let text = value as? String,
                               let raw = text.data(using: .utf8),

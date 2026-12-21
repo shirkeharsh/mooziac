@@ -105,16 +105,3 @@ jobs:
             Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
           retention-days: 1
           if-no-files-found: error
-
-      - name: Upload Mooziac.exe & Installer to ci-latest prerelease
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          gh release view ci-latest *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create ci-latest --prerelease --title "CI Latest Build" --notes "Automated Windows x64 single-file & installer builds" publish/Mooziac.exe Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
-          } else {
-            gh release upload ci-latest publish/Mooziac.exe Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe --clobber
-          }

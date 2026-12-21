@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -23,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -62,145 +66,133 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
     val connected = showLounge(room)
     var info by remember(room.code) { mutableStateOf(false) }
     var expanded by remember(room.code) { mutableStateOf(false) }
+    var showEmojiGrid by remember(room.code) { mutableStateOf(false) }
     val visible = loungeVisible(active && !info)
     val animateRows = visible && !LocalLowPower.current
     val bursts = rememberLoungeBursts(graph, room.code, visible && connected)
     val list = rememberLazyListState()
-    val stageVisible by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    val stageVisible = connected || list.firstVisibleItemIndex == 0
     val queue = remember(room.queue, room.isHost, playback.queue, playback.queueIndex, playback.repeatMode) {
         if (room.isHost && room.queue.isEmpty()) upcomingIndices(playback).map { playback.queue[it] }
         else room.queue
     }
     LaunchedEffect(connected, room.isPendingApproval) { list.scrollToItem(0) }
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp)) {
-        val height = minOf(maxWidth * 0.83f, (maxHeight - bottomInsetPadding) * 0.46f).coerceIn(200.dp, 320.dp)
-        LazyColumn(
-            state = list, modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = bottomInsetPadding),
-            verticalArrangement = Arrangement.spacedBy(13.dp),
-        ) {
-            item("stage") {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            "Lounge",
-                            color = tokens.textPrimary,
-                            fontFamily = AppDisplayFontFamily,
-                            fontSize = if (connected) 27.sp else 33.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.7).sp,
-                            maxLines = 1,
-                        )
-                        Spacer(Modifier.weight(1f))
-                        if (connected) {
-                            Row(
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(tokens.glassStrongFill)
-                                    .clickable(onClickLabel = "Room information") { info = true }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(Modifier.size(6.dp).background(Color(0xFF35C87A), CircleShape))
-                                Text(
-                                    room.code,
-                                    color = tokens.textPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Icon(Icons.Rounded.Info, null, Modifier.size(13.dp), tint = tokens.textSecondary)
-                            }
-                            IconButton(
-                                onClick = { shareLounge(context, room.code) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(Icons.Rounded.Share, "Invite to Lounge", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
-                            }
-                            IconButton(
-                                onClick = { client.disconnect() },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Leave Lounge",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+        val stageHeight = if (connected) {
+            minOf(maxWidth * 0.62f, (maxHeight - bottomInsetPadding) * 0.28f).coerceIn(145.dp, 220.dp)
+        } else {
+            minOf(maxWidth * 0.83f, (maxHeight - bottomInsetPadding) * 0.46f).coerceIn(200.dp, 320.dp)
+        }
+        Column(Modifier.fillMaxSize()) {
+            // Fixed header + player + controls when connected; only the lower list scrolls.
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "Lounge",
+                        color = tokens.textPrimary,
+                        fontFamily = AppDisplayFontFamily,
+                        fontSize = if (connected) 26.sp else 33.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.7).sp,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (connected) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(tokens.glassStrongFill)
+                                .clickable(onClickLabel = "Room information") { info = true }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).background(Color(0xFF35C87A), CircleShape))
+                            Text(
+                                room.code,
+                                color = tokens.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Icon(Icons.Rounded.Info, null, Modifier.size(13.dp), tint = tokens.textSecondary)
                         }
-                        val haptics = app.mooziac.ui.chrome.rememberMooziacHaptics()
                         IconButton(
-                            onClick = { haptics.click(); onOpenSettings() },
+                            onClick = { shareLounge(context, room.code) },
                             modifier = Modifier.size(36.dp),
                         ) {
-                            app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 22.dp, avatarSize = 28.dp)
+                            Icon(Icons.Rounded.Share, "Invite to Lounge", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { client.disconnect() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Leave Lounge",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
-                    val showVideo = connected && active && playback.isVideoMode && !playback.isYouTubePlayback &&
+                    val haptics = app.mooziac.ui.chrome.rememberMooziacHaptics()
+                    IconButton(
+                        onClick = { haptics.click(); onOpenSettings() },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        app.mooziac.ui.chrome.AccountAvatarIcon(graph = graph, tint = tokens.textPrimary, iconSize = 22.dp, avatarSize = 28.dp)
+                    }
+                }
+                if (connected) {
+                    val showVideo = active && playback.isVideoMode && !playback.isYouTubePlayback &&
                         playback.currentTrack?.id == room.currentTrack?.id && room.currentTrack != null
                     if (showVideo) {
                         androidx.compose.ui.viewinterop.AndroidView(
                             factory = { ctx -> androidx.media3.ui.PlayerView(ctx).apply { useController = false } },
                             update = { it.player = graph.player.controller },
                             onRelease = { it.player = null },
-                            modifier = Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(18.dp)).background(Color.Black),
+                            modifier = Modifier.fillMaxWidth().height(stageHeight).clip(RoundedCornerShape(18.dp)).background(Color.Black),
                         )
-                    } else LoungeStage(graph, room, visible && stageVisible, bursts,
-                        Modifier.fillMaxWidth().height(height))
-                    if (connected) {
-                        val song = room.currentTrack
-                        Text(song?.title ?: "Ready to listen", color = tokens.textPrimary, maxLines = 2,
-                            fontFamily = AppDisplayFontFamily, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-                        Text(song?.artist ?: if (room.isHost) "Play a song to start" else "Waiting for the host",
-                            color = tokens.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (song != null && song.id == playback.currentTrack?.id && !playback.isYouTubePlayback) {
-                            TextButton(onClick = graph.player::toggleVideoMode, enabled = !playback.isLoading) {
-                                Text(if (playback.isVideoMode) "Audio only" else "Watch together")
-                            }
-                        }
-                        if (song != null) LoungeProgress(graph, room, visible && stageVisible)
-                    } else if (!room.isPendingApproval) {
-                        Text("Music feels better together", color = tokens.textPrimary,
-                            fontFamily = AppDisplayFontFamily, fontSize = 23.sp, fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center)
-                        Text("Listen together on Mac, Windows and Android", textAlign = TextAlign.Center,
-                            color = tokens.textSecondary, fontSize = 13.sp)
+                    } else {
+                        LoungeStage(graph, room, visible, bursts, Modifier.fillMaxWidth().height(stageHeight))
                     }
-                }
-            }
-            if (room.isPendingApproval) {
-                item("pending") {
-                    Column(Modifier.fillMaxWidth().liquidGlass(LocalLayerBackdrop.current).padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Lounge ${room.code}", fontWeight = FontWeight.Bold, color = tokens.textPrimary)
-                        Text("Waiting for host approval", color = tokens.textSecondary)
-                        TextButton(onClick = { client.disconnect() }) { Text("Cancel") }
-                    }
-                }
-            } else if (!connected) {
-                item("start") { LoungeEntry(room, jam) }
-            } else {
-                if (room.isHost && room.pendingRequests.isNotEmpty()) {
-                    item("requests") { LoungeSection("Join requests", room.pendingRequests.size) }
-                    items(room.pendingRequests, key = { "request-${it.clientId}" }) { request ->
-                        Row(Modifier.fillMaxWidth().then(if (animateRows) Modifier.animateItem() else Modifier), verticalAlignment = Alignment.CenterVertically) {
-                            ListenerAvatar(request)
-                            Text(request.displayName, Modifier.weight(1f).padding(start = 10.dp), color = tokens.textPrimary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = { client.approveGuest(request.clientId) }) { Text("Approve", color = tokens.accent) }
-                            TextButton(onClick = { client.denyGuest(request.clientId) }) { Text("Deny", color = MaterialTheme.colorScheme.error) }
+                    val song = room.currentTrack
+                    Text(
+                        song?.title ?: "Ready to listen",
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        fontFamily = AppDisplayFontFamily,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        song?.artist ?: if (room.isHost) "Play a song to start" else "Waiting for the host",
+                        color = tokens.textSecondary,
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (song != null && song.id == playback.currentTrack?.id && !playback.isYouTubePlayback) {
+                        TextButton(
+                            onClick = graph.player::toggleVideoMode,
+                            enabled = !playback.isLoading,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                            Text(if (playback.isVideoMode) "Audio only" else "Watch together", fontSize = 12.5.sp)
                         }
                     }
-                }
-                item("room-controls") {
+                    if (song != null) LoungeProgress(graph, room, visible)
+                    Spacer(Modifier.height(8.dp))
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(tokens.glassFill)) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -212,8 +204,10 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                                 Icon(Icons.Rounded.SkipPrevious, "Previous track")
                             }
                             IconButton(onClick = graph.player::togglePlayPause, enabled = controls) {
-                                Icon(if (room.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    if (room.isPlaying) "Pause Lounge" else "Play Lounge")
+                                Icon(
+                                    if (room.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if (room.isPlaying) "Pause Lounge" else "Play Lounge",
+                                )
                             }
                             IconButton(onClick = graph.player::skipNext, enabled = controls) {
                                 Icon(Icons.Rounded.SkipNext, "Next track")
@@ -274,6 +268,30 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                                     )
                                 }
                             }
+                            Box {
+                                IconButton(
+                                    onClick = { showEmojiGrid = !showEmojiGrid },
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (showEmojiGrid) tokens.accent.copy(alpha = 0.2f) else Color.Transparent),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mood,
+                                        contentDescription = "Send reaction",
+                                        tint = if (showEmojiGrid) tokens.accent else tokens.textSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                LoungeEmojiGridMenu(
+                                    expanded = showEmojiGrid,
+                                    onDismiss = { showEmojiGrid = false },
+                                    onSelect = { emoji ->
+                                        client.sendReaction(emoji)
+                                        showEmojiGrid = false
+                                    },
+                                )
+                            }
                         }
                         if (!room.isHost && (room.queueOnly || room.isLocked)) {
                             Text(
@@ -287,102 +305,153 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
                 }
-                item("reactions") {
-                    Column(Modifier.fillMaxWidth().then(if (animateRows) Modifier.animateItem() else Modifier).liquidGlass(LocalLayerBackdrop.current).padding(10.dp)) {
-                        ReactionControls(graph)
+            }
+
+            LazyColumn(
+                state = list,
+                modifier = Modifier.weight(1f).fillMaxWidth().imePadding(),
+                contentPadding = PaddingValues(top = if (connected) 4.dp else 10.dp, bottom = bottomInsetPadding),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!connected) {
+                    item("stage-idle") {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            LoungeStage(graph, room, visible, bursts, Modifier.fillMaxWidth().height(stageHeight))
+                            if (!room.isPendingApproval) {
+                                Text("Music feels better together", color = tokens.textPrimary,
+                                    fontFamily = AppDisplayFontFamily, fontSize = 23.sp, fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center)
+                                Text("Listen together on Mac, Windows and Android", textAlign = TextAlign.Center,
+                                    color = tokens.textSecondary, fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
-                item("listeners") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LoungeSection("Listening together", room.participants.size)
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            items(room.participants, key = { "listener-${it.clientId}" }) { person ->
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(tokens.glassFill)
-                                        .padding(start = 6.dp, end = if (room.isHost && !person.isHost) 6.dp else 12.dp, top = 5.dp, bottom = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                ) {
-                                    ListenerAvatar(person)
-                                    Text(
-                                        text = person.displayName + if (person.clientId == client.localClientId) " (you)" else "",
-                                        color = tokens.textPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (person.isHost) {
+                if (room.isPendingApproval) {
+                    item("pending") {
+                        Column(Modifier.fillMaxWidth().liquidGlass(LocalLayerBackdrop.current).padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Lounge ${room.code}", fontWeight = FontWeight.Bold, color = tokens.textPrimary)
+                            Text("Waiting for host approval", color = tokens.textSecondary)
+                            TextButton(onClick = { client.disconnect() }) { Text("Cancel") }
+                        }
+                    }
+                } else if (!connected) {
+                    item("start") { LoungeEntry(room, jam) }
+                } else {
+                    if (room.isHost && room.pendingRequests.isNotEmpty()) {
+                        item("requests") { LoungeSection("Join requests", room.pendingRequests.size) }
+                        items(room.pendingRequests, key = { "request-${it.clientId}" }) { request ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(tokens.glassFill)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .then(if (animateRows) Modifier.animateItem() else Modifier),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ListenerAvatar(request)
+                                Text(request.displayName, Modifier.weight(1f).padding(start = 10.dp), color = tokens.textPrimary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                TextButton(onClick = { client.approveGuest(request.clientId) }) { Text("Approve", color = tokens.accent) }
+                                TextButton(onClick = { client.denyGuest(request.clientId) }) { Text("Reject", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                    item("listeners") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LoungeSection("Listening together", room.participants.size)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(room.participants, key = { "listener-${it.clientId}" }) { person ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(tokens.glassFill)
+                                            .padding(start = 6.dp, end = if (room.isHost && !person.isHost) 6.dp else 12.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        ListenerAvatar(person)
                                         Text(
-                                            text = "Host",
-                                            color = tokens.accent,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier
-                                                .background(tokens.accent.copy(0.14f), CircleShape)
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            text = person.displayName + if (person.clientId == client.localClientId) " (you)" else "",
+                                            color = tokens.textPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                    } else if (room.isHost) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Remove ${person.displayName}",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .clickable { client.kickGuest(person.clientId) }
-                                                .padding(2.dp),
-                                        )
+                                        if (person.isHost) {
+                                            Text(
+                                                text = "Host",
+                                                color = tokens.accent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier
+                                                    .background(tokens.accent.copy(0.14f), CircleShape)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        } else if (room.isHost) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove ${person.displayName}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { client.kickGuest(person.clientId) }
+                                                    .padding(2.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                item("queue") {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)
-                        .clickable { expanded = !expanded }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LoungeSection("Up Next", queue.size)
-                        Spacer(Modifier.weight(1f))
-                        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            if (expanded) "Collapse queue" else "Expand queue", tint = tokens.textPrimary)
+                    item("queue") {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)
+                            .clickable { expanded = !expanded }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LoungeSection("Up Next", queue.size)
+                            Spacer(Modifier.weight(1f))
+                            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                if (expanded) "Collapse queue" else "Expand queue", tint = tokens.textPrimary)
+                        }
                     }
-                }
-                if (expanded) {
-                    if (room.isHost && room.queue.isEmpty() && queue.isNotEmpty()) item("local-queue") {
-                        Text("From your player queue", color = tokens.textSecondary, fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp))
-                    }
-                    if (queue.isEmpty()) item("empty") {
-                        Text("No songs queued yet", color = tokens.textSecondary, modifier = Modifier.padding(horizontal = 12.dp))
-                    }
-                    itemsIndexed(queue) { index, song ->
-                        Row(Modifier.fillMaxWidth().then(if (animateRows) Modifier.animateItem() else Modifier)
-                            .clickable(enabled = room.canControl, onClickLabel = "Play in Lounge") {
-                                if (room.queue.isNotEmpty()) client.playQueueIndex(index, song.id)
-                                else upcomingIndices(playback).getOrNull(index)?.let { graph.player.selectQueuedTrack(it, song.id) }
-                            }.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text((index + 1).toString(), color = tokens.textSecondary, modifier = Modifier.width(32.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(song.title, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artist, color = tokens.textSecondary, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                    if (expanded) {
+                        if (room.isHost && room.queue.isEmpty() && queue.isNotEmpty()) item("local-queue") {
+                            Text("From your player queue", color = tokens.textSecondary, fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                        if (queue.isEmpty()) item("empty") {
+                            Text("No songs queued yet", color = tokens.textSecondary, modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                        itemsIndexed(queue) { index, song ->
+                            Row(Modifier.fillMaxWidth().then(if (animateRows) Modifier.animateItem() else Modifier)
+                                .clickable(enabled = room.canControl, onClickLabel = "Play in Lounge") {
+                                    if (room.queue.isNotEmpty()) client.playQueueIndex(index, song.id)
+                                    else upcomingIndices(playback).getOrNull(index)?.let { graph.player.selectQueuedTrack(it, song.id) }
+                                }.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text((index + 1).toString(), color = tokens.textSecondary, modifier = Modifier.width(32.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(song.title, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(song.artist, color = tokens.textSecondary, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
-                }
-                item("leave") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { shareLounge(context, room.code) }) { Text("Invite friends", color = tokens.accent) }
-                        TextButton(onClick = { client.disconnect() }) {
-                            Text("Leave Lounge", color = MaterialTheme.colorScheme.error)
+                    item("leave") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { shareLounge(context, room.code) }) { Text("Invite friends", color = tokens.accent) }
+                            TextButton(onClick = { client.disconnect() }) {
+                                Text("Leave Lounge", color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
@@ -455,6 +524,49 @@ private fun LoungeEntry(room: JamRoomSnapshot, jam: JamActions) {
     }
 }
 
+private val loungeEmojiGrid = listOf(
+    listOf("❤️", "🔥", "😂", "🎧", "👋"),
+    listOf("✨", "🥹", "😍", "🤯", "👏"),
+    listOf("🫶", "💃", "🕺", "💯", "🚀"),
+)
+
+@Composable
+private fun LoungeEmojiGridMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val tokens = LocalMooziacTokens.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = tokens.dialogSurface,
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            loungeEmojiGrid.forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(tokens.glassStrongFill)
+                                .clickable { onSelect(emoji) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(emoji, fontSize = 20.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LoungeProgress(graph: AppGraph, room: JamRoomSnapshot, active: Boolean) {
     val tokens = LocalMooziacTokens.current
@@ -466,6 +578,8 @@ private fun LoungeProgress(graph: AppGraph, room: JamRoomSnapshot, active: Boole
     var position by remember(track.id) { mutableLongStateOf(room.estimatedPositionMs()) }
     val canSeek = room.canControl && duration > 0 && !playback.isYouTubePlayback && playback.currentTrack?.id == track.id
     var seeking by remember(track.id, canSeek) { mutableStateOf<Float?>(null) }
+    var barWidthPx by remember { mutableIntStateOf(1) }
+
     LaunchedEffect(active, track.id, room.isHost, room.isPlaying, room.anchorServerMs, room.anchorPositionSec,
         room.clockOffsetMs, room.playbackRate, lowPower) {
         if (!active) return@LaunchedEffect
@@ -476,28 +590,84 @@ private fun LoungeProgress(graph: AppGraph, room: JamRoomSnapshot, active: Boole
             delay(if (lowPower) 1000L else 250L)
         } while (true)
     }
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(formatTime(seeking?.toLong() ?: position), color = tokens.textSecondary, fontSize = 12.sp)
-        if (canSeek) {
-            Slider(
-                value = seeking ?: position.coerceIn(0L, duration).toFloat(),
-                valueRange = 0f..duration.toFloat(),
-                onValueChange = { seeking = it },
-                onValueChangeFinished = {
-                    seeking?.let {
-                        position = it.toLong()
-                        graph.player.seekTo(position)
-                    }
-                    seeking = null
-                },
-                modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent),
-            )
-        } else Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(tokens.glassStrongFill)) {
-            if (duration > 0) Box(Modifier.fillMaxHeight().fillMaxWidth((position.toFloat() / duration).coerceIn(0f, 1f))
-                .background(tokens.accent, CircleShape))
+
+    val displayedPos = seeking?.toLong() ?: position
+    val fraction = if (duration > 0L) (displayedPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(formatTime(displayedPos), color = tokens.textSecondary, fontSize = 11.5.sp)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(26.dp)
+                .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+                .then(
+                    if (canSeek) {
+                        Modifier
+                            .pointerInput(track.id, duration) {
+                                detectTapGestures { offset ->
+                                    val ratio = (offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                                    val target = (ratio * duration).toLong()
+                                    position = target
+                                    graph.player.seekTo(target)
+                                }
+                            }
+                            .pointerInput(track.id, duration) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        val ratio = (offset.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                                        seeking = ratio * duration.toFloat()
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val ratio = (change.position.x / barWidthPx.toFloat()).coerceIn(0f, 1f)
+                                        seeking = ratio * duration.toFloat()
+                                    },
+                                    onDragEnd = {
+                                        seeking?.let {
+                                            position = it.toLong()
+                                            graph.player.seekTo(position)
+                                        }
+                                        seeking = null
+                                    },
+                                    onDragCancel = { seeking = null },
+                                )
+                            }
+                    } else Modifier,
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Sleek thin track (3.5dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+                    .clip(CircleShape)
+                    .background(tokens.glassStrongFill),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction)
+                        .background(tokens.accent, CircleShape),
+                )
+            }
+            if (canSeek) {
+                val thumbSize = if (seeking != null) 12.dp else 9.dp
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .wrapContentWidth(Alignment.End, unbounded = true)
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
         }
-        Text(if (duration > 0) formatTime(duration) else "–:––", color = tokens.textSecondary, fontSize = 12.sp)
+        Text(if (duration > 0) formatTime(duration) else "–:––", color = tokens.textSecondary, fontSize = 11.5.sp)
     }
 }
