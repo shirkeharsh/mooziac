@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub Release tag to attach Windows binaries to (e.g. v1.3.2)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -105,3 +110,14 @@ jobs:
             Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
           retention-days: 1
           if-no-files-found: error
+
+      - name: Attach Windows binaries directly to GitHub Release
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release upload "${{ inputs.release_tag }}" `
+            publish/Mooziac.exe `
+            Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe `
+            --clobber
