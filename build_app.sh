@@ -16,7 +16,7 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
     set +a
 fi
 
-APP_VERSION="1.3.1"
+APP_VERSION="1.3.2"
 APP_BUILD="31"
 APP_NAME="Mooziac.app"
 APP_BUNDLE_ID="app.mooziac.mac"

@@ -164,7 +164,10 @@ internal fun PlaylistActions(
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = tokens.textPrimary, unfocusedTextColor = tokens.textPrimary)) },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
                 scope.launch {
-                    withContext(Dispatchers.IO) { graph.db.renamePlaylist(playlist.id, name) }
+                    withContext(Dispatchers.IO) {
+                        graph.db.renamePlaylist(playlist.id, name)
+                        graph.accountSync.onPlaylistRenamed(playlist.id, name)
+                    }
                     dismiss()
                 }
             }) { Text("Save", color = tokens.accent) } },
@@ -180,7 +183,7 @@ internal fun PlaylistActions(
                     PlaylistAction("Shuffle") { useTracks { graph.player.playList(it, true) } }
                     PlaylistAction("Add to Queue") { useTracks(graph.player::appendTracks) }
                 }
-                if (playlist.sourceUrl.isNotBlank()) {
+                if (playlist.sourceUrl.startsWith("http")) {
                     PlaylistAction("Update from Spotify (replaces songs)") { refresh(playlist); dismiss() }
                 }
                 PlaylistAction("Rename Playlist") { dialog = "rename" }

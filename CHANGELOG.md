@@ -4,6 +4,39 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Android 1.0.3] - 2026-12-22
+
+### Added
+- **Two-Way YouTube Playlist Sync**: Synced YouTube Music playlists appear directly inside **Library → Playlists** (`· YouTube Music`) and the **Add to Playlist** picker; adding/removing tracks or renaming synced playlists pushes changes back to YouTube via background WorkManager sync.
+- **Smart Radio Queue from Search**: Playing a song from search results now seeds an algorithm-based YouTube Music radio queue instead of queuing the remaining search results.
+- **Local Folder Tree View**: Added a **Folders** tab under **Library → On this device** that preserves your exact directory hierarchy.
+- **CUE Sheet & Legacy Encoding Support**: Added `.cue` sheet parsing with BOM/UTF-8 and scored legacy encoding fallback (`windows-1251`, `GBK`, `Shift_JIS`, `EUC-KR`, `windows-1252`), plus native Media3 `ClippingConfiguration` playback for single-file album images.
+
+### Fixed
+- **Left-Side Card Text Clipping**: Removed outer rounded-corner clipping on Home `MediaCard` and Artist `Albums & Singles` cards so captions are no longer cut off on the left.
+- **YouTube Library Sync Errors**: Empty or unmapped **Albums** and **Followed artists** shelves no longer cause sync to report a failure.
+
+### Security & Privacy
+- **Strict Zero Telemetry**: Removed the version-check ping.
+
+## [Windows 1.0.2] - 2026-12-22
+
+### Added
+- **Local Folder Tree View**: Added a folder-tree toggle in the offline library preserving your exact directory hierarchy.
+- **CUE Sheet & Legacy Encoding Support**: Added `.cue` sheet parsing with `System.Text.Encoding.CodePages` fallback (`windows-1251`, `GBK`, `Shift_JIS`, `EUC-KR`, `windows-1252`) and single-file virtual-track playback with auto-advance.
+
+### Security & Privacy
+- **Strict Zero Telemetry**: Removed the version-check ping.
+
+## [1.3.2] - 2026-12-22
+
+### Added
+- **Local Folder Tree View**: Added a folder-tree toggle in the offline library preserving your exact directory hierarchy (`Genre / Artist / (Year) Album / Track`).
+- **CUE Sheet & Legacy Encoding Support**: Added `.cue` sheet parsing with encoding fallback (`windows-1251`, `GBK`, `Shift_JIS`, `EUC-KR`, `windows-1252`) and single-file virtual-track playback with auto-advance.
+
+### Security & Privacy
+- **Strict Zero Telemetry**: Removed the version-check ping.
+
 ## [Android 1.0.2] - 2026-12-21
 
 ### Added

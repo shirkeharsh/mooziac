@@ -628,8 +628,7 @@ internal fun SearchScreen(
                                             onPlay = {
                                                 focusManager.clearFocus()
                                                 keyboard?.hide()
-                                                val queue = section.rows.filterIsInstance<SongItem>().map { it.toMooziacTrack() }
-                                                graph.player.playTrack(track, queue)
+                                                graph.player.playTrackWithRadio(track)
                                             },
                                             onLongClick = { menuSong = track },
                                             onDownload = { graph.ytDlp.enqueueTrack(track) },

@@ -67,7 +67,7 @@ private suspend fun fetch(group: SyncGroup, playlist: String?, token: String?): 
             else -> null
         }
     }
-    return Page(rows, next, token == null && items.isEmpty())
+    return Page(rows, next, token == null && rows.isEmpty())
 }
 
 // Call on IO. Each page is staged separately so network waits never hold a write lock.
@@ -122,6 +122,37 @@ internal class AccountCache(private val helper: MooziacDatabase) {
             ORDER BY media_id LIMIT 9""", arrayOf(session, after)).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
+
+    fun applyPlaylistTrack(session: String, ytPlaylistId: String, track: MooziacTrack?, removeMediaId: String?) {
+        val bucket = "list/" + ytPlaylistId.removePrefix("VL")
+        if (lastRefresh(session, bucket) == 0L) return
+        db.transaction {
+            if (removeMediaId != null) {
+                delete("account_items", "session=? AND bucket=? AND media_id=?",
+                    arrayOf(session, bucket, removeMediaId))
+            }
+            if (track != null) {
+                delete("account_items", "session=? AND bucket=? AND media_id=?",
+                    arrayOf(session, bucket, track.id))
+                val nextOrdinal = rawQuery(
+                    "SELECT COALESCE(MAX(ordinal), -1) + 1 FROM account_items WHERE session=? AND bucket=?",
+                    arrayOf(session, bucket),
+                ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+                compileStatement("INSERT INTO account_items VALUES(?,?,?,?,?,?,?,?,?)").use { stmt ->
+                    stmt.bindString(1, session)
+                    stmt.bindString(2, bucket)
+                    stmt.bindLong(3, nextOrdinal)
+                    stmt.bindString(4, track.id)
+                    stmt.bindString(5, track.title)
+                    stmt.bindString(6, track.artist)
+                    stmt.bindString(7, track.album)
+                    stmt.bindString(8, track.artworkUrl)
+                    stmt.bindLong(9, track.durationSec.toLong())
+                    stmt.executeInsert()
+                }
+            }
+        }
+    }
 
     suspend fun refresh(session: String, group: SyncGroup, playlist: String? = null, valid: () -> Boolean) {
         val bucket = playlist?.let { "list/$it" } ?: group.name

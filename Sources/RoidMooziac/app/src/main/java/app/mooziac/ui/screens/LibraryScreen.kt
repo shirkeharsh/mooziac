@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
@@ -144,6 +145,7 @@ fun LibraryScreen(
 
     var selectedSection by rememberSaveable { mutableIntStateOf(-1) }
     var groupFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var folderPath by rememberSaveable { mutableStateOf("") }
     var liked by remember { mutableStateOf<List<MooziacTrack>>(emptyList()) }
     var playlists by remember { mutableStateOf<List<MooziacPlaylist>>(emptyList()) }
     var localTracks by remember { mutableStateOf<List<MooziacTrack>>(emptyList()) }
@@ -272,6 +274,9 @@ fun LibraryScreen(
             playlistOpened()
         }
     }
+    LaunchedEffect(sync.signedIn, sync.revision) {
+        if (sync.signedIn) withContext(Dispatchers.IO) { graph.accountSync.mirrorCachedPlaylists() }
+    }
     LaunchedEffect(revision, activeId) {
         val requestedId = activeId
         val data = withContext(Dispatchers.IO) {
@@ -287,7 +292,7 @@ fun LibraryScreen(
         }
     }
     LaunchedEffect(selectedSection, downloadTick, refresh, canRead) {
-        if (selectedSection !in 2..5) return@LaunchedEffect
+        if (selectedSection !in listOf(2, 3, 4, 5, 7)) return@LaunchedEffect
         graph.localLibrary.changes.collectLatest {
             delay(150)
             if (selectedSection == 2) {
@@ -348,26 +353,43 @@ fun LibraryScreen(
             }
 
             BackHandler(enabled = selected && selectedSection != -1) {
-                if (activeId != null) activeId = null else if (groupFilter != null) groupFilter = null else selectedSection = -1
+                when {
+                    activeId != null -> activeId = null
+                    selectedSection == 7 && folderPath.isNotEmpty() ->
+                        folderPath = if (folderPath.contains('/')) folderPath.substringBeforeLast('/') else ""
+                    groupFilter != null -> groupFilter = null
+                    else -> selectedSection = -1
+                }
             }
             if (selectedSection != -1) {
                 Text(
                     when {
                         activeId != null -> "‹ Playlists"
+                        selectedSection == 7 && folderPath.isNotEmpty() ->
+                            "‹ " + (if (folderPath.contains('/')) folderPath.substringBeforeLast('/').substringAfterLast('/') else "Folders")
                         groupFilter != null -> if (selectedSection == 4) "‹ Artists" else "‹ Albums"
                         else -> "‹ Library"
                     }, color = tokens.accent, fontSize = 16.sp,
                     modifier = Modifier.clickable {
-                        if (activeId != null) activeId = null else if (groupFilter != null) groupFilter = null else selectedSection = -1
+                        when {
+                            activeId != null -> activeId = null
+                            selectedSection == 7 && folderPath.isNotEmpty() ->
+                                folderPath = if (folderPath.contains('/')) folderPath.substringBeforeLast('/') else ""
+                            groupFilter != null -> groupFilter = null
+                            else -> selectedSection = -1
+                        }
                     }.padding(vertical = 8.dp),
                 )
             }
-            if (selectedSection == 2 || selectedSection == 3) {
+            if (selectedSection == 2 || selectedSection == 3 || selectedSection == 7) {
                 Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All songs" to 3, "Downloads" to 2).forEach { (label, section) ->
+                    listOf("All songs" to 3, "Folders" to 7, "Downloads" to 2).forEach { (label, section) ->
                         FilterChip(
                             selected = selectedSection == section,
-                            onClick = { selectedSection = section },
+                            onClick = {
+                                selectedSection = section
+                                if (section == 7) folderPath = ""
+                            },
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 labelColor = tokens.textSecondary,
@@ -550,12 +572,101 @@ fun LibraryScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(pl.name, color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                            Text("${pl.trackCount} tracks", color = tokens.textSecondary, fontSize = 12.sp)
+                                            val subtitle = if (pl.sourceUrl.startsWith("ytmusic:")) {
+                                                "${pl.trackCount} tracks · YouTube Music"
+                                            } else "${pl.trackCount} tracks"
+                                            Text(subtitle, color = tokens.textSecondary, fontSize = 12.sp)
                                         }
                                         MoreActions(pl.name) { playlistMenu = pl }
                                     }
                                     Box(Modifier.fillMaxWidth().padding(start = 10.dp).height(0.5.dp).background(tokens.divider.copy(alpha = 0.62f)))
                                 }
+                            }
+                        }
+                    }
+                }
+                selectedSection == 7 -> {
+                    if (!canRead) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Button(
+                                onClick = access,
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.onAccent),
+                                shape = RoundedCornerShape(18.dp),
+                            ) {
+                                Text(accessLabel, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else if (localTracks.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No local audio files found on device", color = tokens.textSecondary, fontSize = 14.sp)
+                        }
+                    } else {
+                        val deviceSongs = remember(localTracks, likedIds) { localTracks.map(::marked) }
+                        val rootTree = remember(deviceSongs) { app.mooziac.core.library.CueSheetParser.buildFolderTree(deviceSongs) }
+                        val currentFolder = remember(rootTree, folderPath) {
+                            if (folderPath.isEmpty()) rootTree else {
+                                var node = rootTree
+                                for (seg in folderPath.split('/').filter { it.isNotEmpty() }) {
+                                    node = node.subfolders.firstOrNull { it.name.equals(seg, ignoreCase = true) } ?: break
+                                }
+                                node
+                            }
+                        }
+                        LazyColumn(contentPadding = PaddingValues(bottom = bottomInsetPadding)) {
+                            if (folderPath.isNotEmpty()) {
+                                item(key = "folder-path") {
+                                    Text(
+                                        folderPath.replace("/", " / "),
+                                        color = tokens.textSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            items(currentFolder.subfolders, key = { "dir:${it.path}" }) { dir ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { folderPath = dir.path }
+                                        .padding(horizontal = 6.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Folder, null, tint = tokens.accent, modifier = Modifier.size(28.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(dir.name, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val count = dir.totalTracks
+                                        Text(if (count == 1) "1 track" else "$count tracks", color = tokens.textSecondary, fontSize = 12.sp)
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = tokens.textTertiary)
+                                }
+                                FadedTrackDivider(Modifier.padding(start = 46.dp))
+                            }
+                            items(currentFolder.tracks, key = { "trk:${it.id}" }) { track ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onLongClick = { songMenu = track },
+                                            onClick = { graph.player.playTrack(track, currentFolder.tracks) },
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Rounded.MusicNote, null, tint = tokens.textSecondary, modifier = Modifier.size(22.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(track.title, color = tokens.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val meta = listOfNotNull(
+                                            track.artist.takeIf { it.isNotBlank() },
+                                            if (track.durationSec > 0) "%d:%02d".format(track.durationSec / 60, track.durationSec % 60) else null,
+                                        ).joinToString(" · ")
+                                        if (meta.isNotBlank()) Text(meta, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                FadedTrackDivider(Modifier.padding(start = 40.dp))
                             }
                         }
                     }
@@ -688,9 +799,13 @@ fun LibraryScreen(
                     scope.launch {
                         val pos = withContext(Dispatchers.IO) { graph.db.removeFromPlaylist(id, song.id) }
                         if (pos != null) {
+                            withContext(Dispatchers.IO) { graph.accountSync.onTrackRemovedFromPlaylist(id, song.id) }
                             snackbar.currentSnackbarData?.dismiss()
                             if (snackbar.showSnackbar("Removed from playlist", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                                withContext(Dispatchers.IO) { graph.db.restoreMembership(id, song.id, pos) }
+                                withContext(Dispatchers.IO) {
+                                    graph.db.restoreMembership(id, song.id, pos)
+                                    graph.accountSync.onTrackAddedToPlaylist(id, song)
+                                }
                             }
                         }
                     }

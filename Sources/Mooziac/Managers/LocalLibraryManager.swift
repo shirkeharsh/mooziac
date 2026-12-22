@@ -219,17 +219,19 @@ public final class LocalLibraryManager: NSObject {
                 let fileSize = Int64(resourceValues.fileSize ?? 0)
 
                 // 2. Reconciliation: check if unchanged in SQLite cache
+                let relFolder = self.relativeFolderPath(for: fileURL, root: dir)
+                var baseTrack: LocalTrack
                 if let cached = cachedRecords[filePath],
                    abs(cached.dateModified - fileModDate) < 0.001,
                    cached.fileSize == fileSize {
                     // UNCHANGED: Instant reuse from SQLite! 0 AVURLAsset calls!
-                    foundTracks.append(cached.toLocalTrack())
+                    baseTrack = cached.toLocalTrack()
                 } else {
                     // NEW OR MODIFIED: Extract metadata via AVURLAsset & prepare SQLite upsert
                     let isLiked = cachedRecords[filePath]?.isLiked ?? LocalDatabaseManager.shared.isLiked(filePath: filePath)
                     let ytVideoId = cachedRecords[filePath]?.ytVideoId
                     let track = self.extractMetadata(from: fileURL, isLiked: isLiked, ytVideoId: ytVideoId)
-                    foundTracks.append(track)
+                    baseTrack = track
 
                     let rec = CachedTrackRecord(
                         id: track.id,
@@ -247,6 +249,15 @@ public final class LocalLibraryManager: NSObject {
                     )
                     recordsToUpsert.append(rec)
                 }
+                baseTrack.folderPath = relFolder
+
+                // Expand single-file album images with a companion .cue sheet into virtual tracks.
+                let cueTracks = self.expandCueTracks(for: baseTrack)
+                if !cueTracks.isEmpty {
+                    foundTracks.append(contentsOf: cueTracks)
+                } else {
+                    foundTracks.append(baseTrack)
+                }
             }
         }
 
@@ -261,14 +272,16 @@ public final class LocalLibraryManager: NSObject {
             LocalDatabaseManager.shared.upsertTracks(recordsToUpsert)
         }
 
-        // 5. Deduplicate tracks by normalized title and artist signature
+        // 5. Deduplicate tracks by normalized title and artist signature (keep CUE virtual tracks distinct)
         var seenSignatures = Set<String>()
         var deduplicatedTracks: [LocalTrack] = []
 
         for track in foundTracks {
             let cleanT = LyricsManager.cleanSongInfo(track.title).lowercased()
             let cleanA = LyricsManager.cleanSongInfo(track.artist).lowercased()
-            let signature = "\(cleanT)|\(cleanA)"
+            let signature = track.cueEndTime > 0 || track.cueStartTime > 0
+                ? "\(track.id)|\(track.cueStartTime)"
+                : "\(cleanT)|\(cleanA)"
 
             if !seenSignatures.contains(signature) {
                 seenSignatures.insert(signature)
@@ -279,6 +292,58 @@ public final class LocalLibraryManager: NSObject {
         // 6. Sort newest first
         deduplicatedTracks.sort { $0.dateAdded > $1.dateAdded }
         return deduplicatedTracks
+    }
+
+    private func relativeFolderPath(for fileURL: URL, root: URL) -> String {
+        let rootPath = root.standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let parentPath = fileURL.deletingLastPathComponent().standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard parentPath.hasPrefix(rootPath) else { return "" }
+        let suffix = String(parentPath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return suffix
+    }
+
+    private func expandCueTracks(for base: LocalTrack) -> [LocalTrack] {
+        let fm = FileManager.default
+        let dir = base.fileURL.deletingLastPathComponent()
+        let stem = base.fileURL.deletingPathExtension().lastPathComponent
+        let fileName = base.fileURL.lastPathComponent
+        var candidates: [URL] = [
+            dir.appendingPathComponent("\(stem).cue"),
+            dir.appendingPathComponent("\(fileName).cue"),
+        ]
+        if let contents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            candidates.append(contentsOf: contents.filter { $0.pathExtension.lowercased() == "cue" })
+        }
+        guard let cueURL = candidates.first(where: { fm.fileExists(atPath: $0.path) }),
+              let sheet = try? CueSheetParser.parseFile(at: cueURL, audioDuration: base.duration) else {
+            return []
+        }
+        let matched = sheet.tracks.filter { ct in
+            let refName = URL(fileURLWithPath: ct.fileName.replacingOccurrences(of: "\\", with: "/")).lastPathComponent
+            return ct.fileName.isEmpty || refName.caseInsensitiveCompare(fileName) == .orderedSame
+        }
+        guard matched.count > 1 else { return [] }
+        return matched.map { ct in
+            let segDuration = ct.endTime > ct.startTime
+                ? (ct.endTime - ct.startTime)
+                : max(0.0, base.duration - ct.startTime)
+            return LocalTrack(
+                id: "\(base.id)#cue\(ct.number)",
+                title: ct.title,
+                artist: ct.performer.isEmpty ? base.artist : ct.performer,
+                album: sheet.albumTitle.isEmpty ? base.album : sheet.albumTitle,
+                duration: segDuration,
+                fileURL: base.fileURL,
+                artworkURL: base.artworkURL,
+                lrcURL: base.lrcURL,
+                isLiked: base.isLiked,
+                dateAdded: base.dateAdded,
+                ytVideoId: base.ytVideoId,
+                folderPath: base.folderPath,
+                cueStartTime: ct.startTime,
+                cueEndTime: ct.endTime
+            )
+        }
     }
 
     // MARK: - Metadata Extraction

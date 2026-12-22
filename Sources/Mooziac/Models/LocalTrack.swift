@@ -23,6 +23,9 @@ public struct LocalTrack: Identifiable, Equatable {
     public var lrcURL: URL?
     public var dateAdded: Date
     public var ytVideoId: String?
+    public var folderPath: String
+    public var cueStartTime: Double
+    public var cueEndTime: Double
     public var isLiked: Bool {
         get {
             return LocalLibraryManager.shared.isLiked(trackID: id)
@@ -46,7 +49,10 @@ public struct LocalTrack: Identifiable, Equatable {
         lrcURL: URL? = nil,
         isLiked: Bool = false,
         dateAdded: Date = Date(),
-        ytVideoId: String? = nil
+        ytVideoId: String? = nil,
+        folderPath: String = "",
+        cueStartTime: Double = 0.0,
+        cueEndTime: Double = -1.0
     ) {
         self.id = id
         self.title = title.isEmpty ? fileURL.deletingPathExtension().lastPathComponent : title
@@ -59,6 +65,9 @@ public struct LocalTrack: Identifiable, Equatable {
         self.lrcURL = lrcURL
         self.dateAdded = dateAdded
         self.ytVideoId = ytVideoId
+        self.folderPath = folderPath
+        self.cueStartTime = cueStartTime
+        self.cueEndTime = cueEndTime
     }
 
     public var cleanTitle: String {
@@ -70,6 +79,6 @@ public struct LocalTrack: Identifiable, Equatable {
     }
 
     public static func == (lhs: LocalTrack, rhs: LocalTrack) -> Bool {
-        return lhs.id == rhs.id || lhs.fileURL == rhs.fileURL
+        return lhs.id == rhs.id || (lhs.fileURL == rhs.fileURL && lhs.cueStartTime == rhs.cueStartTime && lhs.cueEndTime == rhs.cueEndTime)
     }
 }

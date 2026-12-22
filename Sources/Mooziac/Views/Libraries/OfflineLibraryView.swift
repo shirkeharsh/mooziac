@@ -17,6 +17,7 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
 
     private let importButton = ReactiveIconButton()
     private let openFolderButton = ReactiveIconButton()
+    private let folderViewButton = ReactiveIconButton()
 
     private let scrollView = NSScrollView()
     private let tableView = OfflineTableView()
@@ -32,6 +33,9 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     private let visualEffectBackdrop = NSVisualEffectView()
 
     private var displayedTracks: [LocalTrack] = []
+    private var displayedFolders: [LocalFolderNode] = []
+    private var isFolderViewActive: Bool = false
+    private var currentFolderPath: String = ""
     private var currentSearchQuery: String = ""
 
     override init(frame frameRect: NSRect) {
@@ -94,10 +98,11 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
         topBar.addSubview(headerTitleLabel)
 
         // Action Buttons
+        setupIconButton(folderViewButton, systemName: "folder.fill", toolTip: "Toggle Folder Tree View", action: #selector(handleToggleFolderView), pointSize: 13.5)
         setupIconButton(importButton, systemName: "plus.circle.fill", toolTip: "Import Audio Files...", action: #selector(handleImportTapped), pointSize: 15.0)
         setupIconButton(openFolderButton, systemName: "folder", toolTip: "Open ~/Music/Mooziac in Finder", action: #selector(handleOpenFolderTapped), pointSize: 14.0)
 
-        let actionStack = NSStackView(views: [openFolderButton, importButton])
+        let actionStack = NSStackView(views: [folderViewButton, openFolderButton, importButton])
         actionStack.orientation = .horizontal
         actionStack.spacing = 6
         actionStack.alignment = .centerY
@@ -310,10 +315,13 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     private func reloadVisiblePlayingStates() {
         let visibleRange = tableView.rows(in: tableView.visibleRect)
         guard visibleRange.length > 0 else { return }
-        let maxIndex = min(visibleRange.location + visibleRange.length, displayedTracks.count)
+        let total = displayedFolders.count + displayedTracks.count
+        let maxIndex = min(visibleRange.location + visibleRange.length, total)
         let design = PlayerDesign.current
         for rowIndex in visibleRange.location..<maxIndex {
-            let track = displayedTracks[rowIndex]
+            let trackIndex = rowIndex - displayedFolders.count
+            guard trackIndex >= 0 && trackIndex < displayedTracks.count else { continue }
+            let track = displayedTracks[trackIndex]
             if let cell = tableView.view(atColumn: 0, row: rowIndex, makeIfNecessary: false) as? OfflineTrackCellView {
                 let isCurrent = (NativeAudioPlayer.shared.currentTrack?.id == track.id)
                 cell.configure(track: track, isPlaying: isCurrent && NativeAudioPlayer.shared.isPlaying, design: design)
@@ -405,22 +413,51 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
 
     private func applyFilter() {
         let base = LocalLibraryManager.shared.allTracks
-
         let query = currentSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered: [LocalTrack]
         if query.isEmpty {
-            displayedTracks = base
+            filtered = base
         } else {
-            displayedTracks = base.filter {
+            filtered = base.filter {
                 $0.title.lowercased().contains(query) ||
                 $0.artist.lowercased().contains(query) ||
-                $0.album.lowercased().contains(query)
+                $0.album.lowercased().contains(query) ||
+                $0.folderPath.lowercased().contains(query)
             }
         }
 
-        let totalCount = LocalLibraryManager.shared.allTracks.count
-        headerTitleLabel.stringValue = "DOWNLOADS (\(totalCount))"
+        if isFolderViewActive && query.isEmpty {
+            let root = CueSheetParser.buildFolderTree(tracks: base)
+            var node = root
+            if !currentFolderPath.isEmpty {
+                for segment in currentFolderPath.split(separator: "/") {
+                    if let next = node.subfolders.first(where: { $0.name.caseInsensitiveCompare(String(segment)) == .orderedSame }) {
+                        node = next
+                    } else {
+                        currentFolderPath = ""
+                        node = root
+                        break
+                    }
+                }
+            }
+            displayedFolders = node.subfolders
+            displayedTracks = node.tracks
+            headerTitleLabel.stringValue = currentFolderPath.isEmpty
+                ? "FOLDERS (\(root.totalTracks))"
+                : node.name.uppercased()
+            emptyStateView.isHidden = !(displayedFolders.isEmpty && displayedTracks.isEmpty)
+        } else {
+            displayedFolders = []
+            displayedTracks = filtered
+            let totalCount = LocalLibraryManager.shared.allTracks.count
+            headerTitleLabel.stringValue = "DOWNLOADS (\(totalCount))"
+            emptyStateView.isHidden = !displayedTracks.isEmpty
+        }
 
-        emptyStateView.isHidden = !displayedTracks.isEmpty
+        folderViewButton.contentTintColor = isFolderViewActive
+            ? NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
+            : openFolderButton.contentTintColor
+
         emptyStateLabel.stringValue = "No downloaded tracks"
         emptyStateSubLabel.stringValue = "Downloaded tracks from YouTube Music will appear here"
 
@@ -428,7 +465,22 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     }
 
     // MARK: - Actions
+    @objc private func handleToggleFolderView() {
+        isFolderViewActive.toggle()
+        if !isFolderViewActive { currentFolderPath = "" }
+        applyFilter()
+    }
+
     @objc private func handleBackTapped() {
+        if isFolderViewActive && !currentFolderPath.isEmpty {
+            if let slash = currentFolderPath.lastIndex(of: "/") {
+                currentFolderPath = String(currentFolderPath[..<slash])
+            } else {
+                currentFolderPath = ""
+            }
+            applyFilter()
+            return
+        }
         delegate?.offlineLibraryDidRequestClose()
     }
 
@@ -480,8 +532,10 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     // MARK: - Context Menu Setup & Actions
     private func setupTableViewMenu() {
         tableView.onRightClickTrack = { [weak self] row in
-            guard let self = self, row < self.displayedTracks.count else { return nil }
-            return self.displayedTracks[row]
+            guard let self = self else { return nil }
+            let trackIndex = row - self.displayedFolders.count
+            guard trackIndex >= 0, trackIndex < self.displayedTracks.count else { return nil }
+            return self.displayedTracks[trackIndex]
         }
 
         tableView.onMenuAction = { [weak self] action, track in
@@ -537,10 +591,15 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             let selected = tableView.selectedRow
-
+            if selected >= 0 && selected < displayedFolders.count {
+                currentFolderPath = displayedFolders[selected].path
+                applyFilter()
+                return true
+            }
+            let trackIndex = selected - displayedFolders.count
             let targetTrack =
-                (selected >= 0 && selected < displayedTracks.count)
-                ? displayedTracks[selected]
+                (trackIndex >= 0 && trackIndex < displayedTracks.count)
+                ? displayedTracks[trackIndex]
                 : displayedTracks.first
 
             if let track = targetTrack {
@@ -577,12 +636,58 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
 
     // MARK: - NSTableView DataSource & Delegate
     public func numberOfRows(in tableView: NSTableView) -> Int {
-        return displayedTracks.count
+        return displayedFolders.count + displayedTracks.count
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < displayedTracks.count else { return nil }
-        let track = displayedTracks[row]
+        if row < displayedFolders.count {
+            let folder = displayedFolders[row]
+            let folderCellId = NSUserInterfaceItemIdentifier("OfflineFolderCell")
+            let cell = (tableView.makeView(withIdentifier: folderCellId, owner: self) as? NSTableCellView) ?? {
+                let c = NSTableCellView()
+                c.identifier = folderCellId
+                let icon = NSImageView()
+                icon.translatesAutoresizingMaskIntoConstraints = false
+                icon.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folder")
+                icon.contentTintColor = NSColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
+                let title = NSTextField(labelWithString: "")
+                title.translatesAutoresizingMaskIntoConstraints = false
+                title.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+                title.lineBreakMode = .byTruncatingTail
+                let subtitle = NSTextField(labelWithString: "")
+                subtitle.translatesAutoresizingMaskIntoConstraints = false
+                subtitle.font = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+                subtitle.textColor = NSColor.secondaryLabelColor
+                c.addSubview(icon)
+                c.addSubview(title)
+                c.addSubview(subtitle)
+                c.textField = title
+                c.imageView = icon
+                title.tag = 101
+                subtitle.tag = 102
+                NSLayoutConstraint.activate([
+                    icon.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 10),
+                    icon.centerYAnchor.constraint(equalTo: c.centerYAnchor),
+                    icon.widthAnchor.constraint(equalToConstant: 22),
+                    icon.heightAnchor.constraint(equalToConstant: 22),
+                    title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+                    title.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -10),
+                    title.topAnchor.constraint(equalTo: c.topAnchor, constant: 6),
+                    subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+                    subtitle.trailingAnchor.constraint(equalTo: title.trailingAnchor),
+                    subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
+                ])
+                return c
+            }()
+            (cell.viewWithTag(101) as? NSTextField)?.stringValue = folder.name
+            (cell.viewWithTag(101) as? NSTextField)?.textColor = headerTitleLabel.textColor
+            let count = folder.totalTracks
+            (cell.viewWithTag(102) as? NSTextField)?.stringValue = count == 1 ? "1 track" : "\(count) tracks"
+            return cell
+        }
+        let trackIndex = row - displayedFolders.count
+        guard trackIndex < displayedTracks.count else { return nil }
+        let track = displayedTracks[trackIndex]
 
         let cellIdentifier = NSUserInterfaceItemIdentifier("OfflineTrackCell")
         var cell = tableView.makeView(withIdentifier: cellIdentifier, owner: self) as? OfflineTrackCellView
@@ -609,8 +714,9 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
     }
 
     public func tableView(_ tableView: NSTableView, rowActionsForRow row: Int, edge: NSTableView.RowActionEdge) -> [NSTableViewRowAction] {
-        guard edge == .trailing, row < displayedTracks.count else { return [] }
-        let track = displayedTracks[row]
+        let trackIndex = row - displayedFolders.count
+        guard edge == .trailing, trackIndex >= 0, trackIndex < displayedTracks.count else { return [] }
+        let track = displayedTracks[trackIndex]
         let deleteAction = NSTableViewRowAction(style: .destructive, title: "Delete") { [weak self] _, _ in
             self?.confirmAndDeleteTrack(track)
         }
@@ -621,22 +727,37 @@ public class OfflineLibraryView: NSView, NSTableViewDelegate, NSTableViewDataSou
 
     @objc private func handleDoubleAction() {
         let row = tableView.clickedRow >= 0 ? tableView.clickedRow : tableView.selectedRow
-        guard row >= 0 && row < displayedTracks.count else { return }
-        let track = displayedTracks[row]
+        guard row >= 0 else { return }
+        if row < displayedFolders.count {
+            currentFolderPath = displayedFolders[row].path
+            applyFilter()
+            return
+        }
+        let trackIndex = row - displayedFolders.count
+        guard trackIndex < displayedTracks.count else { return }
+        let track = displayedTracks[trackIndex]
         delegate?.offlineLibraryDidSelectTrack(track, in: displayedTracks)
     }
 
     private func handleReturnAction() {
         let row = tableView.selectedRow
-        guard row >= 0 && row < displayedTracks.count else { return }
-        let track = displayedTracks[row]
+        guard row >= 0 else { return }
+        if row < displayedFolders.count {
+            currentFolderPath = displayedFolders[row].path
+            applyFilter()
+            return
+        }
+        let trackIndex = row - displayedFolders.count
+        guard trackIndex < displayedTracks.count else { return }
+        let track = displayedTracks[trackIndex]
         delegate?.offlineLibraryDidSelectTrack(track, in: displayedTracks)
     }
 
     private func handleDeleteKeyAction() {
         let row = tableView.selectedRow
-        guard row >= 0 && row < displayedTracks.count else { return }
-        let track = displayedTracks[row]
+        let trackIndex = row - displayedFolders.count
+        guard trackIndex >= 0 && trackIndex < displayedTracks.count else { return }
+        let track = displayedTracks[trackIndex]
         confirmAndDeleteTrack(track)
     }
 }

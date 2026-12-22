@@ -246,18 +246,19 @@ public sealed class LocalLibraryManager
                 double fileMod = new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeMilliseconds() / 1000.0;
                 long fileSize = fi.Length;
 
+                LocalTrack baseTrack;
                 if (cachedRecords.TryGetValue(filePath, out var cached) &&
                     Math.Abs(cached.DateModified - fileMod) < 0.001 &&
                     cached.FileSize == fileSize)
                 {
-                    foundTracks.Add(cached.ToLocalTrack());
+                    baseTrack = cached.ToLocalTrack();
                 }
                 else
                 {
                     bool isLiked = cached?.IsLiked ?? _db.IsLiked(filePath);
                     string? ytVid = cached?.YtVideoId;
                     var track = ExtractMetadata(filePath, isLiked, ytVid, fi);
-                    foundTracks.Add(track);
+                    baseTrack = track;
                     toUpsert.Add(new CachedTrackRecord(
                         Id: track.Id,
                         FilePath: track.FilePath,
@@ -272,6 +273,13 @@ public sealed class LocalLibraryManager
                         LrcPath: track.LrcPath,
                         YtVideoId: track.YtVideoId));
                 }
+
+                baseTrack.FolderPath = GetRelativeFolderPath(filePath, root);
+                var cueTracks = ExpandCueTracks(baseTrack);
+                if (cueTracks.Count > 0)
+                    foundTracks.AddRange(cueTracks);
+                else
+                    foundTracks.Add(baseTrack);
             }
         }
 
@@ -283,7 +291,9 @@ public sealed class LocalLibraryManager
         var deduplicated = new List<LocalTrack>();
         foreach (var track in foundTracks)
         {
-            string sig = $"{track.CleanTitle.ToLowerInvariant()}|{track.CleanArtist.ToLowerInvariant()}";
+            string sig = track.CueEndTime > 0 || track.CueStartTime > 0
+                ? $"{track.Id}|{track.CueStartTime}"
+                : $"{track.CleanTitle.ToLowerInvariant()}|{track.CleanArtist.ToLowerInvariant()}";
             if (seenSignatures.Add(sig))
             {
                 deduplicated.Add(track);
@@ -292,6 +302,75 @@ public sealed class LocalLibraryManager
 
         deduplicated.Sort((a, b) => b.DateAdded.CompareTo(a.DateAdded));
         return deduplicated;
+    }
+
+    private static string GetRelativeFolderPath(string filePath, string root)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(filePath);
+            if (string.IsNullOrEmpty(dir)) return string.Empty;
+            string rel = Path.GetRelativePath(root, dir);
+            return rel == "." ? string.Empty : rel.Replace('\\', '/').Trim('/');
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static List<LocalTrack> ExpandCueTracks(LocalTrack baseTrack)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(baseTrack.FilePath);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return [];
+
+            string fileName = Path.GetFileName(baseTrack.FilePath);
+            string stem = Path.GetFileNameWithoutExtension(baseTrack.FilePath);
+            var candidates = new List<string>
+            {
+                Path.Combine(dir, stem + ".cue"),
+                Path.Combine(dir, fileName + ".cue")
+            };
+            candidates.AddRange(Directory.EnumerateFiles(dir, "*.cue"));
+
+            string? cuePath = candidates.FirstOrDefault(File.Exists);
+            if (cuePath is null) return [];
+
+            var sheet = CueSheetParser.ParseFile(cuePath, baseTrack.Duration);
+            var matched = sheet.Tracks.Where(ct =>
+                string.IsNullOrWhiteSpace(ct.FileName) ||
+                string.Equals(Path.GetFileName(ct.FileName.Replace('\\', '/')), fileName, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (matched.Count <= 1) return [];
+
+            return matched.Select(ct =>
+            {
+                double segDur = ct.EndTime > ct.StartTime
+                    ? ct.EndTime - ct.StartTime
+                    : Math.Max(0.0, baseTrack.Duration - ct.StartTime);
+                return new LocalTrack(
+                    id: $"{baseTrack.Id}#cue{ct.Number}",
+                    title: ct.Title,
+                    artist: string.IsNullOrWhiteSpace(ct.Performer) ? baseTrack.Artist : ct.Performer,
+                    filePath: baseTrack.FilePath,
+                    album: string.IsNullOrWhiteSpace(sheet.AlbumTitle) ? baseTrack.Album : sheet.AlbumTitle,
+                    duration: segDur,
+                    artworkPath: baseTrack.ArtworkPath,
+                    lrcPath: baseTrack.LrcPath,
+                    isLiked: baseTrack.IsLiked,
+                    dateAdded: baseTrack.DateAdded,
+                    ytVideoId: baseTrack.YtVideoId,
+                    folderPath: baseTrack.FolderPath,
+                    cueStartTime: ct.StartTime,
+                    cueEndTime: ct.EndTime);
+            }).ToList();
+        }
+        catch
+        {
+            return [];
+        }
     }
 
     public static LocalTrack ExtractMetadata(string filePath, bool isLiked = false, string? ytVideoId = null, FileInfo? fi = null)

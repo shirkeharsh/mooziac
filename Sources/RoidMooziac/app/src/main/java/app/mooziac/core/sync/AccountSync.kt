@@ -237,6 +237,134 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         return if (session == id && group in state.value.groups) rows else emptyList()
     }
 
+    private fun ytPlaylistIdFor(localPlaylistId: Long): String? {
+        val source = db.playlistSourceUrl(localPlaylistId)
+        return if (source.startsWith("ytmusic:")) source.removePrefix("ytmusic:").removePrefix("VL").takeIf { it.isNotBlank() } else null
+    }
+
+    fun onTrackAddedToPlaylist(localPlaylistId: Long, track: MooziacTrack) {
+        val id = session ?: return
+        if (track.isLocal || track.id.isBlank() || SyncGroup.PLAYLISTS !in state.value.groups) return
+        val ytPlaylistId = ytPlaylistIdFor(localPlaylistId) ?: return
+        scope.launch(ratingWrites) {
+            if (session != id) return@launch
+            lock.withLock { cache.applyPlaylistTrack(id, ytPlaylistId, track, removeMediaId = null) }
+            val request = OneTimeWorkRequestBuilder<PlaylistSyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf(
+                    "session" to id,
+                    "action" to "add",
+                    "playlistId" to ytPlaylistId,
+                    "mediaId" to track.id,
+                ))
+                .addTag(id).build()
+            work.enqueueUniqueWork("pl/$id/$ytPlaylistId/${track.id}", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        }
+    }
+
+    fun onTrackRemovedFromPlaylist(localPlaylistId: Long, trackId: String) {
+        val id = session ?: return
+        if (trackId.startsWith("local:") || trackId.isBlank() || SyncGroup.PLAYLISTS !in state.value.groups) return
+        val ytPlaylistId = ytPlaylistIdFor(localPlaylistId) ?: return
+        scope.launch(ratingWrites) {
+            if (session != id) return@launch
+            lock.withLock { cache.applyPlaylistTrack(id, ytPlaylistId, track = null, removeMediaId = trackId) }
+            val request = OneTimeWorkRequestBuilder<PlaylistSyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf(
+                    "session" to id,
+                    "action" to "remove",
+                    "playlistId" to ytPlaylistId,
+                    "mediaId" to trackId,
+                ))
+                .addTag(id).build()
+            work.enqueueUniqueWork("pl/$id/$ytPlaylistId/$trackId", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        }
+    }
+
+    fun onPlaylistRenamed(localPlaylistId: Long, newName: String) {
+        val id = session ?: return
+        val trimmed = newName.trim()
+        if (trimmed.isBlank() || SyncGroup.PLAYLISTS !in state.value.groups) return
+        val ytPlaylistId = ytPlaylistIdFor(localPlaylistId) ?: return
+        scope.launch(ratingWrites) {
+            if (session != id) return@launch
+            val request = OneTimeWorkRequestBuilder<PlaylistSyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInputData(workDataOf(
+                    "session" to id,
+                    "action" to "rename",
+                    "playlistId" to ytPlaylistId,
+                    "name" to trimmed,
+                ))
+                .addTag(id).build()
+            work.enqueueUniqueWork("pl-rename/$id/$ytPlaylistId", ExistingWorkPolicy.REPLACE, request)
+        }
+    }
+
+    internal suspend fun pushPlaylistEdit(
+        id: String,
+        action: String,
+        ytPlaylistId: String,
+        mediaId: String,
+        name: String,
+        attempt: Int,
+    ): ListenableWorker.Result {
+        val done = ListenableWorker.Result.success()
+        if (session != id || SyncGroup.PLAYLISTS !in state.value.groups) return done
+        if (!connected()) return ListenableWorker.Result.retry()
+        val failure = try {
+            when (action) {
+                "add" -> YouTube.addToPlaylist(ytPlaylistId, mediaId).exceptionOrNull()
+                "remove" -> {
+                    val page = YouTube.accountPlaylist(ytPlaylistId).getOrThrow()
+                    val setVideoId = page.songs.firstOrNull { it.id == mediaId }?.setVideoId
+                    if (setVideoId != null) {
+                        YouTube.removeFromPlaylist(ytPlaylistId, mediaId, setVideoId).exceptionOrNull()
+                    } else null
+                }
+                "rename" -> YouTube.renamePlaylist(ytPlaylistId, name).exceptionOrNull()
+                else -> null
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            err
+        }
+        currentCoroutineContext().ensureActive()
+        if (session != id) return done
+        if (failure != null) {
+            if (failure is IOException && attempt < 3) return ListenableWorker.Result.retry()
+            val message = if (failure is IOException) "Couldn’t sync playlist edit. Check your connection."
+                else "Playlist changed on this device only. Check your YouTube sign-in."
+            current.update { it.copy(message = message) }
+            withContext(Dispatchers.Main) {
+                if (session == id) android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        return done
+    }
+
+    fun mirrorCachedPlaylists() {
+        val id = session ?: return
+        if (SyncGroup.PLAYLISTS !in state.value.groups) return
+        scope.launch {
+            lock.withLock { syncPlaylistsToLocalDb(id) }
+        }
+    }
+
+    private fun syncPlaylistsToLocalDb(id: String) {
+        if (session != id || SyncGroup.PLAYLISTS !in state.value.groups) return
+        val remotePlaylists = cache.read(id, SyncGroup.PLAYLISTS.name)
+        for (pl in remotePlaylists) {
+            val cleanId = pl.id.removePrefix("VL")
+            if (cleanId.isBlank() || cleanId == "LM" || cleanId == "SE" || cleanId.startsWith("RD")) continue
+            val refreshed = cache.lastRefresh(id, "list/$cleanId") > 0L
+            val tracks = if (refreshed) cache.read(id, "list/$cleanId") else null
+            db.upsertYouTubePlaylist(cleanId, pl.title, pl.artworkUrl, tracks)
+        }
+    }
+
     internal suspend fun refresh(
         id: String, manual: Boolean, attempt: Int, after: String, failures: Set<String>,
     ): ListenableWorker.Result = lock.withLock {
@@ -300,6 +428,7 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
                     }
                 }
                 if (lists.size > 8) resumeAfter = lists[7]
+                syncPlaylistsToLocalDb(id)
             }
             currentCoroutineContext().ensureActive()
             if (!valid()) return@withLock success
@@ -354,6 +483,22 @@ class AccountWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         (applicationContext as MooziacApp).graph.accountSync.refresh(
             id, inputData.getBoolean("manual", false), runAttemptCount,
             inputData.getString("after").orEmpty(), inputData.getStringArray("failures").orEmpty().toSet(),
+        )
+    }
+}
+
+class PlaylistSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val id = inputData.getString("session") ?: return@withContext Result.failure()
+        val action = inputData.getString("action") ?: return@withContext Result.failure()
+        val playlistId = inputData.getString("playlistId") ?: return@withContext Result.failure()
+        (applicationContext as MooziacApp).graph.accountSync.pushPlaylistEdit(
+            id = id,
+            action = action,
+            ytPlaylistId = playlistId,
+            mediaId = inputData.getString("mediaId").orEmpty(),
+            name = inputData.getString("name").orEmpty(),
+            attempt = runAttemptCount,
         )
     }
 }

@@ -276,6 +276,11 @@ public final class NativeAudioPlayer: NSObject {
             NowPlayingManager.shared.engineMode = .offline
         }
 
+        if track.cueStartTime > 0.0 {
+            let start = CMTime(seconds: track.cueStartTime, preferredTimescale: 600)
+            player?.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+
         player?.play()
         self.isPlaying = true
 
@@ -522,9 +527,11 @@ public final class NativeAudioPlayer: NSObject {
 
     public func seek(to seconds: Double) {
         guard let player = player else { return }
-        let targetTime = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let offset = activeDisplayTrack?.cueStartTime ?? 0.0
+        let relative = max(0, seconds)
+        let targetTime = CMTime(seconds: offset + relative, preferredTimescale: 600)
         player.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            self?.broadcastPlaybackState(currentTime: seconds)
+            self?.broadcastPlaybackState(currentTime: relative)
         }
     }
 
@@ -576,7 +583,9 @@ public final class NativeAudioPlayer: NSObject {
     public func getCurrentTime() -> Double {
         guard let player = player else { return 0.0 }
         let sec = CMTimeGetSeconds(player.currentTime())
-        return (sec.isNaN || sec.isInfinite) ? 0.0 : sec
+        guard !sec.isNaN && !sec.isInfinite else { return 0.0 }
+        let offset = activeDisplayTrack?.cueStartTime ?? 0.0
+        return max(0.0, sec - offset)
     }
 
     public func getDuration() -> Double {
@@ -594,7 +603,19 @@ public final class NativeAudioPlayer: NSObject {
             guard let self = self, self.isPlaying else { return }
             let sec = CMTimeGetSeconds(time)
             if !sec.isNaN && !sec.isInfinite {
-                self.broadcastPlaybackState(currentTime: sec)
+                if let track = self.activeDisplayTrack, track.cueEndTime > track.cueStartTime, sec >= track.cueEndTime {
+                    if self.repeatMode == .one {
+                        self.seek(to: 0)
+                        self.play()
+                    } else if PlaylistManager.shared.hasActiveContext && PlaylistManager.shared.playNextTrackInPlaylist() {
+                        return
+                    } else {
+                        self.nextTrack()
+                    }
+                    return
+                }
+                let offset = self.activeDisplayTrack?.cueStartTime ?? 0.0
+                self.broadcastPlaybackState(currentTime: max(0.0, sec - offset))
             }
         }
     }

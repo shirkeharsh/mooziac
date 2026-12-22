@@ -43,7 +43,7 @@
   </a>
 </p>
 
-**Mooziac** delivers a native, lightweight home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built natively for every platform — **Swift + AppKit** on macOS (`v1.3.1`), **WinUI 3 + NAudio** on Windows (`v1.0.1`), and **Kotlin + Jetpack Compose** on Android (`v1.0.2`) — with synchronized lyrics, private **Listen Along** rooms, SponsorBlock ad-skipping, and zero telemetry.
+**Mooziac** delivers a native, lightweight home for YouTube Music and 4K YouTube videos without the battery drain or RAM footprint of Chromium and Electron wrappers. Built natively for every platform — **Swift + AppKit** on macOS (`v1.3.2`), **WinUI 3 + NAudio** on Windows (`v1.0.2`), and **Kotlin + Jetpack Compose** on Android (`v1.0.3`) — with synchronized lyrics, private **Listen Along** rooms, SponsorBlock ad-skipping, and zero telemetry.
 
 <p align="center">
   <a href="#platforms-at-a-glance">Platforms</a> •
@@ -61,9 +61,9 @@
 
 | Platform | Version | Tech Stack | Minimum OS | Distribution |
 | :--- | :--- | :--- | :--- | :--- |
-| **macOS** | `v1.3.1` | Swift 5.9, AppKit, VideoToolbox, AVFoundation | macOS 13.0+ (Apple Silicon & Intel) | `Mooziac.dmg`, `Mooziac.zip`, Homebrew Cask |
-| **Windows** | `v1.0.1` | WinUI 3, .NET 8, WebView2, Win2D, NAudio | Windows 10 / 11 (`win-x64`) | `Mooziac-Setup-win-x64.exe` & Standalone `Mooziac.exe` |
-| **Android** | `v1.0.2` | Kotlin, Jetpack Compose, InnerTube, Media3 | Android 8.0+ (API 26+) | `arm64-v8a`, `armeabi-v7a`, & `universal` APKs |
+| **macOS** | `v1.3.2` | Swift 5.9, AppKit, VideoToolbox, AVFoundation | macOS 13.0+ (Apple Silicon & Intel) | `Mooziac.dmg`, `Mooziac.zip`, Homebrew Cask |
+| **Windows** | `v1.0.2` | WinUI 3, .NET 8, WebView2, Win2D, NAudio | Windows 10 / 11 (`win-x64`) | `Mooziac-Setup-win-x64.exe` & Standalone `Mooziac.exe` |
+| **Android** | `v1.0.3` | Kotlin, Jetpack Compose, InnerTube, Media3 | Android 8.0+ (API 26+) | `arm64-v8a`, `armeabi-v7a`, & `universal` APKs |
 
 ---
 
@@ -181,7 +181,7 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 
 ## Download & Install
 
-### macOS (`v1.3.1`)
+### macOS (`v1.3.2`)
 1. Download [`Mooziac.dmg`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.dmg) or [`Mooziac.zip`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.zip) (or install via Homebrew: `brew install shirkeharsh/tap/mooziac`).
 2. Open `Mooziac.dmg` and drag **Mooziac** into **Applications**.
 3. If macOS Gatekeeper prompts on first launch, right-click `Mooziac.app` → **Open**, or run:
@@ -189,11 +189,11 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
    xattr -cr /Applications/Mooziac.app
    ```
 
-### Windows (`v1.0.1`)
+### Windows (`v1.0.2`)
 1. Download [`Mooziac-Setup-win-x64.exe`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-Setup-win-x64.exe) (recommended installer) or [`Mooziac.exe`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac.exe) (portable single-file) from [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases/latest).
 2. Run the installer or launch `Mooziac.exe` directly — no extra runtime setup required.
 
-### Android (`v1.0.2`)
+### Android (`v1.0.3`)
 1. Download [`Mooziac-arm64-v8a.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-arm64-v8a.apk) (modern 64-bit devices), [`Mooziac-armeabi-v7a-32bit.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-armeabi-v7a-32bit.apk) (32-bit devices), or [`Mooziac-universal.apk`](https://github.com/shirkeharsh/mooziac/releases/latest/download/Mooziac-universal.apk) from Releases.
 2. Open the APK on your Android device (Android 8.0+) and allow installation from your browser or file manager.
 

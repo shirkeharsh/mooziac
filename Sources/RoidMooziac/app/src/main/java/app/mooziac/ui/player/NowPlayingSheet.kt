@@ -1951,6 +1951,7 @@ internal fun PlaylistPicker(graph: AppGraph, track: MooziacTrack, onDismiss: () 
                                 .clickable {
                                     scope.launch(Dispatchers.IO) {
                                         graph.db.addTrackToPlaylist(pl.id, track)
+                                        graph.accountSync.onTrackAddedToPlaylist(pl.id, track)
                                         withContext(Dispatchers.Main) {
                                             Toast.makeText(context, "Added to ${pl.name}", Toast.LENGTH_SHORT).show()
                                             onDismiss()
@@ -1960,7 +1961,12 @@ internal fun PlaylistPicker(graph: AppGraph, track: MooziacTrack, onDismiss: () 
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(pl.name, color = tokens.textPrimary, fontWeight = FontWeight.SemiBold)
+                            Column(Modifier.weight(1f)) {
+                                Text(pl.name, color = tokens.textPrimary, fontWeight = FontWeight.SemiBold)
+                                if (pl.sourceUrl.startsWith("ytmusic:")) {
+                                    Text("Synced with YouTube", color = tokens.accent, fontSize = 11.sp)
+                                }
+                            }
                             Text("${pl.trackCount} tracks", color = tokens.textSecondary, fontSize = 12.sp)
                         }
                     }

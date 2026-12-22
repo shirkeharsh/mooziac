@@ -180,6 +180,9 @@ public sealed class LocalTrack : IEquatable<LocalTrack>
     public DateTimeOffset DateAdded { get; set; }
     public string? YtVideoId { get; set; }
     public bool IsLiked { get; set; }
+    public string FolderPath { get; set; }
+    public double CueStartTime { get; set; }
+    public double CueEndTime { get; set; }
 
     public LocalTrack(
         string id,
@@ -192,7 +195,10 @@ public sealed class LocalTrack : IEquatable<LocalTrack>
         string? lrcPath = null,
         bool isLiked = false,
         DateTimeOffset? dateAdded = null,
-        string? ytVideoId = null)
+        string? ytVideoId = null,
+        string folderPath = "",
+        double cueStartTime = 0.0,
+        double cueEndTime = -1.0)
     {
         Id = string.IsNullOrEmpty(id) ? Guid.NewGuid().ToString() : id;
         Title = string.IsNullOrEmpty(title) ? Path.GetFileNameWithoutExtension(filePath) : title;
@@ -205,6 +211,9 @@ public sealed class LocalTrack : IEquatable<LocalTrack>
         IsLiked = isLiked;
         DateAdded = dateAdded ?? DateTimeOffset.UtcNow;
         YtVideoId = ytVideoId;
+        FolderPath = folderPath;
+        CueStartTime = cueStartTime;
+        CueEndTime = cueEndTime;
     }
 
     public string CleanTitle => StringHelpers.CleanSongInfo(Title);
@@ -213,9 +222,12 @@ public sealed class LocalTrack : IEquatable<LocalTrack>
     public bool Equals(LocalTrack? other)
     {
         if (other is null) return false;
-        return Id == other.Id || string.Equals(FilePath, other.FilePath, StringComparison.OrdinalIgnoreCase);
+        return Id == other.Id || (
+            string.Equals(FilePath, other.FilePath, StringComparison.OrdinalIgnoreCase) &&
+            Math.Abs(CueStartTime - other.CueStartTime) < 0.001 &&
+            Math.Abs(CueEndTime - other.CueEndTime) < 0.001);
     }
 
     public override bool Equals(object? obj) => Equals(obj as LocalTrack);
-    public override int GetHashCode() => HashCode.Combine(Id, FilePath.ToLowerInvariant());
+    public override int GetHashCode() => HashCode.Combine(Id, FilePath.ToLowerInvariant(), CueStartTime, CueEndTime);
 }

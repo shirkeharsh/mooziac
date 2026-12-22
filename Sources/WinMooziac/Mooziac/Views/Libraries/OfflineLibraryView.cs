@@ -34,6 +34,9 @@ public sealed class OfflineLibraryView : Grid
     private readonly Border _emptyView = new();
 
     private IReadOnlyList<LocalTrack> _displayedTracks = [];
+    private IReadOnlyList<LocalFolderNode> _displayedFolders = [];
+    private bool _isFolderView;
+    private string _currentFolderPath = string.Empty;
     private string _query = string.Empty;
 
     public Func<IntPtr>? GetOwnerWindowHandle { get; set; }
@@ -63,8 +66,18 @@ public sealed class OfflineLibraryView : Grid
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var backBtn = new ReactiveIconButton { Width = 26, Height = 26, Glyph = "\uE72B", IconFontSize = 14 };
-        ToolTipService.SetToolTip(backBtn, "Back to Player");
-        backBtn.Click += (_, _) => CloseRequested?.Invoke();
+        ToolTipService.SetToolTip(backBtn, "Back");
+        backBtn.Click += (_, _) =>
+        {
+            if (_isFolderView && !string.IsNullOrEmpty(_currentFolderPath))
+            {
+                int slash = _currentFolderPath.LastIndexOf('/');
+                _currentFolderPath = slash >= 0 ? _currentFolderPath[..slash] : string.Empty;
+                RefreshLibrary();
+                return;
+            }
+            CloseRequested?.Invoke();
+        };
         Grid.SetColumn(backBtn, 0);
         topBar.Children.Add(backBtn);
 
@@ -77,6 +90,14 @@ public sealed class OfflineLibraryView : Grid
         topBar.Children.Add(_headerTitle);
 
         var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var treeBtn = new ReactiveIconButton { Width = 26, Height = 26, Glyph = "\uE8F4", IconFontSize = 14 };
+        ToolTipService.SetToolTip(treeBtn, "Toggle Folder Tree View");
+        treeBtn.Click += (_, _) =>
+        {
+            _isFolderView = !_isFolderView;
+            if (!_isFolderView) _currentFolderPath = string.Empty;
+            RefreshLibrary();
+        };
         var folderBtn = new ReactiveIconButton { Width = 26, Height = 26, Glyph = "\uE8B7", IconFontSize = 14 };
         ToolTipService.SetToolTip(folderBtn, "Open Downloads Folder in Explorer");
         folderBtn.Click += (_, _) =>
@@ -89,6 +110,7 @@ public sealed class OfflineLibraryView : Grid
         ToolTipService.SetToolTip(importBtn, "Import Audio Files");
         importBtn.Click += async (_, _) => await ImportFilesAsync();
 
+        rightBtns.Children.Add(treeBtn);
         rightBtns.Children.Add(folderBtn);
         rightBtns.Children.Add(importBtn);
         Grid.SetColumn(rightBtns, 2);
@@ -156,18 +178,108 @@ public sealed class OfflineLibraryView : Grid
 
     public void RefreshLibrary()
     {
+        var p = ArtworkThemeManager.Shared.GetCurrentPalette();
+        _rowsStack.Children.Clear();
+
+        if (_isFolderView && string.IsNullOrWhiteSpace(_query))
+        {
+            var root = CueSheetParser.BuildFolderTree(LocalLibraryManager.Shared.AllTracks);
+            var node = root;
+            if (!string.IsNullOrEmpty(_currentFolderPath))
+            {
+                foreach (string seg in _currentFolderPath.Split('/', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var next = node.Subfolders.FirstOrDefault(f => string.Equals(f.Name, seg, StringComparison.OrdinalIgnoreCase));
+                    if (next is not null) node = next;
+                    else { _currentFolderPath = string.Empty; node = root; break; }
+                }
+            }
+            _displayedFolders = node.Subfolders;
+            _displayedTracks = node.Tracks;
+            _headerTitle.Text = string.IsNullOrEmpty(_currentFolderPath) ? $"FOLDERS ({root.TotalTracks})" : node.Name.ToUpperInvariant();
+            _emptyView.Visibility = (_displayedFolders.Count == 0 && _displayedTracks.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var folder in _displayedFolders)
+                _rowsStack.Children.Add(BuildFolderRow(folder, p));
+            foreach (var track in _displayedTracks)
+                _rowsStack.Children.Add(BuildTrackRow(track, p));
+            return;
+        }
+
+        _displayedFolders = [];
         _displayedTracks = string.IsNullOrWhiteSpace(_query)
             ? LocalLibraryManager.Shared.AllTracks
             : LocalLibraryManager.Shared.Search(_query);
-
-        _rowsStack.Children.Clear();
+        _headerTitle.Text = $"DOWNLOADS ({LocalLibraryManager.Shared.AllTracks.Count})";
         _emptyView.Visibility = _displayedTracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var p = ArtworkThemeManager.Shared.GetCurrentPalette();
         foreach (var track in _displayedTracks)
-        {
             _rowsStack.Children.Add(BuildTrackRow(track, p));
-        }
+    }
+
+    private UIElement BuildFolderRow(LocalFolderNode folder, ResolvedThemePalette p)
+    {
+        var rowGrid = new Grid { Padding = new Thickness(8, 7, 10, 7), ColumnSpacing = 10 };
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new FontIcon
+        {
+            FontFamily = AppFonts.IconFont,
+            Glyph = "\uE8B7",
+            FontSize = 18,
+            Foreground = new SolidColorBrush(p.AccentColor),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+        rowGrid.Children.Add(icon);
+
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock
+        {
+            Text = folder.Name,
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(p.PrimaryTextColor),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        int count = folder.TotalTracks;
+        info.Children.Add(new TextBlock
+        {
+            Text = count == 1 ? "1 track" : $"{count} tracks",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(p.SecondaryTextColor)
+        });
+        Grid.SetColumn(info, 1);
+        rowGrid.Children.Add(info);
+
+        var chevron = new FontIcon
+        {
+            FontFamily = AppFonts.IconFont,
+            Glyph = "\uE76C",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(p.SecondaryTextColor),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(chevron, 2);
+        rowGrid.Children.Add(chevron);
+
+        var btn = new Button
+        {
+            Content = rowGrid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0)
+        };
+        btn.Click += (_, _) =>
+        {
+            _currentFolderPath = folder.Path;
+            RefreshLibrary();
+        };
+        return btn;
     }
 
     private UIElement BuildTrackRow(LocalTrack track, ResolvedThemePalette p)

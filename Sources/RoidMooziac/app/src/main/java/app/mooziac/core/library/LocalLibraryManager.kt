@@ -73,23 +73,82 @@ class LocalLibraryManager(context: Context) {
                 if (downloads && (!isDownloadFolder(c.getString(9), legacyFolder) || c.getLong(6) <= 0)) continue
                 val id = c.getLong(0)
                 val filename = c.getString(8).orEmpty()
+                val rawPath = c.getString(9).orEmpty()
+                val folderPath = normalizeFolderPath(rawPath)
                 val albumId = c.getLong(5)
-                val track = MooziacTrack(
+                val durationMs = c.getLong(4).coerceAtLeast(0L)
+                val localUri = ContentUris.withAppendedId(Audio.EXTERNAL_CONTENT_URI, id).toString()
+                val baseTrack = MooziacTrack(
                     id = "local:$id",
                     title = c.getString(1)?.takeIf { it.isNotBlank() }
                         ?: filename.substringBeforeLast('.').ifBlank { "Unknown track" },
                     artist = c.getString(2)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "Unknown artist",
                     album = c.getString(3).orEmpty(),
                     artworkUrl = if (albumId > 0) "content://media/external/audio/albumart/$albumId" else "",
-                    durationSec = (c.getLong(4) / 1000L).toInt().coerceAtLeast(0),
+                    durationSec = (durationMs / 1000L).toInt(),
                     isLocal = true,
-                    localUri = ContentUris.withAppendedId(Audio.EXTERNAL_CONTENT_URI, id).toString(),
+                    localUri = localUri,
+                    folderPath = folderPath,
                 )
-                songs += DownloadedAudio(track, c.getLong(6), c.getLong(7), filename)
+                val cueTracks = if (!downloads) expandCueTracks(baseTrack, rawPath, filename, durationMs) else emptyList()
+                if (cueTracks.isNotEmpty()) {
+                    for (ct in cueTracks) {
+                        songs += DownloadedAudio(ct, c.getLong(6), c.getLong(7), filename)
+                    }
+                } else {
+                    songs += DownloadedAudio(baseTrack, c.getLong(6), c.getLong(7), filename)
+                }
             }
         }
         return songs
     }
+
+    private fun normalizeFolderPath(raw: String): String {
+        val normalized = raw.replace('\\', '/').trim('/')
+        val parent = if (!scoped && normalized.contains('/')) normalized.substringBeforeLast('/') else normalized
+        return parent
+            .removePrefix("storage/emulated/0/")
+            .removePrefix("sdcard/")
+            .trim('/')
+    }
+
+    private fun expandCueTracks(
+        base: MooziacTrack,
+        rawPath: String,
+        filename: String,
+        audioDurationMs: Long,
+    ): List<MooziacTrack> = runCatching {
+        if (filename.isBlank()) return emptyList()
+        val dir: File = if (!scoped) {
+            File(rawPath).parentFile ?: return emptyList()
+        } else {
+            val rel = rawPath.replace('\\', '/').trim('/')
+            File(Environment.getExternalStorageDirectory(), rel)
+        }
+        if (!dir.isDirectory) return emptyList()
+        val stem = filename.substringBeforeLast('.')
+        val candidates = listOf(File(dir, "$stem.cue"), File(dir, "$filename.cue")) +
+            dir.listFiles { f -> f.isFile && f.extension.equals("cue", ignoreCase = true) }.orEmpty().toList()
+        val cueFile = candidates.firstOrNull { it.isFile && it.canRead() } ?: return emptyList()
+        val sheet = CueSheetParser.parseFile(cueFile, audioDurationMs)
+        val matched = sheet.tracks.filter {
+            it.fileName.isBlank() || it.fileName.substringAfterLast('/').substringAfterLast('\\')
+                .equals(filename, ignoreCase = true)
+        }
+        if (matched.size <= 1) return emptyList()
+        matched.map { ct ->
+            val segDurationMs = if (ct.endMs > ct.startMs) ct.endMs - ct.startMs else (audioDurationMs - ct.startMs).coerceAtLeast(0L)
+            base.copy(
+                id = "${base.id}#cue${ct.number}",
+                title = ct.title,
+                artist = ct.performer.ifBlank { base.artist },
+                album = sheet.albumTitle.ifBlank { base.album },
+                durationSec = (segDurationMs / 1000L).toInt(),
+                cueStartMs = ct.startMs,
+                cueEndMs = ct.endMs,
+            )
+        }
+    }.getOrDefault(emptyList())
 
     // Always re-read the primary volume and folder. Never accept an arbitrary URI from a playlist.
     suspend fun delete(song: DownloadedAudio): DeleteResult = withContext(Dispatchers.IO) {

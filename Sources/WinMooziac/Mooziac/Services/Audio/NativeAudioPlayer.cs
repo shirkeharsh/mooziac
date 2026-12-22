@@ -65,8 +65,20 @@ public sealed class NativeAudioPlayer : IDisposable
         _tickTimer.Interval = TimeSpan.FromMilliseconds(250);
         _tickTimer.Tick += (_, _) =>
         {
-            if (IsPlaying)
-                BroadcastPlaybackState(GetCurrentTime());
+            if (!IsPlaying) return;
+            double rawSec;
+            lock (_playerLock)
+            {
+                rawSec = _reader?.CurrentTime.TotalSeconds ?? 0.0;
+            }
+            if (ActiveDisplayTrack is { } t && t.CueEndTime > t.CueStartTime && rawSec >= t.CueEndTime)
+            {
+                if (RepeatMode == RepeatMode.One) { Seek(0); Play(); }
+                else if (HasActivePlaylistContext()) PlaylistNextRequested?.Invoke();
+                else NextTrack();
+                return;
+            }
+            BroadcastPlaybackState(GetCurrentTime());
         };
     }
 
@@ -279,6 +291,18 @@ public sealed class NativeAudioPlayer : IDisposable
         if (!OpenAudioFile(track.FilePath))
             return;
 
+        if (track.CueStartTime > 0.0)
+        {
+            lock (_playerLock)
+            {
+                if (_reader is not null)
+                {
+                    double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+                    _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                }
+            }
+        }
+
         ApplyConfiguredVolume();
         StartOutput();
         HistoryManager.Shared.TrackDidStartOffline(track);
@@ -475,13 +499,15 @@ public sealed class NativeAudioPlayer : IDisposable
 
     public void Seek(double seconds)
     {
+        double offset = ActiveDisplayTrack?.CueStartTime ?? 0.0;
+        double relative = Math.Max(0.0, seconds);
         lock (_playerLock)
         {
             if (_reader is null) return;
-            double clamped = Math.Clamp(seconds, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+            double clamped = Math.Clamp(offset + relative, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
             _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
         }
-        BroadcastPlaybackState(seconds);
+        BroadcastPlaybackState(relative);
     }
 
     public void FastForward(double seconds = 10.0)
@@ -541,11 +567,13 @@ public sealed class NativeAudioPlayer : IDisposable
 
     public double GetCurrentTime()
     {
+        double offset = ActiveDisplayTrack?.CueStartTime ?? 0.0;
         lock (_playerLock)
         {
             if (_reader is null) return 0.0;
             double sec = _reader.CurrentTime.TotalSeconds;
-            return double.IsNaN(sec) || double.IsInfinity(sec) ? 0.0 : sec;
+            if (double.IsNaN(sec) || double.IsInfinity(sec)) return 0.0;
+            return Math.Max(0.0, sec - offset);
         }
     }
 
@@ -595,6 +623,18 @@ public sealed class NativeAudioPlayer : IDisposable
 
         if (!OpenAudioFile(track.FilePath))
             return;
+
+        if (track.CueStartTime > 0.0)
+        {
+            lock (_playerLock)
+            {
+                if (_reader is not null)
+                {
+                    double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+                    _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                }
+            }
+        }
 
         ApplyConfiguredVolume();
         StartOutput();

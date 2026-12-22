@@ -807,7 +807,6 @@ private fun MediaCard(
     Column(
         modifier = Modifier
             .width(ExploreCardSize)
-            .clip(RoundedCornerShape(ExploreCardCorner))
             .clickable { haptics.click(); onClick() },
     ) {
         Box(

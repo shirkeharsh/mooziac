@@ -24,6 +24,10 @@ data class MooziacTrack(
     val musicVideoType: String? = null,
     val primaryArtist: Artist? = null,
     val queueAudioOnly: Boolean = false,
+    // Local library folder path & optional CUE virtual-track range.
+    val folderPath: String = "",
+    val cueStartMs: Long = 0L,
+    val cueEndMs: Long = -1L,
 )
 
 data class MooziacPlaylist(
@@ -451,6 +455,70 @@ class MooziacDatabase(context: Context) :
         """.trimIndent(),
         arrayOf(playlistId.toString()),
     )
+
+    fun playlistSourceUrl(id: Long): String =
+        readableDatabase.rawQuery("SELECT source_url FROM playlists WHERE id = ? LIMIT 1", arrayOf(id.toString()))
+            .use { if (it.moveToFirst()) it.getString(0).orEmpty() else "" }
+
+    /** Creates or updates a local playlist backed by a YouTube Music playlist (`ytmusic:<ytId>`). */
+    @Synchronized
+    fun upsertYouTubePlaylist(
+        ytId: String,
+        name: String,
+        coverUrl: String,
+        tracks: List<MooziacTrack>?,
+    ): Long {
+        val cleanId = ytId.removePrefix("VL")
+        val source = "ytmusic:$cleanId"
+        var didChange = false
+        val id = writableDatabase.transaction {
+            val existingRow = rawQuery("SELECT id, name, cover_url FROM playlists WHERE source_url = ? LIMIT 1", arrayOf(source))
+                .use { if (it.moveToFirst()) Triple(it.getLong(0), it.getString(1).orEmpty(), it.getString(2).orEmpty()) else null }
+            val existing = existingRow?.first
+            val values = ContentValues().apply {
+                put("source_url", source)
+                if (coverUrl.isNotBlank()) put("cover_url", coverUrl)
+            }
+            val target = if (existing != null) {
+                val nextName = name.trim().ifBlank { existingRow.second }
+                val nextCover = coverUrl.ifBlank { existingRow.third }
+                if (nextName != existingRow.second || nextCover != existingRow.third) {
+                    values.put("name", nextName)
+                    values.put("cover_url", nextCover)
+                    update("playlists", values, "id = ?", arrayOf(existing.toString()))
+                    didChange = true
+                }
+                existing
+            } else {
+                values.put("name", name.trim().ifBlank { "YouTube Playlist" })
+                values.put("cover_url", coverUrl)
+                values.put("created_at", System.currentTimeMillis())
+                didChange = true
+                insertOrThrow("playlists", null, values)
+            }
+            if (tracks != null) {
+                val currentIds = mutableListOf<String>()
+                rawQuery("SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC", arrayOf(target.toString()))
+                    .use { c -> while (c.moveToNext()) currentIds += c.getString(0) }
+                val nextIds = tracks.map { it.id }
+                if (currentIds != nextIds) {
+                    delete("playlist_tracks", "playlist_id = ?", arrayOf(target.toString()))
+                    tracks.forEachIndexed { position, track ->
+                        if (!trackExists(track.id)) upsertTrack(track)
+                        insertWithOnConflict("playlist_tracks", null, ContentValues().apply {
+                            put("playlist_id", target)
+                            put("track_id", track.id)
+                            put("position", position)
+                        }, SQLiteDatabase.CONFLICT_IGNORE)
+                    }
+                    didChange = true
+                }
+            }
+            target
+        }
+        if (didChange) changed()
+        return id
+    }
 
     fun saveLyricsCache(cacheKey: String, provider: String, rawLrc: String) {
         val cv = ContentValues().apply {

@@ -523,6 +523,21 @@ class MooziacPlayerCoordinator(
         playSelection(track, queue, videoMode, if (videoMode) resumeVideo(track.id) else 0L)
     }
 
+    /** Plays [track] and seeds an algorithm-based radio queue from it (used for Search results). */
+    fun playTrackWithRadio(track: MooziacTrack) {
+        if (track.isLocal) {
+            playTrack(track, listOf(track))
+            return
+        }
+        if (jamClient.snapshot.value.joined && !jamClient.snapshot.value.canControl) {
+            jamClient.enqueue(track)
+            android.widget.Toast.makeText(context, "Added to the Lounge queue", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        tasteMixJob?.cancel()
+        startRadio(track)
+    }
+
     internal fun playAsMusic(track: MooziacTrack, ms: Long) {
         playSelection(track, listOf(track), false, ms)
     }
@@ -902,6 +917,17 @@ class MooziacPlayerCoordinator(
             val item = MediaItem.Builder()
                 .setMediaId(track.id)
                 .setUri(uri)
+                .apply {
+                    if (track.isLocal && (track.cueStartMs > 0L || track.cueEndMs > 0L)) {
+                        val clipping = MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(track.cueStartMs.coerceAtLeast(0L))
+                            .apply {
+                                if (track.cueEndMs > track.cueStartMs) setEndPositionMs(track.cueEndMs)
+                            }
+                            .build()
+                        setClippingConfiguration(clipping)
+                    }
+                }
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(track.title)

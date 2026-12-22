@@ -273,7 +273,6 @@ fun DetailHost(graph: AppGraph, showMiniPlayer: Boolean, handleBack: Boolean) {
                             Column(
                                 modifier = Modifier
                                     .width(130.dp)
-                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { openDetail = alb.albumDetail() },
                             ) {
                                 AsyncImage(

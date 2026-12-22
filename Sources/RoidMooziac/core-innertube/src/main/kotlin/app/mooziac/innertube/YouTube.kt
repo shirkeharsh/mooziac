@@ -780,21 +780,21 @@ object YouTube {
     suspend fun library(browseId: String, tabIndex: Int = 0): Result<LibraryPage> = runCatching {
         val response = innerTube.browse(client = WEB_REMIX, browseId = browseId, setLogin = true)
             .body<BrowseResponse>()
-        val section = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.getOrNull(tabIndex)
-            ?.tabRenderer?.content?.sectionListRenderer?.contents
-            ?.firstOrNull { it.gridRenderer != null || it.musicShelfRenderer != null }
+        val sectionList = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.getOrNull(tabIndex)
+            ?.tabRenderer?.content?.sectionListRenderer
             ?: error("Missing library section")
+        val section = sectionList.contents
+            ?.firstOrNull { it.gridRenderer != null || it.musicShelfRenderer != null }
+            ?: return@runCatching LibraryPage(emptyList(), null)
         val grid = section.gridRenderer
         if (grid != null) {
             val entries = grid.items.mapNotNull(GridRenderer.Item::musicTwoRowItemRenderer)
             val items = entries.mapNotNull { LibraryPage.fromMusicTwoRowItemRenderer(it) }
-            check(grid.items.isEmpty() || items.isNotEmpty())
             LibraryPage(items, grid.continuations?.getContinuation())
         } else {
-            val shelf = checkNotNull(section.musicShelfRenderer)
-            val rows = checkNotNull(shelf.contents)
+            val shelf = section.musicShelfRenderer ?: return@runCatching LibraryPage(emptyList(), null)
+            val rows = shelf.contents ?: return@runCatching LibraryPage(emptyList(), null)
             val items = rows.getItems().mapNotNull { LibraryPage.fromMusicResponsiveListItemRenderer(it) }
-            check(rows.isEmpty() || items.isNotEmpty())
             LibraryPage(items, rows.getContinuation() ?: shelf.continuations?.getContinuation())
         }
     }
