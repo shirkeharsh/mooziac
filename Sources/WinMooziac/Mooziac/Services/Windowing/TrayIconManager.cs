@@ -39,6 +39,7 @@ public sealed class TrayIconManager : IDisposable
     private TrayContextMenu? _contextMenu;
     private Icon? _trayIconHandle;
     private WindowMessageSink? _messageSink;
+    private TrayIconScrollHook? _trayScrollHook;
     private bool _isQuitting;
 
     public TrayIconManager(DisplayManager displayManager)
@@ -139,6 +140,11 @@ public sealed class TrayIconManager : IDisposable
         }
 
         _taskbarIcon.ForceCreate(enablesEfficiencyMode: false);
+
+        _trayScrollHook = new TrayIconScrollHook(
+            _taskbarIcon,
+            _flyoutWindow.DispatcherQueue,
+            delta => EdgeWheelController.Shared.HandleWheelDelta(delta, fromTrayOrFlyout: true));
 
         IntPtr flyoutHwnd = WindowNative.GetWindowHandle(_flyoutWindow);
         if (flyoutHwnd != IntPtr.Zero)
@@ -246,6 +252,9 @@ public sealed class TrayIconManager : IDisposable
         // 0.22s clean tray fadeout delay parity with StatusItemManager.quitFromMenu
         await Task.Delay(220);
 
+        _trayScrollHook?.Dispose();
+        _trayScrollHook = null;
+
         _taskbarIcon?.Dispose();
         _taskbarIcon = null;
 
@@ -305,6 +314,8 @@ public sealed class TrayIconManager : IDisposable
 
     public void Dispose()
     {
+        _trayScrollHook?.Dispose();
+        _trayScrollHook = null;
         _taskbarIcon?.Dispose();
         _trayIconHandle?.Dispose();
         _displayManager.Dispose();

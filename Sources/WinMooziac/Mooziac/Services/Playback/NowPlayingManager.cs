@@ -34,6 +34,10 @@ public sealed class NowPlayingManager
     private double _lastOptimisticSkipSec;
     private string _lastObservedPlaybackKey = string.Empty;
     private bool _lastObservedIsPlaying;
+    private double _lastDiscordDuration;
+    private double _lastDiscordPosition;
+    private double _lastDiscordHostSec;
+    private double _lastDiscordRate = 1.0;
 
     public PlaybackState CurrentState { get; private set; } = new();
     public PlaybackEngineMode EngineMode { get; set; } = PlaybackEngineMode.Online;
@@ -182,10 +186,30 @@ public sealed class NowPlayingManager
         BackgroundMediaController.Shared.UpdateAudioPlaying(state.IsPlaying);
 
         string key = $"{state.TrackId}|{state.Title}|{state.Artist}";
-        if (key != _lastObservedPlaybackKey || state.IsPlaying != _lastObservedIsPlaying)
+        double nowMono = state.HostTimestampSec > 0.0
+            ? state.HostTimestampSec
+            : PlaybackState.CurrentMonotonicSeconds();
+        bool trackOrPlayChanged = key != _lastObservedPlaybackKey || state.IsPlaying != _lastObservedIsPlaying;
+        bool durationChanged = Math.Abs(state.Duration - _lastDiscordDuration) > 0.5;
+        bool rateChanged = Math.Abs(state.PlaybackRate - _lastDiscordRate) > 0.05;
+        bool seekOrDrift = false;
+        if (!trackOrPlayChanged && _lastDiscordHostSec > 0.0)
+        {
+            double elapsed = Math.Max(0.0, nowMono - _lastDiscordHostSec);
+            double expectedPos = _lastObservedIsPlaying
+                ? _lastDiscordPosition + (elapsed * _lastDiscordRate)
+                : _lastDiscordPosition;
+            seekOrDrift = Math.Abs(state.CurrentTime - expectedPos) > 1.5;
+        }
+
+        if (trackOrPlayChanged || durationChanged || rateChanged || seekOrDrift)
         {
             _lastObservedPlaybackKey = key;
             _lastObservedIsPlaying = state.IsPlaying;
+            _lastDiscordDuration = state.Duration;
+            _lastDiscordPosition = state.CurrentTime;
+            _lastDiscordHostSec = nowMono;
+            _lastDiscordRate = state.PlaybackRate;
             DiscordPresenceUpdateRequested?.Invoke(state);
         }
     }
@@ -455,7 +479,7 @@ public sealed class NowPlayingManager
         next.TrackId = string.IsNullOrEmpty(videoId) ? $"{title}_{artist}" : videoId;
         next.IsPlaying = true;
         next.CurrentTime = 0.0;
-        if (duration > 0) next.Duration = duration;
+        next.Duration = duration > 0 ? duration : 0.0;
         next.HostTimestampSec = PlaybackState.CurrentMonotonicSeconds();
         next.IsAd = false;
         _lastOptimisticSkipSec = next.HostTimestampSec;
@@ -469,6 +493,7 @@ public sealed class NowPlayingManager
         var next = CloneState(CurrentState);
         next.IsPlaying = true;
         next.CurrentTime = 0.0;
+        next.Duration = 0.0;
         next.HostTimestampSec = now;
         NotifyObservers(next);
     }

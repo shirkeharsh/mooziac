@@ -22,12 +22,19 @@ public sealed class DiscordRPCManager : IDisposable
 
     private readonly SemaphoreSlim _ioLock = new(1, 1);
     private readonly CancellationTokenSource _shutdownCts = new();
+    private readonly object _debounceLock = new();
     private NamedPipeClientStream? _pipe;
     private bool _isConnected;
     private int _backoffSec = 4;
     private string _lastSent = "";
-    private string _currentTitle = "";
-    private string? _plainTitle; // Discord rejected the full status for this song
+    private string _currentTrackKey = "";
+    private string _lastSentTrackKey = "";
+    private string _lastSentFlags = "";
+    private long _lastSentEndMs;
+    private long _lastSentAtMs;
+    private int _fallbackLevel; // 0 = full, 1 = drop assets/buttons (keep timestamps), 2 = title/artist only
+    private PlaybackState? _pendingState;
+    private bool _debounceRunning;
 
     public bool IsConnected => _isConnected;
 
@@ -40,7 +47,7 @@ public sealed class DiscordRPCManager : IDisposable
             if (value)
             {
                 _backoffSec = 4;
-                _ = Task.Run(() => UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState));
+                _ = Task.Run(() => UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState, force: true));
             }
             else
             {
@@ -69,11 +76,75 @@ public sealed class DiscordRPCManager : IDisposable
 
     private DiscordRPCManager()
     {
-        NowPlayingManager.Shared.DiscordPresenceUpdateRequested += st => _ = UpdatePresenceAsync(st);
+        NowPlayingManager.Shared.DiscordPresenceUpdateRequested += SchedulePresenceUpdate;
         _ = Task.Run(ReconnectLoopAsync);
     }
 
-    public void RefreshPresence() => _ = UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState);
+    public void RefreshPresence() => _ = UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState, force: true);
+
+    private void SchedulePresenceUpdate(PlaybackState state)
+    {
+        // Always update immediately when clearing/pausing or changing tracks; coalesce rapid seeks.
+        string trackKey = BuildTrackKey(state);
+        bool urgent = !state.IsPlaying ||
+                      string.IsNullOrEmpty(state.Title) ||
+                      state.Title == "Not Playing" ||
+                      state.IsAd ||
+                      trackKey != _lastSentTrackKey;
+
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (urgent || (nowMs - Interlocked.Read(ref _lastSentAtMs)) >= 1200)
+        {
+            lock (_debounceLock) _pendingState = null;
+            _ = UpdatePresenceAsync(state, force: urgent);
+            return;
+        }
+
+        bool startDebouncer = false;
+        lock (_debounceLock)
+        {
+            _pendingState = state;
+            if (!_debounceRunning)
+            {
+                _debounceRunning = true;
+                startDebouncer = true;
+            }
+        }
+
+        if (startDebouncer)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(450, _shutdownCts.Token);
+                    while (!_shutdownCts.IsCancellationRequested)
+                    {
+                        PlaybackState? next;
+                        lock (_debounceLock)
+                        {
+                            next = _pendingState;
+                            _pendingState = null;
+                            if (next is null)
+                            {
+                                _debounceRunning = false;
+                                return;
+                            }
+                        }
+                        await UpdatePresenceAsync(next, force: false);
+                        await Task.Delay(450, _shutdownCts.Token);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally
+                {
+                    lock (_debounceLock) _debounceRunning = false;
+                }
+            });
+        }
+    }
+
+    private static string BuildTrackKey(PlaybackState s) => $"{s.TrackId}|{s.Title}|{s.Artist}";
 
     private async Task ReconnectLoopAsync()
     {
@@ -81,7 +152,11 @@ public sealed class DiscordRPCManager : IDisposable
         {
             if (IsEnabled)
             {
-                try { await UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState); }
+                try
+                {
+                    bool wasConnected = _isConnected;
+                    await UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState, force: !wasConnected);
+                }
                 catch (Exception ex) { Program.LogStartup($"Discord RPC update failed: {ex.Message}"); }
             }
 
@@ -138,7 +213,7 @@ public sealed class DiscordRPCManager : IDisposable
         }
     }
 
-    public async Task UpdatePresenceAsync(PlaybackState state)
+    public async Task UpdatePresenceAsync(PlaybackState state, bool force = false)
     {
         if (!IsEnabled) return;
         if (!state.IsPlaying || string.IsNullOrEmpty(state.Title) || state.Title == "Not Playing" || state.IsAd)
@@ -154,8 +229,48 @@ public sealed class DiscordRPCManager : IDisposable
         {
             if (_pipe is null || !_pipe.IsConnected) { _isConnected = false; return; }
 
-            _currentTitle = state.Title;
-            bool plain = _plainTitle == state.Title;
+            string trackKey = BuildTrackKey(state);
+            if (trackKey != _currentTrackKey)
+            {
+                _currentTrackKey = trackKey;
+                Volatile.Write(ref _fallbackLevel, 0);
+            }
+
+            int fallbackLevel = Volatile.Read(ref _fallbackLevel);
+            string flags = $"{IsBrandingHidden}|{IsListenButtonHidden}|{IsTimestampsHidden}|{fallbackLevel}|{state.ArtworkUrl}|{state.VideoId}";
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long? startMs = null;
+            long? endMs = null;
+
+            if (fallbackLevel < 2 && !IsTimestampsHidden && state.IsPlaying)
+            {
+                double rawPos = state.GetAccurateTime();
+                double dur = state.Duration;
+                if (double.IsFinite(rawPos) && double.IsFinite(dur) && dur > 0.0)
+                {
+                    double clampedPos = Math.Clamp(rawPos, 0.0, dur);
+                    double remaining = Math.Max(0.0, dur - clampedPos);
+                    double rate = double.IsFinite(state.PlaybackRate) && state.PlaybackRate > 0.05 ? state.PlaybackRate : 1.0;
+                    long sMs = nowMs - (long)Math.Round((clampedPos / rate) * 1000.0);
+                    long eMs = nowMs + (long)Math.Round((remaining / rate) * 1000.0);
+                    if (sMs > 0 && eMs >= sMs)
+                    {
+                        startMs = sMs;
+                        endMs = eMs;
+                    }
+                }
+            }
+
+            // Skip redundant heartbeats when track, flags, and projected end time haven't drifted.
+            long effectiveEnd = endMs ?? -1;
+            if (!force &&
+                trackKey == _lastSentTrackKey &&
+                flags == _lastSentFlags &&
+                Math.Abs(effectiveEnd - _lastSentEndMs) < 2000 &&
+                (nowMs - Interlocked.Read(ref _lastSentAtMs)) < 60_000)
+            {
+                return;
+            }
 
             var activity = new Dictionary<string, object?>
             {
@@ -164,15 +279,12 @@ public sealed class DiscordRPCManager : IDisposable
                 ["state"] = Fit(string.IsNullOrEmpty(state.Artist) ? "YouTube Music" : $"by {state.Artist}")
             };
 
-            if (!plain && !IsTimestampsHidden && state.IsPlaying && state.Duration > 0)
+            if (startMs is { } tsStart && endMs is { } tsEnd)
             {
-                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                long startMs = nowMs - (long)(state.GetAccurateTime() * 1000.0);
-                long endMs = startMs + (long)(state.Duration * 1000.0);
-                activity["timestamps"] = new { start = startMs, end = endMs };
+                activity["timestamps"] = new { start = tsStart, end = tsEnd };
             }
 
-            if (!plain && !IsBrandingHidden)
+            if (fallbackLevel == 0 && !IsBrandingHidden)
             {
                 activity["assets"] = new
                 {
@@ -182,7 +294,7 @@ public sealed class DiscordRPCManager : IDisposable
                 };
             }
 
-            if (!plain && !IsListenButtonHidden && !string.IsNullOrEmpty(state.VideoId) && state.EngineMode == PlaybackEngineMode.Online)
+            if (fallbackLevel == 0 && !IsListenButtonHidden && !string.IsNullOrEmpty(state.VideoId) && state.EngineMode == PlaybackEngineMode.Online)
             {
                 activity["buttons"] = new[]
                 {
@@ -203,6 +315,11 @@ public sealed class DiscordRPCManager : IDisposable
 
             _lastSent = JsonSerializer.Serialize(payload);
             await WriteFrameAsync(_pipe, 1, _lastSent);
+
+            _lastSentTrackKey = trackKey;
+            _lastSentFlags = flags;
+            _lastSentEndMs = effectiveEnd;
+            Interlocked.Exchange(ref _lastSentAtMs, nowMs);
         }
         catch
         {
@@ -225,6 +342,10 @@ public sealed class DiscordRPCManager : IDisposable
                 var payload = new { cmd = "SET_ACTIVITY", args = new { pid = Environment.ProcessId }, nonce = Guid.NewGuid().ToString() };
                 await WriteFrameAsync(_pipe, 1, JsonSerializer.Serialize(payload));
             }
+            _lastSentTrackKey = "";
+            _lastSentFlags = "";
+            _lastSentEndMs = 0;
+            Interlocked.Exchange(ref _lastSentAtMs, 0);
         }
         catch { ClosePipeLocked(); }
         finally { _ioLock.Release(); }
@@ -283,11 +404,12 @@ public sealed class DiscordRPCManager : IDisposable
                 {
                     Program.LogStartup($"Discord RPC error: {json}");
                     Program.LogStartup($"Discord RPC rejected payload: {_lastSent}");
-                    if (_plainTitle != _currentTitle)
+                    int prev = Volatile.Read(ref _fallbackLevel);
+                    if (prev < 2)
                     {
-                        // Retry once with only song and artist.
-                        _plainTitle = _currentTitle;
-                        _ = Task.Run(() => UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState));
+                        // First drop assets/buttons (preserving progress bar timestamps), then drop timestamps only if still rejected.
+                        Interlocked.CompareExchange(ref _fallbackLevel, prev + 1, prev);
+                        _ = Task.Run(() => UpdatePresenceAsync(NowPlayingManager.Shared.CurrentState, force: true));
                     }
                 }
             }
@@ -305,6 +427,10 @@ public sealed class DiscordRPCManager : IDisposable
     private void ClosePipeLocked()
     {
         _isConnected = false;
+        _lastSentTrackKey = "";
+        _lastSentFlags = "";
+        _lastSentEndMs = 0;
+        Interlocked.Exchange(ref _lastSentAtMs, 0);
         try { _pipe?.Dispose(); } catch { }
         _pipe = null;
     }
