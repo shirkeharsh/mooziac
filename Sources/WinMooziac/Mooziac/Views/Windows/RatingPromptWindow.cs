@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Mooziac.Core.Services.UpdatesAndRatings;
+using Mooziac.Services.System;
 using Mooziac.Services.UI;
 using Windows.UI;
 using WinUIEx;
@@ -102,7 +103,7 @@ public sealed class RatingPromptWindow : WindowEx
             "☕", "Buy Me a Coffee", "Support development",
             Color.FromArgb(46, 255, 196, 61),
             Color.FromArgb(90, 255, 196, 61),
-            () => OpenUrl("https://buymeacoffee.com/shirkeharsh"));
+            () => { RatingPromptManager.Shared.Logic.MarkInteracted(); OpenUrl("https://buymeacoffee.com/shirkeharsh"); });
         Grid.SetColumn(coffeeCard, 0);
         Grid.SetRow(coffeeCard, 0);
         bento.Children.Add(coffeeCard);
@@ -111,7 +112,7 @@ public sealed class RatingPromptWindow : WindowEx
             "★", "Star on GitHub", "Help others discover it",
             Color.FromArgb(44, 56, 160, 255),
             Color.FromArgb(90, 56, 160, 255),
-            () => OpenUrl("https://github.com/shirkeharsh/mooziac"));
+            () => { RatingPromptManager.Shared.Logic.MarkInteracted(); OpenUrl("https://github.com/shirkeharsh/mooziac"); });
         Grid.SetColumn(starCard, 1);
         Grid.SetRow(starCard, 0);
         bento.Children.Add(starCard);
@@ -120,7 +121,7 @@ public sealed class RatingPromptWindow : WindowEx
             "💬", "Send Feedback", "Report a bug or idea",
             Color.FromArgb(44, 156, 108, 255),
             Color.FromArgb(90, 156, 108, 255),
-            () => OpenUrl("https://github.com/shirkeharsh/mooziac/issues"));
+            () => { RatingPromptManager.Shared.Logic.MarkInteracted(); OpenUrl("https://github.com/shirkeharsh/mooziac/issues"); });
         Grid.SetColumn(feedbackCard, 0);
         Grid.SetRow(feedbackCard, 1);
         bento.Children.Add(feedbackCard);
@@ -129,7 +130,7 @@ public sealed class RatingPromptWindow : WindowEx
             "🎧", "Join Discord", "Updates & community",
             Color.FromArgb(46, 88, 101, 242),
             Color.FromArgb(96, 88, 101, 242),
-            () => _ = DiscordInviteService.Shared.OpenInviteAsync());
+            () => { RatingPromptManager.Shared.Logic.MarkInteracted(); _ = DiscordInviteService.Shared.OpenInviteAsync(); });
         Grid.SetColumn(discordCard, 1);
         Grid.SetRow(discordCard, 1);
         bento.Children.Add(discordCard);

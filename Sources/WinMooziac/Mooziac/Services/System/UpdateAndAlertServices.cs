@@ -440,6 +440,7 @@ public sealed class RatingPromptManager
     public static RatingPromptManager Shared => LazyInstance.Value;
 
     public RatingPromptLogic Logic { get; } = new();
+    private RatingPromptWindow? _activeWindow;
 
     private RatingPromptManager()
     {
@@ -450,8 +451,15 @@ public sealed class RatingPromptManager
 
     public void CheckAndShowIfEligible()
     {
-        if (Logic.ShouldShowPrompt())
-            new RatingPromptWindow().Activate();
+        if (_activeWindow is not null) return;
+        if (!Logic.ShouldShowPrompt()) return;
+
+        // Immediately record snooze so closing, skipping tracks, or restarting never re-shows on every song.
+        Logic.Snooze();
+        var win = new RatingPromptWindow();
+        _activeWindow = win;
+        win.Closed += (_, _) => _activeWindow = null;
+        win.Activate();
     }
 }
 
