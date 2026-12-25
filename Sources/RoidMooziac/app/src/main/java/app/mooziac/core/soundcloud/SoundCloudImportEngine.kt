@@ -118,7 +118,9 @@ class SoundCloudImportEngine(http: OkHttpClient, private val db: MooziacDatabase
             response = YouTube.search(query, YouTube.SearchFilter.FILTER_SONG)
         }
         val artists = if (track.artist.isNotBlank()) listOf(track.artist) else emptyList()
-        return response.getOrThrow().items.filterIsInstance<SongItem>().take(8)
+        val songs = response.getOrThrow().items.filterIsInstance<SongItem>()
+        if (songs.isEmpty()) return null
+        val scored = songs.take(8)
             .mapNotNull { song ->
                 val candidate = SpotifyMatcher.Candidate(
                     song.title,
@@ -128,6 +130,7 @@ class SoundCloudImportEngine(http: OkHttpClient, private val db: MooziacDatabase
                 SpotifyMatcher.score(track.title, artists, track.durationSec, candidate)?.let { song to it }
             }
             .maxByOrNull { it.second }
-            ?.first?.toMooziacTrack()
+            ?.first
+        return (scored ?: songs.firstOrNull())?.toMooziacTrack()
     }
 }

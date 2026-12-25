@@ -217,41 +217,72 @@ fun LibraryScreen(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val content = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            }
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "Imported Playlist"
-            val ext = name.substringAfterLast('.', "m3u8")
-            val entries = PlaylistFileCodec.parse(content, ext)
-            if (entries.isEmpty()) {
-                Toast.makeText(context, "No tracks found in file", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val pid = withContext(Dispatchers.IO) { graph.db.createPlaylist(name.substringBeforeLast('.')) }
-            entries.forEach { entry ->
-                val track = if (!entry.videoId.isNullOrBlank()) {
-                    MooziacTrack(
-                        id = entry.videoId,
-                        title = entry.title,
-                        artist = entry.artist,
-                        artworkUrl = ArtworkUrl.highRes(null, entry.videoId, 1080),
-                        durationSec = entry.durationSec,
-                    )
-                } else {
-                    val match = withContext(Dispatchers.IO) {
-                        YouTube.search("${entry.title} ${entry.artist}", YouTube.SearchFilter.FILTER_SONG)
-                            .getOrNull()?.items?.firstOrNull() as? SongItem
+            val summary = withContext(Dispatchers.IO) {
+                var playlistsCreated = 0
+                var totalTracks = 0
+                var lastName = ""
+                for (uri in uris) {
+                    val displayName = runCatching {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null,
+                        )?.use { c ->
+                            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+                        }
+                    }.getOrNull()
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                            ?.takeIf { !it.startsWith("msf:", ignoreCase = true) && !it.all(Char::isDigit) }
+                        ?: "Imported Playlist.m3u8"
+                    val content = runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }.getOrDefault("")
+                    val ext = displayName.substringAfterLast('.', "m3u8")
+                    val entries = PlaylistFileCodec.parse(content, ext)
+                    if (entries.isEmpty()) continue
+                    val playlistName = PlaylistFileCodec.extractPlaylistName(content, ext)
+                        ?: displayName.substringBeforeLast('.').trim().ifBlank { "Imported Playlist" }
+                    val pid = graph.db.createPlaylist(playlistName)
+                    var count = 0
+                    entries.forEach { entry ->
+                        val track = if (!entry.videoId.isNullOrBlank()) {
+                            MooziacTrack(
+                                id = entry.videoId,
+                                title = entry.title,
+                                artist = entry.artist,
+                                artworkUrl = ArtworkUrl.highRes(null, entry.videoId, 1080),
+                                durationSec = entry.durationSec,
+                            )
+                        } else {
+                            val match = YouTube.search("${entry.title} ${entry.artist}", YouTube.SearchFilter.FILTER_SONG)
+                                .getOrNull()?.items?.firstOrNull() as? SongItem
+                            match?.toMooziacTrack()
+                        }
+                        if (track != null) {
+                            graph.db.addTrackToPlaylist(pid, track)
+                            count++
+                        }
                     }
-                    match?.toMooziacTrack()
+                    if (count > 0) {
+                        playlistsCreated++
+                        totalTracks += count
+                        lastName = playlistName
+                    }
                 }
-                if (track != null) {
-                    withContext(Dispatchers.IO) { graph.db.addTrackToPlaylist(pid, track) }
-                }
+                Triple(playlistsCreated, totalTracks, lastName)
             }
-            Toast.makeText(context, "Imported ${entries.size} tracks", Toast.LENGTH_SHORT).show()
+            val (plCount, trCount, lastName) = summary
+            val msg = when {
+                plCount == 0 -> "No tracks found in selected file(s)"
+                plCount == 1 -> "Imported $trCount tracks into $lastName"
+                else -> "Imported $plCount playlists ($trCount tracks)"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -801,8 +832,8 @@ fun LibraryScreen(
                     ) {
                         Icon(Icons.Rounded.FileOpen, null, tint = tokens.accent, modifier = Modifier.size(22.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Import from File", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Text("Supports .m3u, .m3u8, .csv, or .json", color = tokens.textSecondary, fontSize = 12.5.sp)
+                            Text("Import from File(s)", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Select one or more .m3u, .m3u8, .csv, or .json files", color = tokens.textSecondary, fontSize = 12.5.sp)
                         }
                     }
                 }

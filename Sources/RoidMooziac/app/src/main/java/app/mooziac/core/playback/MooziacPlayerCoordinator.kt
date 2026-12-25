@@ -1278,11 +1278,6 @@ class MooziacPlayerCoordinator(
                 isUpgradingQuality = false,
                 activeQualitySource = result.addonName.ifBlank { "External Addon" },
             )
-            android.widget.Toast.makeText(
-                context,
-                "Upgraded to ${result.codecShort}${result.bitDepth?.let { " · ${it}-bit" } ?: ""}${if (result.addonName.isNotBlank()) " · ${result.addonName}" else ""}",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
         }
     }
 

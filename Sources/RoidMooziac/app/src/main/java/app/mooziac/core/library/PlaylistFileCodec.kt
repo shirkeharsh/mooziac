@@ -59,6 +59,25 @@ object PlaylistFileCodec {
         }
     }
 
+    fun extractPlaylistName(content: String, extensionHint: String): String? {
+        val ext = extensionHint.lowercase().trimStart('.')
+        if (ext == "json" || content.trimStart().startsWith("{")) {
+            val root = runCatching { json.parseToJsonElement(content).jsonObject }.getOrNull()
+            val name = root?.get("name")?.jsonPrimitive?.content
+                ?: root?.get("playlistName")?.jsonPrimitive?.content
+                ?: root?.get("title")?.jsonPrimitive?.content
+            return name?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        for (raw in content.lines()) {
+            val line = raw.trim()
+            if (line.startsWith("#PLAYLIST:", ignoreCase = true)) {
+                return line.substringAfter(":").trim().takeIf { it.isNotEmpty() }
+            }
+            if (line.isNotEmpty() && !line.startsWith("#")) break
+        }
+        return null
+    }
+
     fun parse(content: String, extensionHint: String): List<ImportedTrackEntry> {
         val ext = extensionHint.lowercase().trimStart('.')
         return when {
@@ -70,14 +89,16 @@ object PlaylistFileCodec {
 
     private fun parseM3u(content: String): List<ImportedTrackEntry> {
         val out = mutableListOf<ImportedTrackEntry>()
-        var pendingMeta: Pair<String, String>? = null
+        var pendingMeta: Triple<String, String, Int>? = null
         for (raw in content.lines()) {
             val line = raw.trim()
             if (line.isEmpty() || line == "#EXTM3U" || line.startsWith("#PLAYLIST:")) continue
             if (line.startsWith("#EXTINF:")) {
+                val durStr = line.substringAfter("#EXTINF:").substringBefore(",").trim()
+                val dur = durStr.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val info = line.substringAfter(",")
                 val parts = info.split(" - ", limit = 2)
-                pendingMeta = if (parts.size == 2) parts[1].trim() to parts[0].trim() else info.trim() to ""
+                pendingMeta = if (parts.size == 2) Triple(parts[1].trim(), parts[0].trim(), dur) else Triple(info.trim(), "", dur)
             } else if (!line.startsWith("#")) {
                 val ytId = Regex("""(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})""").find(line)?.groupValues?.get(1)
                 val meta = pendingMeta
@@ -86,6 +107,7 @@ object PlaylistFileCodec {
                     title = meta?.first ?: line.substringAfterLast('/'),
                     artist = meta?.second ?: "",
                     videoId = ytId,
+                    durationSec = meta?.third ?: 0,
                 )
             }
         }

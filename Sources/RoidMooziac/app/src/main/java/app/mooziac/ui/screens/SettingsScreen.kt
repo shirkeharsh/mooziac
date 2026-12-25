@@ -2394,28 +2394,42 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
         }
         addons.forEachIndexed { idx, addon ->
             SettingsDivider()
+            val maskedUrl = remember(addon.url) {
+                addon.url.replace(Regex("/addon/([^/?#]+)")) { m ->
+                    val raw = m.groupValues[1]
+                    if (raw.equals("manifest.json", ignoreCase = true) || raw.length < 10) m.value
+                    else "/addon/${raw.take(6)}••••${raw.takeLast(4)}"
+                }
+            }
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(21.dp),
+                    )
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = addon.name + if (addon.version.isNotBlank()) " v${addon.version}" else "",
                             color = tokens.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = statusMap[addon.id] ?: addon.url,
+                            text = statusMap[addon.id] ?: maskedUrl,
                             color = when {
                                 statusMap[addon.id]?.startsWith("Connected") == true -> tokens.accent
                                 statusMap[addon.id]?.startsWith("Failed") == true -> SettingsDestructive
                                 else -> tokens.textSecondary
                             },
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2428,9 +2442,9 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                         colors = colors,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(start = 33.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2454,7 +2468,7 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                                     )
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                     if (idx > 0) {
                         Text(
@@ -2492,7 +2506,6 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
-                    Spacer(Modifier.weight(1f))
                     Text(
                         text = "Remove",
                         color = SettingsDestructive,
@@ -2505,7 +2518,7 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                                 statusMap.remove(addon.id)
                                 persistAddons(addons.filterNot { it.id == addon.id })
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
             }

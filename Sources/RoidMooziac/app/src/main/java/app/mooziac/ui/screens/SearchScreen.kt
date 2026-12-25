@@ -109,6 +109,7 @@ import app.mooziac.core.data.toMooziacTrack
 import app.mooziac.core.download.DownloadState
 import app.mooziac.ui.voice.VoiceSearchButton
 import app.mooziac.innertube.YouTube
+import app.mooziac.innertube.pages.MoodAndGenres
 import app.mooziac.innertube.models.AlbumItem
 import app.mooziac.innertube.models.ArtistItem
 import app.mooziac.innertube.models.BrowseItem
@@ -130,23 +131,31 @@ import kotlinx.coroutines.withContext
 
 private enum class SearchViewStage { EMPTY, RESULTS }
 
-private data class CategoryTileSpec(
-    val title: String,
-    val startColor: Color,
-    val endColor: Color,
-    val icon: ImageVector,
+@Volatile
+private var cachedMoodGroups: List<MoodAndGenres>? = null
+
+@Volatile
+private var cachedMoodLocaleKey: String = ""
+
+private val FALLBACK_MOOD_PALETTE = listOf(
+    Color(0xFFB64572),
+    Color(0xFF9E4CE0),
+    Color(0xFF3E7FE0),
+    Color(0xFF289C8E),
+    Color(0xFFD96D34),
+    Color(0xFF47B374),
+    Color(0xFF6F5CE0),
+    Color(0xFFE04869),
 )
 
-private val APPLE_CATEGORIES = listOf(
-    CategoryTileSpec("Bollywood", Color(0xFFB64572), Color(0xFF6A2145), Icons.Rounded.MusicNote),
-    CategoryTileSpec("Punjabi", Color(0xFF9E4CE0), Color(0xFF4F2280), Icons.Rounded.GraphicEq),
-    CategoryTileSpec("Pop", Color(0xFFE04869), Color(0xFF8C1D3A), Icons.Rounded.AutoAwesome),
-    CategoryTileSpec("Tamil", Color(0xFF3E7FE0), Color(0xFF1D4180), Icons.Rounded.LibraryMusic),
-    CategoryTileSpec("Telugu", Color(0xFF289C8E), Color(0xFF134D46), Icons.Rounded.Album),
-    CategoryTileSpec("Charts", Color(0xFFD96D34), Color(0xFF7A3114), Icons.Rounded.PlayCircle),
-    CategoryTileSpec("Indie", Color(0xFF47B374), Color(0xFF1E5C39), Icons.Rounded.Person),
-    CategoryTileSpec("DJ Mixes", Color(0xFF6F5CE0), Color(0xFF32257A), Icons.AutoMirrored.Rounded.QueueMusic),
-)
+private fun moodAccentColor(item: MoodAndGenres.Item, index: Int): Color {
+    val raw = item.stripeColor
+    if (raw != null && raw != 0L) {
+        val c = Color(raw.toInt() or 0xFF000000.toInt())
+        if (c.red + c.green + c.blue > 0.35f) return c
+    }
+    return FALLBACK_MOOD_PALETTE[index % FALLBACK_MOOD_PALETTE.size]
+}
 
 private val APPLE_SEARCH_EASE = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
@@ -180,6 +189,29 @@ internal fun SearchScreen(
     var sections by remember(clean) { mutableStateOf<List<SearchSection>?>(null) }
     var categoryFilter by remember(clean) { mutableStateOf<SearchCategory?>(null) }
     var suggestions by remember(clean) { mutableStateOf<List<String>>(emptyList()) }
+    val localeKey = remember { java.util.Locale.getDefault().toLanguageTag() }
+    var moodGroups by remember {
+        mutableStateOf(if (cachedMoodLocaleKey == localeKey) cachedMoodGroups.orEmpty() else emptyList())
+    }
+    var moodsLoading by remember { mutableStateOf(moodGroups.isEmpty()) }
+
+    LaunchedEffect(localeKey) {
+        if (cachedMoodLocaleKey == localeKey && !cachedMoodGroups.isNullOrEmpty()) {
+            moodGroups = cachedMoodGroups.orEmpty()
+            moodsLoading = false
+            return@LaunchedEffect
+        }
+        moodsLoading = true
+        val fetched = withContext(Dispatchers.IO) {
+            YouTube.moodAndGenres().getOrNull().orEmpty()
+        }
+        if (fetched.isNotEmpty()) {
+            cachedMoodGroups = fetched
+            cachedMoodLocaleKey = localeKey
+            moodGroups = fetched
+        }
+        moodsLoading = false
+    }
 
     LaunchedEffect(clean, submitted) {
         if (clean.isBlank() || sections != null) return@LaunchedEffect
@@ -473,57 +505,129 @@ internal fun SearchScreen(
                             }
                         }
 
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = "Browse Categories",
-                                color = tokens.textPrimary,
-                                fontFamily = AppDisplayFontFamily,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-
-                        items(APPLE_CATEGORIES.size, key = { i -> i }) { i ->
-                            val cat = APPLE_CATEGORIES[i]
-                            val inter = remember { MutableInteractionSource() }
-                            val pressed by inter.collectIsPressedAsState()
-                            val scale by animateFloatAsState(
-                                targetValue = if (pressed) 0.96f else 1f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
-                                label = "catScale",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(94.dp)
-                                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(
-                                        Brush.linearGradient(listOf(cat.startColor, cat.endColor)),
-                                    )
-                                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-                                    .clickable(interactionSource = inter, indication = null) {
-                                        executeSearch("${cat.title} hits")
-                                    }
-                                    .padding(14.dp),
-                            ) {
-                                Icon(
-                                    imageVector = cat.icon,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.22f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(44.dp),
-                                )
+                        if (moodsLoading && moodGroups.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text(
-                                    text = cat.title,
-                                    color = Color.White,
+                                    text = "Moods & Genres",
+                                    color = tokens.textPrimary,
                                     fontFamily = AppDisplayFontFamily,
-                                    fontSize = 17.sp,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.align(Alignment.BottomStart),
+                                    modifier = Modifier.padding(top = 4.dp),
                                 )
+                            }
+                            items(8, key = { i -> "mood_skel_$i" }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(104.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(tokens.glassFill)
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+                                )
+                            }
+                        } else {
+                            moodGroups.forEachIndexed { gIdx, group ->
+                                item(key = "mood_hdr_$gIdx", span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        text = group.title,
+                                        color = tokens.textPrimary,
+                                        fontFamily = AppDisplayFontFamily,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = if (gIdx == 0) 4.dp else 10.dp),
+                                    )
+                                }
+                                items(
+                                    count = group.items.size,
+                                    key = { i -> "mood_${gIdx}_$i" },
+                                    span = { i ->
+                                        if (group.items.size % 2 == 1 && i == group.items.lastIndex) {
+                                            GridItemSpan(maxLineSpan)
+                                        } else {
+                                            GridItemSpan(1)
+                                        }
+                                    },
+                                ) { i ->
+                                    val moodItem = group.items[i]
+                                    val accent = remember(moodItem.stripeColor, gIdx, i) {
+                                        moodAccentColor(moodItem, gIdx * 7 + i)
+                                    }
+                                    val browseItem = remember(moodItem) {
+                                        BrowseItem(
+                                            title = moodItem.title,
+                                            browseEndpoint = moodItem.endpoint,
+                                            thumbnail = moodItem.thumbnail,
+                                            accentColor = moodItem.stripeColor,
+                                        )
+                                    }
+                                    val coverUrl = rememberMoodArtwork(graph.musicExplore, browseItem)
+                                    val inter = remember { MutableInteractionSource() }
+                                    val pressed by inter.collectIsPressedAsState()
+                                    val scale by animateFloatAsState(
+                                        targetValue = if (pressed) 0.96f else 1f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+                                        label = "moodScale",
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(104.dp)
+                                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(
+                                                        accent.copy(alpha = 0.72f),
+                                                        accent.copy(alpha = 0.28f),
+                                                    ),
+                                                ),
+                                            )
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                                            .clickable(interactionSource = inter, indication = null) {
+                                                haptics.click()
+                                                openMood = Mood(
+                                                    moodItem.title,
+                                                    moodItem.endpoint.browseId,
+                                                    moodItem.endpoint.params,
+                                                )
+                                            },
+                                    ) {
+                                        if (!coverUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = coverUrl,
+                                                contentDescription = moodItem.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        // Soft Apple Music-style bottom vignette so white text pops over any artwork
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        0f to Color.Transparent,
+                                                        0.45f to Color.Black.copy(alpha = 0.18f),
+                                                        1f to Color.Black.copy(alpha = 0.78f),
+                                                    ),
+                                                ),
+                                        )
+                                        Text(
+                                            text = moodItem.title,
+                                            color = Color.White,
+                                            fontFamily = AppDisplayFontFamily,
+                                            fontSize = 16.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            lineHeight = 19.sp,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(horizontal = 13.dp, vertical = 11.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -353,6 +353,82 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
         }
     }
 
+    private suspend fun pushLocalPlaylistsToYouTube(
+        id: String,
+        valid: () -> Boolean,
+    ): Pair<Int, Int> {
+        if (!valid() || SyncGroup.PLAYLISTS !in state.value.groups) return 0 to 0
+        val localOnly = db.fetchPlaylists().filter { !it.sourceUrl.startsWith("ytmusic:") }
+        if (localOnly.isEmpty()) return 0 to 0
+
+        val remoteByName = cache.read(id, SyncGroup.PLAYLISTS.name)
+            .associateBy { it.title.trim().lowercase() }
+
+        var failedPlaylists = 0
+        var partialFailures = 0
+        for (pl in localOnly) {
+            currentCoroutineContext().ensureActive()
+            if (!valid() || SyncGroup.PLAYLISTS !in state.value.groups) break
+            if (!connected()) throw IOException("Network disconnected")
+
+            val onlineTracks = db.fetchPlaylistTracks(pl.id)
+                .filter { !it.isLocal && it.id.length == 11 }
+                .distinctBy { it.id }
+            if (onlineTracks.isEmpty()) continue
+
+            current.update { it.copy(message = "Syncing “${pl.name}” to YouTube Music…") }
+            val existingRemote = remoteByName[pl.name.trim().lowercase()]
+            val ytId = if (existingRemote != null) {
+                existingRemote.id.removePrefix("VL").takeIf { it.isNotBlank() }
+            } else {
+                val created = try {
+                    withContext(Dispatchers.IO) { YouTube.createPlaylist(pl.name).trim() }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (err: Exception) {
+                    if (err is IOException) throw err
+                    failedPlaylists++
+                    null
+                }
+                created?.removePrefix("VL")?.takeIf { it.isNotBlank() }
+            }
+            if (ytId == null) continue
+
+            // Link immediately so an interrupted upload never creates duplicate playlists on the next sync.
+            db.linkPlaylistToYouTube(pl.id, ytId)
+
+            val tracksToPush = if (existingRemote != null) {
+                val alreadyRemote = cache.read(id, "list/$ytId").map { it.id }.toSet()
+                onlineTracks.filterNot { it.id in alreadyRemote }
+            } else {
+                onlineTracks
+            }
+
+            var trackErrors = 0
+            for (track in tracksToPush) {
+                currentCoroutineContext().ensureActive()
+                if (!valid() || !connected()) {
+                    trackErrors++
+                    break
+                }
+                val res = try {
+                    YouTube.addToPlaylist(ytId, track.id)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (err: Exception) {
+                    Result.failure<Unit>(err)
+                }
+                if (res.isFailure) {
+                    trackErrors++
+                    if (res.exceptionOrNull() is IOException && trackErrors >= 3) break
+                }
+                delay(120)
+            }
+            if (trackErrors > 0) partialFailures++
+        }
+        return failedPlaylists to partialFailures
+    }
+
     private fun syncPlaylistsToLocalDb(id: String) {
         if (session != id || SyncGroup.PLAYLISTS !in state.value.groups) return
         val remotePlaylists = cache.read(id, SyncGroup.PLAYLISTS.name)
@@ -429,6 +505,19 @@ class AccountSync(context: Context, private val prefs: MooziacPreferences, priva
                 }
                 if (lists.size > 8) resumeAfter = lists[7]
                 syncPlaylistsToLocalDb(id)
+                if (after.isEmpty() && valid()) {
+                    val (failedUploads, partialUploads) = try {
+                        pushLocalPlaylistsToYouTube(id, ::valid)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (err: Exception) {
+                        if (err is IOException) retry = true
+                        failed.add("Local playlist upload")
+                        0 to 0
+                    }
+                    if (failedUploads > 0) failed.add("Local playlist upload")
+                    else if (partialUploads > 0) failed.add("Some playlist tracks")
+                }
             }
             currentCoroutineContext().ensureActive()
             if (!valid()) return@withLock success

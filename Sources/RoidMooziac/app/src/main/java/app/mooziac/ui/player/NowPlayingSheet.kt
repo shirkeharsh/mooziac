@@ -2259,28 +2259,25 @@ private fun AudioFormatBadge(
     Row(
         modifier = Modifier
             .alpha(pulseAlpha)
-            .clip(RoundedCornerShape(6.dp))
-            .background((if (isUpgrading || isAtmos || isLossless) tint else textPrimary).copy(alpha = bgAlpha))
-            .border(0.6.dp, (if (isUpgrading || isAtmos || isLossless) tint else textPrimary).copy(alpha = borderAlpha), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
     ) {
         if (isLossless || isUpgrading) {
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = tint,
+                tint = if (isHiRes) Color(0xFFFFD166) else textSecondary.copy(alpha = 0.88f),
                 modifier = Modifier.size(11.dp),
             )
         }
         Text(
             text = label,
-            color = tint,
-            fontSize = 9.5.sp,
-            fontWeight = if (isUpgrading || isAtmos || isLossless) FontWeight.Bold else FontWeight.SemiBold,
-            letterSpacing = 0.25.sp,
+            color = if (isHiRes) Color(0xFFFFD166) else textSecondary.copy(alpha = 0.90f),
+            fontSize = 10.sp,
+            fontWeight = if (isUpgrading || isAtmos || isLossless) FontWeight.SemiBold else FontWeight.Medium,
+            letterSpacing = 0.2.sp,
             maxLines = 1,
         )
     }

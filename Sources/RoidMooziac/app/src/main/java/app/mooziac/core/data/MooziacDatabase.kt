@@ -357,6 +357,18 @@ class MooziacDatabase(context: Context) :
         changed()
     }
 
+    fun linkPlaylistToYouTube(id: Long, ytPlaylistId: String) {
+        val clean = ytPlaylistId.removePrefix("VL").trim()
+        if (clean.isBlank()) return
+        writableDatabase.update(
+            "playlists",
+            ContentValues().apply { put("source_url", "ytmusic:$clean") },
+            "id = ?",
+            arrayOf(id.toString()),
+        )
+        changed()
+    }
+
     fun deletePlaylist(id: Long) {
         writableDatabase.transaction {
             delete("playlist_tracks", "playlist_id = ?", arrayOf(id.toString()))
