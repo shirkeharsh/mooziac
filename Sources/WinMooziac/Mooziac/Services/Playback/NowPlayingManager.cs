@@ -49,6 +49,8 @@ public sealed class NowPlayingManager
     public double LastWakeUnlockSec { get; private set; }
 
     public bool IsWebTextFieldFocused => ObserverBridge.Shared.IsWebTextFieldFocused;
+    public double LastTrackEndedSec => _lastTrackEndedSec;
+    public double LastOptimisticSkipSec => _lastOptimisticSkipSec;
 
     public bool IsPreventAutoplayOnWakeEnabled
     {
@@ -562,6 +564,18 @@ public sealed class NowPlayingManager
         return _webView.EvaluateJsAsync(js);
     }
 
+    public Task ClearNativeLoopJsAsync() =>
+        EvaluateJsAsync("""
+            (function() {
+                try {
+                    var v = document.querySelector('video');
+                    if (v) v.loop = false;
+                    var p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+                    if (p && typeof p.setLoop === 'function') p.setLoop(false);
+                } catch(e) {}
+            })();
+            """);
+
     private Task PauseOnlinePlayerJsAsync() =>
         EvaluateJsAsync("""
             (function() {
@@ -587,9 +601,22 @@ public sealed class NowPlayingManager
 
     private void OnOnlineVideoEnded(string videoId, double currentTime, double duration, string source)
     {
+        if (PlaylistPlaybackController.Shared.IsAdvancing) return;
+
         double now = PlaybackState.CurrentMonotonicSeconds();
-        if (now - _lastTrackEndedSec < 1.2) return;
+        if (source != "seekPastEnd" && now - _lastTrackEndedSec < 1.2) return;
         _lastTrackEndedSec = now;
+
+        // Listen Along takes precedence over local repeat/playlists/radio so peers stay synced.
+        if (Integrations.ListenTogetherManager.Shared.IsInRoom)
+        {
+            if (Integrations.ListenTogetherManager.Shared.IsHost)
+            {
+                _ = Integrations.ListenTogetherManager.Shared.SkipToNextInRoom();
+                // If room queue is empty, let the host's YTM radio continue and publish the next track.
+            }
+            return;
+        }
 
         if (RepeatMode == RepeatMode.One)
         {
@@ -613,6 +640,8 @@ public sealed class NowPlayingManager
 
     private void OnOnlinePlaybackError(string videoId, int code, string reason)
     {
+        if (IsListenTogetherRoomActive?.Invoke() == true)
+            return;
         if (PlaylistPlaybackController.Shared.HasActiveContext)
             _ = PlaylistPlaybackController.Shared.PlayNextTrackInPlaylist();
     }

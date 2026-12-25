@@ -45,6 +45,7 @@ public sealed class ListenTogetherManager : IDisposable
     private global::System.Threading.Timer? _pingTimer;
     private global::System.Threading.Timer? _driftTimer;
     private global::System.Threading.Timer? _trackDebounceTimer;
+    private global::System.Threading.Timer? _pendingLoadFallbackTimer;
     private CancellationTokenSource? _reconnectCts;
 
     private string? _resolvedBaseUrl;
@@ -59,6 +60,8 @@ public sealed class ListenTogetherManager : IDisposable
     private DateTime _suppressOutboundUntilUtc = DateTime.MinValue;
     private DateTime _lastJoinTimestampUtc = DateTime.MinValue;
     private DateTime _lastRemoteSeekUtc = DateTime.MinValue;
+    private DateTime _lastPublishedTrackUtc = DateTime.MinValue;
+    private DateTime _pendingTrackLoadUtc = DateTime.MinValue;
     private string? _lastAppliedTrackVideoId;
     private string? _pendingTrackLoadVideoId;
     private string? _lastPublishedTrackVideoId;
@@ -164,7 +167,8 @@ public sealed class ListenTogetherManager : IDisposable
         work();
     }
 
-    private bool IsSuppressingOutbound => DateTime.UtcNow < _suppressOutboundUntilUtc;
+    private bool IsSuppressingOutbound =>
+        DateTime.UtcNow < _suppressOutboundUntilUtc || NowPlayingManager.Shared.CurrentState.IsAd;
 
     public async Task<string?> CreateRoomAsync(string? displayName = null)
     {
@@ -422,7 +426,9 @@ public sealed class ListenTogetherManager : IDisposable
         _resolvedBaseUrl = null;
         _lastAppliedTrackVideoId = null;
         _pendingTrackLoadVideoId = null;
+        _pendingTrackLoadUtc = DateTime.MinValue;
         _lastPublishedTrackVideoId = null;
+        _lastPublishedTrackUtc = DateTime.MinValue;
         RoomState = null;
         PendingApproval = false;
         Connection = JamConnectionState.Idle;
@@ -640,7 +646,9 @@ public sealed class ListenTogetherManager : IDisposable
 
             RunOnUiOrDirect(() =>
             {
+                CancelPendingTrackPublish();
                 _lastPublishedTrackVideoId = resolved.VideoId;
+                _lastPublishedTrackUtc = DateTime.UtcNow;
                 _lastAppliedTrackVideoId = resolved.VideoId;
                 RunWithOutboundSuppression(2.4, () =>
                 {
@@ -664,20 +672,18 @@ public sealed class ListenTogetherManager : IDisposable
     {
         if (!IsInRoom) return;
         SendPing();
+        CancelPendingTrackPublish();
+        _lastPublishedTrackVideoId = null;
+        _lastPublishedTrackUtc = DateTime.MinValue;
         if (RoomState?.CurrentTrack is not { } track || string.IsNullOrEmpty(track.VideoId)) return;
 
         var nm = NowPlayingManager.Shared;
         nm.SwitchToOnlineMode();
+        _ = nm.ClearNativeLoopJsAsync();
         string localVid = nm.CurrentState.VideoId;
         if (localVid != track.VideoId)
         {
-            _lastAppliedTrackVideoId = track.VideoId;
-            _pendingTrackLoadVideoId = track.VideoId;
-            RunWithOutboundSuppression(2.4, () =>
-            {
-                PlaylistPlaybackController.Shared.ClearActiveContext();
-                _ = nm.PlayOnlineVideoIdAsync(track.VideoId, track.Title, track.Artist, track.ArtworkUrl, RoomState.IsPlaying);
-            });
+            BeginRemoteTrackLoad(track, RoomState.IsPlaying);
         }
         else
         {
@@ -685,19 +691,73 @@ public sealed class ListenTogetherManager : IDisposable
         }
     }
 
+    private void BeginRemoteTrackLoad(JamTrackInfo track, bool autoplay)
+    {
+        var nm = NowPlayingManager.Shared;
+        CancelPendingTrackPublish();
+        _lastAppliedTrackVideoId = track.VideoId;
+        _pendingTrackLoadVideoId = track.VideoId;
+        _pendingTrackLoadUtc = DateTime.UtcNow;
+
+        _pendingLoadFallbackTimer?.Dispose();
+        string expectedVid = track.VideoId;
+        _pendingLoadFallbackTimer = new global::System.Threading.Timer(_ =>
+        {
+            DispatchUi(() =>
+            {
+                if (_pendingTrackLoadVideoId != expectedVid) return;
+                _pendingTrackLoadVideoId = null;
+                _pendingTrackLoadUtc = DateTime.MinValue;
+                if (RoomState is { } latest && latest.CurrentTrack?.VideoId == expectedVid)
+                    SyncPlaybackPosition(latest, allowSeek: true, driftThreshold: 0.45);
+            });
+        }, null, 1200, Timeout.Infinite);
+
+        RunWithOutboundSuppression(2.4, () =>
+        {
+            nm.SwitchToOnlineMode();
+            _ = nm.ClearNativeLoopJsAsync();
+            PlaylistPlaybackController.Shared.ClearActiveContext();
+            _ = nm.PlayOnlineVideoIdAsync(track.VideoId, track.Title, track.Artist, track.ArtworkUrl, autoplay);
+        });
+    }
+
+    private void CancelPendingTrackPublish()
+    {
+        _trackDebounceTimer?.Dispose();
+        _trackDebounceTimer = null;
+    }
+
     private void HandleLocalPlaybackStateChanged(PlaybackState state)
     {
-        if (!IsInRoom || IsSuppressingOutbound || IsGuestControlLocked) return;
+        if (!IsInRoom) return;
         if (state.EngineMode != PlaybackEngineMode.Online) return;
         if (string.IsNullOrEmpty(state.VideoId) || !StringHelpers.IsValidYouTubeVideoId(state.VideoId)) return;
 
+        // Always clear pending remote track loads even during suppression or guest lock mode
+        // so PerformDriftCheck() never stalls permanently.
         if (!string.IsNullOrEmpty(_pendingTrackLoadVideoId) && state.VideoId == _pendingTrackLoadVideoId)
         {
             _pendingTrackLoadVideoId = null;
+            _pendingTrackLoadUtc = DateTime.MinValue;
+            _pendingLoadFallbackTimer?.Dispose();
+            _pendingLoadFallbackTimer = null;
             if (RoomState is { } rs)
                 SyncPlaybackPosition(rs, allowSeek: true, driftThreshold: 0.45);
             return;
         }
+
+        if (IsSuppressingOutbound || IsGuestControlLocked) return;
+
+        var nm = NowPlayingManager.Shared;
+        double nowMono = PlaybackState.CurrentMonotonicSeconds();
+        // Guests must not overwrite the room via passive YouTube radio autoplay after a song ends.
+        if (!IsHost && nm.LastTrackEndedSec > 0 && (nowMono - nm.LastTrackEndedSec) < 6.0)
+            return;
+
+        // Skip transient optimistic states with missing title during a skip.
+        if ((nowMono - nm.LastOptimisticSkipSec) < 0.8 && (string.IsNullOrWhiteSpace(state.Title) || state.Title == "Not Playing"))
+            return;
 
         if (state.VideoId == RoomState?.CurrentTrack?.VideoId)
         {
@@ -705,19 +765,25 @@ public sealed class ListenTogetherManager : IDisposable
             return;
         }
 
-        if (state.VideoId == _lastPublishedTrackVideoId && state.IsPlaying == _lastPublishedPlaying)
+        if (state.VideoId == _lastPublishedTrackVideoId &&
+            state.IsPlaying == _lastPublishedPlaying &&
+            (DateTime.UtcNow - _lastPublishedTrackUtc).TotalSeconds < 4.0)
+        {
             return;
+        }
 
         _lastPublishedTrackVideoId = state.VideoId;
+        _lastPublishedTrackUtc = DateTime.UtcNow;
         _lastPublishedPlaying = state.IsPlaying;
 
-        _trackDebounceTimer?.Dispose();
+        CancelPendingTrackPublish();
         var captured = state;
         _trackDebounceTimer = new global::System.Threading.Timer(_ =>
         {
+            CancelPendingTrackPublish();
             if (!IsInRoom || IsSuppressingOutbound || IsGuestControlLocked) return;
             var latest = NowPlayingManager.Shared.CurrentState;
-            if (latest.VideoId != captured.VideoId) return;
+            if (latest.VideoId != captured.VideoId || latest.IsAd) return;
             var track = new JamTrackInfo(
                 captured.VideoId,
                 string.IsNullOrWhiteSpace(latest.Title) ? "Track" : latest.Title,
@@ -831,6 +897,7 @@ public sealed class ListenTogetherManager : IDisposable
 
             _reconnectAttempt = 0;
             Connection = new JamConnectionState(JamConnectionKind.Connected, code);
+            _ = NowPlayingManager.Shared.ClearNativeLoopJsAsync();
             StartTimers();
 
             SendPing();
@@ -1015,8 +1082,8 @@ public sealed class ListenTogetherManager : IDisposable
 
                 case "peerCommand":
                     if (env.FromClientId == ClientId) break;
-                    if (env.Command == "next") NowPlayingManager.Shared.NextTrack();
-                    else if (env.Command == "previous") NowPlayingManager.Shared.PreviousTrack();
+                    if (env.Command == "next") _ = SkipToNextInRoom();
+                    else if (env.Command == "previous") _ = SkipToPreviousInRoom();
                     break;
 
                 case "pending":
@@ -1058,24 +1125,23 @@ public sealed class ListenTogetherManager : IDisposable
     private void ApplyRemotePlaybackState(JamRoomState incoming, JamRoomState? prev)
     {
         var nm = NowPlayingManager.Shared;
-        bool trackChanged = prev?.CurrentTrack?.VideoId != incoming.CurrentTrack?.VideoId ||
-                            _lastAppliedTrackVideoId != incoming.CurrentTrack?.VideoId;
-
         if (incoming.CurrentTrack is { } track && !string.IsNullOrEmpty(track.VideoId))
         {
-            if (trackChanged && nm.CurrentState.VideoId != track.VideoId)
+            bool justPublishedLocally = _lastPublishedTrackVideoId == track.VideoId &&
+                                        (DateTime.UtcNow - _lastPublishedTrackUtc).TotalSeconds < 3.5;
+            bool pendingLocalSkip = _trackDebounceTimer is not null ||
+                                    (nm.LastOptimisticSkipSec > 0 && (PlaybackState.CurrentMonotonicSeconds() - nm.LastOptimisticSkipSec) < 1.5);
+            bool trackChanged = nm.CurrentState.VideoId != track.VideoId && !justPublishedLocally && !pendingLocalSkip;
+
+            if (trackChanged)
             {
-                _lastAppliedTrackVideoId = track.VideoId;
-                _pendingTrackLoadVideoId = track.VideoId;
-                RunWithOutboundSuppression(2.4, () =>
-                {
-                    nm.SwitchToOnlineMode();
-                    PlaylistPlaybackController.Shared.ClearActiveContext();
-                    _ = nm.PlayOnlineVideoIdAsync(track.VideoId, track.Title, track.Artist, track.ArtworkUrl, incoming.IsPlaying);
-                });
+                BeginRemoteTrackLoad(track, incoming.IsPlaying);
                 return;
             }
             _lastAppliedTrackVideoId = track.VideoId;
+
+            if (justPublishedLocally && incoming.IsPlaying == nm.CurrentState.IsPlaying)
+                return;
         }
 
         // Ignore echo on initial join frame before host clock syncs, otherwise apply play/pause + position
@@ -1086,6 +1152,8 @@ public sealed class ListenTogetherManager : IDisposable
     private void SyncPlaybackPosition(JamRoomState state, bool allowSeek, double driftThreshold)
     {
         var nm = NowPlayingManager.Shared;
+        if (nm.EngineMode != PlaybackEngineMode.Online || nm.CurrentState.IsAd)
+            return;
         if (state.CurrentTrack is { } tr && !string.IsNullOrEmpty(tr.VideoId) && nm.CurrentState.VideoId != tr.VideoId)
             return;
 
@@ -1112,7 +1180,35 @@ public sealed class ListenTogetherManager : IDisposable
 
     private void PerformDriftCheck()
     {
-        if (!IsInRoom || RoomState is null || !string.IsNullOrEmpty(_pendingTrackLoadVideoId)) return;
+        if (!IsInRoom || RoomState is null) return;
+        var nm = NowPlayingManager.Shared;
+        if (nm.EngineMode != PlaybackEngineMode.Online || nm.CurrentState.IsAd) return;
+
+        // Safety valve: never leave _pendingTrackLoadVideoId stuck longer than 3.5s.
+        if (!string.IsNullOrEmpty(_pendingTrackLoadVideoId))
+        {
+            if ((DateTime.UtcNow - _pendingTrackLoadUtc).TotalSeconds < 3.5)
+                return;
+            _pendingTrackLoadVideoId = null;
+            _pendingTrackLoadUtc = DateTime.MinValue;
+            _pendingLoadFallbackTimer?.Dispose();
+            _pendingLoadFallbackTimer = null;
+        }
+
+        // Re-align if local YouTube autoplay drifted onto a different track than the room.
+        if (RoomState.CurrentTrack is { } track && !string.IsNullOrEmpty(track.VideoId) && nm.CurrentState.VideoId != track.VideoId)
+        {
+            bool justPublishedLocally = _lastPublishedTrackVideoId == nm.CurrentState.VideoId &&
+                                        (DateTime.UtcNow - _lastPublishedTrackUtc).TotalSeconds < 4.0;
+            bool pendingLocalSkip = _trackDebounceTimer is not null ||
+                                    (nm.LastOptimisticSkipSec > 0 && (PlaybackState.CurrentMonotonicSeconds() - nm.LastOptimisticSkipSec) < 3.0);
+            if (!justPublishedLocally && !pendingLocalSkip)
+            {
+                BeginRemoteTrackLoad(track, RoomState.IsPlaying);
+                return;
+            }
+        }
+
         SyncPlaybackPosition(RoomState, allowSeek: true, driftThreshold: RoomState.IsPlaying ? 1.85 : 1.1);
     }
 
@@ -1173,6 +1269,8 @@ public sealed class ListenTogetherManager : IDisposable
         _driftTimer = null;
         _trackDebounceTimer?.Dispose();
         _trackDebounceTimer = null;
+        _pendingLoadFallbackTimer?.Dispose();
+        _pendingLoadFallbackTimer = null;
     }
 
     private void SendPing()

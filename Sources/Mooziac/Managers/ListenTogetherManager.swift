@@ -45,6 +45,7 @@ public final class ListenTogetherManager {
     private var lastAppliedTrackVideoId: String?
     private var lastPublishedTrackVideoId: String?
     private var lastPublishedTrackTime: TimeInterval = 0.0
+    private var lastPassiveTrackEndTime: TimeInterval = 0.0
     private var pendingTrackPublishWorkItem: DispatchWorkItem?
 
     private struct SavedPreJamPlayback {
@@ -230,9 +231,13 @@ public final class ListenTogetherManager {
         roomState?.queueOnly ?? false
     }
 
-    /// True when the local user is a guest in a Queue-Only room and playback controls are held by the room.
+    /// True when the local user is a guest in a Locked or Queue-Only room and playback controls are held by the room.
     public var isGuestControlLocked: Bool {
-        isInRoom && roomState != nil && !isHost && isQueueOnlyMode
+        isInRoom && roomState != nil && !isHost && ((roomState?.isLocked ?? false) || isQueueOnlyMode)
+    }
+
+    public func markLocalTrackEnded() {
+        lastPassiveTrackEndTime = CACurrentMediaTime()
     }
 
     nonisolated public static func shouldAcceptSnapshot(_ incoming: JamRoomState, current: JamRoomState?) -> Bool {
@@ -440,6 +445,7 @@ public final class ListenTogetherManager {
         lastAppliedTrackVideoId = nil
         lastPublishedTrackVideoId = nil
         lastPublishedTrackTime = 0.0
+        lastPassiveTrackEndTime = 0.0
         pendingTrackPublishWorkItem?.cancel()
         pendingTrackPublishWorkItem = nil
         roomEnteredTimestamp = 0.0
@@ -826,8 +832,11 @@ public final class ListenTogetherManager {
     }
 
     public func shouldPublishTrackForRoom(videoId: String) -> Bool {
-        guard isInRoom, !isSuppressingOutbound, !videoId.isEmpty else { return false }
+        guard isInRoom, !isSuppressingOutbound, !isGuestControlLocked, !videoId.isEmpty else { return false }
         if pendingTrackLoadVideoId == videoId { return false }
+        if !isHost && lastPassiveTrackEndTime > 0 && (CACurrentMediaTime() - lastPassiveTrackEndTime < 6.0) {
+            return false
+        }
         if let roomId = roomState?.currentTrack?.videoId, fallbackTrackVideoIds[roomId] == videoId {
             return false
         }
@@ -1325,12 +1334,15 @@ public final class ListenTogetherManager {
         let trackChanged = (localVideoId != expectedVid) && !justPublishedLocally && !pendingLocalSkip
 
         if trackChanged {
+            pendingTrackPublishWorkItem?.cancel()
+            pendingTrackPublishWorkItem = nil
             lastAppliedTrackVideoId = expectedVid
             pendingTrackLoadVideoId = expectedVid
             pendingInitialSeekTimestamp = CACurrentMediaTime()
 
             runWithOutboundSuppression(duration: 2.2) {
                 PlaylistManager.shared.clearActiveContext()
+                nowPlaying.evaluateJS("(function(){try{var v=document.querySelector('video');if(v)v.loop=false;var p=document.getElementById('movie_player')||document.querySelector('.html5-video-player');if(p&&typeof p.setLoop==='function')p.setLoop(false);}catch(e){}})();")
                 nowPlaying.playOnlineVideoId(
                     expectedVid,
                     title: targetTrack.title,
@@ -1405,7 +1417,34 @@ public final class ListenTogetherManager {
         }
         guard nowPlaying.engineMode == .online else { return }
         let localVid = nowPlaying.currentState.videoId.isEmpty ? nowPlaying.currentVideoId : nowPlaying.currentState.videoId
-        guard localVid == expectedLocalVideoId(for: track.videoId) else { return }
+        let expectedVid = expectedLocalVideoId(for: track.videoId)
+        if localVid != expectedVid {
+            let justPublished = (lastPublishedTrackVideoId == localVid) && (nowMedia - lastPublishedTrackTime < 4.0)
+            // Re-align if local YouTube autoplay drifted onto a different song than the room.
+            if !justPublished && !unavailableRoomVideoIds.contains(track.videoId) && pendingTrackLoadVideoId == nil {
+                lastAppliedTrackVideoId = expectedVid
+                pendingTrackLoadVideoId = expectedVid
+                pendingInitialSeekTimestamp = nowMedia
+                runWithOutboundSuppression(duration: 2.2) {
+                    PlaylistManager.shared.clearActiveContext()
+                    nowPlaying.playOnlineVideoId(
+                        expectedVid,
+                        title: track.title,
+                        artist: track.artist,
+                        artworkUrl: track.artworkUrl,
+                        autoplay: state.isPlaying
+                    )
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self, self.pendingTrackLoadVideoId == expectedVid,
+                          let latest = self.roomState,
+                          latest.currentTrack?.videoId == track.videoId else { return }
+                    self.pendingTrackLoadVideoId = nil
+                    self.syncPositionAndPlayState(to: latest, allowSeek: true)
+                }
+            }
+            return
+        }
 
         let serverNowMs = (Date().timeIntervalSince1970 * 1000.0) + clockOffsetMs
         let expectedPos = Self.expectedPlaybackPosition(for: state, nowMs: serverNowMs)

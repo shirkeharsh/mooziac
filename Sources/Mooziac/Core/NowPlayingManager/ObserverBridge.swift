@@ -914,17 +914,22 @@ extension NowPlayingManager {
         // Record completed song milestone for non-intrusive support prompt
         RatingPromptManager.shared.recordSongCompleted()
 
-        if repeatMode == .one {
+        // Listen Together takes precedence over local repeat/playlists/radio so peers stay synced.
+        if ListenTogetherManager.shared.isInRoom {
+            ListenTogetherManager.shared.markLocalTrackEnded()
+            if ListenTogetherManager.shared.isHost {
+                if ListenTogetherManager.shared.skipToNextInRoom() {
+                    return
+                }
+                // Room queue empty: let the host's YTM radio continue and publish the next song.
+            } else {
+                // Guests follow the host/room rather than looping locally or starting divergent radio.
+                return
+            }
+        } else if repeatMode == .one {
             seek(to: 0.0)
             play()
             return
-        }
-
-        // Listen Together shared room queue takes precedence when connected
-        if ListenTogetherManager.shared.isInRoom {
-            if ListenTogetherManager.shared.skipToNextInRoom() {
-                return
-            }
         }
 
         // Search additions are consumed before playlist continuation or YouTube autoplay.

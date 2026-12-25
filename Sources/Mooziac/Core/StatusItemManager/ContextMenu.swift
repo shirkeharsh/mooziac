@@ -339,6 +339,17 @@ extension StatusItemManager {
         )
         quickMenu.addItem(shortcutsRes.menuItem)
 
+        let customizeShortcutsItem = NSMenuItem(
+            title: "Customize Shortcuts…",
+            action: #selector(openKeyboardShortcutsWindow),
+            keyEquivalent: ""
+        )
+        customizeShortcutsItem.target = self
+        if let img = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Keyboard Shortcuts") {
+            customizeShortcutsItem.image = img
+        }
+        quickMenu.addItem(customizeShortcutsItem)
+
         let launchRes = makeCapsuleToggleMenuItem(
             title: "Launch at Login",
             isOn: LaunchAtLoginManager.isEnabled,
@@ -827,6 +838,10 @@ extension StatusItemManager {
         shortcutsItem.target = self
         menu.addItem(shortcutsItem)
 
+        let ytCustomizeShortcuts = NSMenuItem(title: "Customize Shortcuts…", action: #selector(openKeyboardShortcutsWindow), keyEquivalent: "")
+        ytCustomizeShortcuts.target = self
+        menu.addItem(ytCustomizeShortcuts)
+
         menu.addItem(NSMenuItem.separator())
 
         // Video Quality Submenu
@@ -942,5 +957,9 @@ extension StatusItemManager {
         GlobalHotKeyManager.shared.isEnabled = newState
         sender.state = newState ? .on : .off
         FloatingHUDWindowController.shared.showCustomTextOverlay(text: newState ? "Global Shortcuts: Enabled" : "Global Shortcuts: Disabled")
+    }
+
+    @objc private func openKeyboardShortcutsWindow() {
+        KeyboardShortcutsWindowController.shared.showWindow()
     }
 }

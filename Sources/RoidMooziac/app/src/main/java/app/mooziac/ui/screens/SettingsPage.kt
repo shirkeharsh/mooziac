@@ -14,7 +14,7 @@ internal enum class SettingsPage(val title: String, vararg val settings: String)
         *SyncGroup.entries.map { it.label }.toTypedArray()),
     AUDIO("Audio & Playback",
         "Streaming quality", "Audio quality", "Wi-Fi quality", "Mobile quality", "Home video quality", "Music videos", "Automatic", "Data Saver", "Current audio", "Codec", "Bitrate", "Lossless", "FLAC", "ALAC",
-        "10-band Equalizer", "SponsorBlock", "Skip Silence", "Background Playback"),
+        "Equalizer", "10-band Equalizer", "System Equalizer", "Studio Clarity", "SponsorBlock", "Skip Silence", "Background Playback"),
     APPEARANCE("Appearance & Player",
         "App Theme", "OLED", "Adaptive", "Crystal Glass", "Player Themes", "Progress Bar Style", "Progress Bar Visibility",
         "Lyrics style", *LyricsStyle.entries.map { it.title }.toTypedArray(),

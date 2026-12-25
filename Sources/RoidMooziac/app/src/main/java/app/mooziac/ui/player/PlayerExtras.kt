@@ -39,11 +39,96 @@ import app.mooziac.core.playback.mooziacAudioSessionId
 import app.mooziac.ui.theme.LocalMooziacTokens
 
 private var equalizer: Equalizer? = null
+private var equalizerSessionId: Int = 0
 private var booster: LoudnessEnhancer? = null
+private var boosterSessionId: Int = 0
+
+/** Releases Android AudioEffect handles when the ExoPlayer audio session changes or ends. */
+fun releasePlayerAudioEffects() {
+    runCatching { equalizer?.release() }
+    equalizer = null
+    equalizerSessionId = 0
+    runCatching { booster?.release() }
+    booster = null
+    boosterSessionId = 0
+}
+
+/** Releases only the app-attached Android Equalizer so OEM/system EQ panels or 10-Band software EQ have full control. */
+fun releaseSystemEqualizer() {
+    runCatching {
+        equalizer?.enabled = false
+        equalizer?.release()
+    }
+    equalizer = null
+    equalizerSessionId = 0
+}
+
+private fun obtainBooster(): LoudnessEnhancer? {
+    val sid = mooziacAudioSessionId
+    if (sid == 0 || sid == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return null
+    if (booster == null || boosterSessionId != sid) {
+        runCatching { booster?.release() }
+        booster = runCatching { LoudnessEnhancer(sid) }.getOrNull()
+        boosterSessionId = if (booster != null) sid else 0
+    }
+    return booster
+}
+
+/** Lazily attaches Android's hardware/system Equalizer to the current valid ExoPlayer audio session. */
+fun obtainSystemEqualizer(): Equalizer? {
+    val sid = mooziacAudioSessionId
+    if (sid == 0 || sid == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return null
+    if (equalizer == null || equalizerSessionId != sid) {
+        runCatching { equalizer?.release() }
+        equalizer = runCatching { Equalizer(0, sid) }.getOrNull()
+        equalizerSessionId = if (equalizer != null) sid else 0
+    }
+    return equalizer
+}
+
+fun saveSystemEqPrefs(context: Context, enabled: Boolean, presetName: String?, bandLevelsMb: List<Short>) {
+    val editor = context.applicationContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE).edit()
+    editor.putBoolean("sys_on", enabled)
+    editor.putString("sys_preset", presetName)
+    editor.putInt("sys_count", bandLevelsMb.size)
+    bandLevelsMb.forEachIndexed { idx, mb -> editor.putInt("sys_b$idx", mb.toInt()) }
+    editor.apply()
+}
+
+fun loadSystemEqEnabled(context: Context): Boolean =
+    context.applicationContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE).getBoolean("sys_on", false)
+
+fun loadSystemEqPreset(context: Context): String? =
+    context.applicationContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE).getString("sys_preset", null)
+
+fun loadSystemEqBands(context: Context, expectedCount: Int): List<Short>? {
+    val p = context.applicationContext.getSharedPreferences("equalizer", Context.MODE_PRIVATE)
+    if (p.getInt("sys_count", -1) != expectedCount) return null
+    return List(expectedCount) { idx -> p.getInt("sys_b$idx", 0).toShort() }
+}
+
+/** Restores the saved System Equalizer state after ExoPlayer binds a new audio session ID. */
+fun reapplySystemEqualizerIfEnabled(context: Context) {
+    app.mooziac.core.playback.EqSettings.load(context)
+    if (!app.mooziac.core.playback.EqSettings.useSystemEq) return
+    if (!loadSystemEqEnabled(context)) return
+    runCatching {
+        val eq = obtainSystemEqualizer() ?: return
+        val count = eq.numberOfBands.toInt()
+        val saved = loadSystemEqBands(context, count)
+        val range = eq.bandLevelRange
+        if (saved != null && range != null && range.size >= 2) {
+            for (i in 0 until count) {
+                eq.setBandLevel(i.toShort(), saved[i].coerceIn(range[0], range[1]))
+            }
+        }
+        eq.enabled = true
+    }
+}
 
 @Composable
 fun VolumeBoostRow(switchColors: SwitchColors) {
-    var on by remember { mutableStateOf(booster?.enabled == true) }
+    var on by remember(mooziacAudioSessionId) { mutableStateOf(boosterSessionId == mooziacAudioSessionId && booster?.enabled == true) }
     PlayerOptionRow(
         icon = Icons.AutoMirrored.Rounded.VolumeUp,
         label = "Volume Boost (+6 dB)",
@@ -53,7 +138,7 @@ fun VolumeBoostRow(switchColors: SwitchColors) {
             checked = on,
             onCheckedChange = { enable ->
                 runCatching {
-                    val b = booster ?: LoudnessEnhancer(mooziacAudioSessionId).also { booster = it }
+                    val b = obtainBooster() ?: return@runCatching
                     b.setTargetGain(600)
                     b.enabled = enable
                     on = enable
@@ -64,16 +149,28 @@ fun VolumeBoostRow(switchColors: SwitchColors) {
     }
 }
 
-/** Styled Equalizer preset chips wired to Android's Equalizer AudioEffect. */
+/** Styled Equalizer preset chips — attaches Android's Equalizer only when tapped so it never blocks the System Equalizer. */
 @Composable
 fun EqPresetPills() {
     val tokens = LocalMooziacTokens.current
-    val eq = remember {
-        equalizer ?: runCatching { Equalizer(0, mooziacAudioSessionId).also { equalizer = it } }.getOrNull()
-    } ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val presets = remember(mooziacAudioSessionId) {
+        val existing = if (equalizerSessionId == mooziacAudioSessionId) equalizer else null
+        if (existing != null) {
+            listOf(-1 to "Off") + (0 until existing.numberOfPresets).map { idx ->
+                idx to existing.getPresetName(idx.toShort())
+            }
+        } else {
+            listOf(-1 to "Off", 0 to "Normal", 1 to "Classical", 2 to "Dance", 3 to "Flat", 4 to "Folk", 5 to "Heavy Metal", 6 to "Hip Hop", 7 to "Jazz", 8 to "Pop", 9 to "Rock")
+        }
+    }
 
-    var activePreset by remember {
-        mutableIntStateOf(if (eq.enabled) eq.currentPreset.toInt() else -1)
+    var activePreset by remember(mooziacAudioSessionId) {
+        mutableIntStateOf(
+            if (equalizerSessionId == mooziacAudioSessionId && equalizer?.enabled == true) {
+                equalizer?.currentPreset?.toInt() ?: -1
+            } else -1
+        )
     }
 
     Row(
@@ -83,11 +180,6 @@ fun EqPresetPills() {
             .padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val presets = remember(eq) {
-            listOf(-1 to "Off") + (0 until eq.numberOfPresets).map { idx ->
-                idx to eq.getPresetName(idx.toShort())
-            }
-        }
         presets.forEach { (idx, label) ->
             val selected = activePreset == idx
             Box(
@@ -98,12 +190,21 @@ fun EqPresetPills() {
                     .clickable {
                         runCatching {
                             if (idx < 0) {
-                                eq.enabled = false
+                                releaseSystemEqualizer()
+                                saveSystemEqPrefs(context, false, null, emptyList())
+                                activePreset = -1
                             } else {
-                                eq.usePreset(idx.toShort())
-                                eq.enabled = true
+                                val eq = obtainSystemEqualizer() ?: return@runCatching
+                                if (idx < eq.numberOfPresets) {
+                                    eq.usePreset(idx.toShort())
+                                    eq.enabled = true
+                                    app.mooziac.core.playback.EqSettings.useSystemEq = true
+                                    app.mooziac.core.playback.EqSettings.save(context)
+                                    val levels = List(eq.numberOfBands.toInt()) { b -> eq.getBandLevel(b.toShort()) }
+                                    saveSystemEqPrefs(context, true, eq.getPresetName(idx.toShort()), levels)
+                                    activePreset = idx
+                                }
                             }
-                            activePreset = idx
                         }
                     }
                     .padding(horizontal = 14.dp, vertical = 7.dp),

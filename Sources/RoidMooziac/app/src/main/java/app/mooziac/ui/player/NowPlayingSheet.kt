@@ -1789,21 +1789,10 @@ fun PlayerOptionsSheet(
                     PlayerMenu.SOUND -> {
                         AudioOutputRow(player, onDismiss)
                         SettingsDivider()
-                        PlayerOptionRow(Icons.Rounded.Equalizer, "10-band Equalizer", onClick = {
+                        PlayerOptionRow(Icons.Rounded.Equalizer, "Equalizer", subtitle = "10-Band & System", onClick = {
                             onDismiss()
                             app.mooziac.ui.screens.showEqualizer = true
                         })
-                        SettingsDivider()
-                        PlayerOptionRow(Icons.Rounded.Tune, "System Equalizer", onClick = {
-                            openAudioIntent(
-                                Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, app.mooziac.core.playback.mooziacAudioSessionId)
-                                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName),
-                            )
-                        })
-                        Box(Modifier.padding(horizontal = 14.dp)) {
-                            EqPresetPills()
-                        }
                         SettingsDivider()
                         VolumeBoostRow(switchColors)
                         SettingsDivider()

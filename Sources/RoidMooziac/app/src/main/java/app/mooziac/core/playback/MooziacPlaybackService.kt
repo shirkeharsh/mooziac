@@ -7,6 +7,7 @@ import android.os.Build
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -52,6 +53,7 @@ class MooziacPlaybackService : MediaSessionService() {
         val graph = (application as MooziacApp).graph
 
         EqSettings.load(this)
+        SpatialAudioSupport.warmUp(this)
         val silenceProcessor = SilenceSkippingAudioProcessor()
         val sonicProcessor = SonicAudioProcessor()
 
@@ -156,6 +158,7 @@ class MooziacPlaybackService : MediaSessionService() {
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                     .build(),
                 /* handleAudioFocus = */ true,
             )
@@ -171,21 +174,22 @@ class MooziacPlaybackService : MediaSessionService() {
         )
 
         exoPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                updateAudioEffectSession(audioSessionId)
+            }
+
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val audio = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 val selected = audio?.let { group ->
                     (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat)
                 }
                 graph.media.playingFormat.value = selected?.let { format ->
-                    val codec = when (format.sampleMimeType) {
-                        "audio/mp4a-latm" -> "AAC"
-                        "audio/mpeg" -> "MP3"
-                        else -> format.sampleMimeType?.substringAfter('/')?.uppercase()
-                    }
+                    val codec = SpatialAudioSupport.formatCodecLabel(format.sampleMimeType)
                     listOfNotNull(
                         codec,
                         format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
-                        format.sampleRate.takeIf { it > 0 }?.let { "${it / 1000f} kHz" }
+                        format.sampleRate.takeIf { it > 0 }?.let { "${it / 1000f} kHz" },
+                        format.channelCount.takeIf { it > 2 }?.let { "${it}ch" },
                     ).joinToString(" · ").ifBlank { null }
                 }
             }
@@ -260,12 +264,7 @@ class MooziacPlaybackService : MediaSessionService() {
             }
         }
         player = exoPlayer
-        mooziacAudioSessionId = exoPlayer.audioSessionId
-        sendBroadcast(
-            Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
-                .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, mooziacAudioSessionId)
-                .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName),
-        )
+        updateAudioEffectSession(exoPlayer.audioSessionId)
         serviceScope.launch {
             graph.prefs.playbackFlow.collect { prefs ->
                 exoPlayer.skipSilenceEnabled = prefs.skipSilence
@@ -342,8 +341,40 @@ class MooziacPlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    private fun updateAudioEffectSession(newSessionId: Int) {
+        if (newSessionId == mooziacAudioSessionId) return
+        if (mooziacAudioSessionId != 0 && mooziacAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            closeAudioEffectSession()
+        }
+        mooziacAudioSessionId = if (newSessionId != C.AUDIO_SESSION_ID_UNSET) newSessionId else 0
+        if (mooziacAudioSessionId != 0) {
+            sendBroadcast(
+                Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, mooziacAudioSessionId)
+                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
+            )
+            app.mooziac.ui.player.reapplySystemEqualizerIfEnabled(this)
+        }
+    }
+
+    private fun closeAudioEffectSession() {
+        val oldId = mooziacAudioSessionId
+        app.mooziac.ui.player.releasePlayerAudioEffects()
+        if (oldId != 0 && oldId != C.AUDIO_SESSION_ID_UNSET) {
+            sendBroadcast(
+                Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
+                    .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, oldId)
+                    .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                    .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
+            )
+        }
+        mooziacAudioSessionId = 0
+    }
+
     override fun onDestroy() {
         serviceScope.cancel()
+        closeAudioEffectSession()
         mediaSession?.run {
             player.release()
             release()
@@ -355,4 +386,4 @@ class MooziacPlaybackService : MediaSessionService() {
     }
 }
 
-var mooziacAudioSessionId = 0
+@Volatile var mooziacAudioSessionId = 0

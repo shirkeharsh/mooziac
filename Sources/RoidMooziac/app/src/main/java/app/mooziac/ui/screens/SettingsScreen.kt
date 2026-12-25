@@ -579,7 +579,8 @@ internal fun SettingsScreen(
             if (section == SettingsPage.AUDIO) item {
                 StreamingSettings(graph)
                 SettingsSection(title = "Playback") {
-                    SettingsRow(Icons.Rounded.GraphicEq, "10-band Equalizer",
+                    SettingsRow(Icons.Rounded.GraphicEq, "Equalizer",
+                        subtitle = "10-Band & System",
                         onClick = { showEqualizer = true }) { SettingsChevron() }
                     SettingsDivider()
                     SettingsRow(
