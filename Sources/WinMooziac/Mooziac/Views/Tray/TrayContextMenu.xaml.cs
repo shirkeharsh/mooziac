@@ -142,6 +142,9 @@ public sealed partial class TrayContextMenu : MenuFlyout
 
     private void OnConnectClick(object sender, RoutedEventArgs e) => ConnectRequested?.Invoke();
 
+    private void OnCastClick(object sender, RoutedEventArgs e) =>
+        new Mooziac.Views.Windows.MooziacCastWindow().Activate();
+
     private void OnPreventWakeClick(object sender, RoutedEventArgs e) =>
         NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled = PreventWakeItem.IsChecked;
 
