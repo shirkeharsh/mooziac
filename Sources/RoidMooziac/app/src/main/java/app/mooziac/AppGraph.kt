@@ -58,12 +58,33 @@ class AppGraph(context: Context) {
     val fonts = app.mooziac.ui.theme.AppFontStore(context, httpClient)
     val db = MooziacDatabase(context)
     val spotifyImport by lazy { app.mooziac.core.spotify.SpotifyImportEngine(httpClient, db) }
+    val soundCloudImport by lazy { app.mooziac.core.soundcloud.SoundCloudImportEngine(httpClient, db) }
     val accountSync = app.mooziac.core.sync.AccountSync(context, prefs, db)
     val media = app.mooziac.core.data.MediaPreferences(context)
     internal val spaces = app.mooziac.core.data.SpacePreferences(context, json)
     val streamCache by lazy { app.mooziac.core.playback.StreamCache(context, media) }
-    val streamResolver by lazy { StreamResolver(context, httpClient, media) }
-    val lyricsEngine = UnifiedLyricsEngine(db)
+    val streamResolver by lazy {
+        StreamResolver(context, httpClient, media).apply {
+            allowHighResCodecs = videos.options.allowHighResCodecs
+        }
+    }
+    val lyricsEngine = UnifiedLyricsEngine(db).also {
+        app.mooziac.core.lyrics.LyricsSettings.load(context)
+        // Keep YouTube Music's region (gl) & API language (hl) pinned to the device's system
+        // locale so language-only per-app locales ("en", "hi") never send an empty gl=""
+        // (which causes HTTP 400 INVALID_ARGUMENT on Home / Explore / Charts).
+        val sysLocale = android.content.res.Resources.getSystem().configuration.locales
+            .takeIf { !it.isEmpty }?.get(0)
+        val sysCountry = sysLocale?.country.orEmpty()
+            .ifBlank { java.util.Locale.getDefault().country }
+            .ifBlank { "US" }
+        val sysLang = sysLocale?.toLanguageTag().orEmpty()
+            .takeIf { it.isNotBlank() && it != "und" } ?: "en"
+        app.mooziac.innertube.YouTube.locale = app.mooziac.innertube.models.YouTubeLocale(
+            gl = sysCountry,
+            hl = sysLang,
+        )
+    }
     val sponsorBlock = SponsorBlockClient(httpClient, json)
     val localLibrary = LocalLibraryManager(context)
     val trimmer = MediaTrimmer(context)
@@ -99,8 +120,17 @@ class AppGraph(context: Context) {
         discordClient = discordClient,
         ytTaste = ytTaste,
         videoHeight = {
+            val net = media.homeNetwork()
             if (media.options.value.dataSaver) 360
-            else if (media.homeNetwork().wifi) videos.options.wifi else videos.options.mobile
+            else {
+                val chosen = if (net.wifi) videos.options.wifi else videos.options.mobile
+                if (chosen > 0) chosen
+                else when {
+                    net.wifi || !net.metered -> 1080
+                    net.downstreamKbps >= 6000 -> 720
+                    else -> 480
+                }
+            }
         },
         resumeVideo = { id -> if (videos.options.resume && !videos.privateSession)
             ytTaste.unfinished().firstOrNull { it.id == id }?.positionMs ?: 0L else 0L },

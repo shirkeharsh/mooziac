@@ -460,6 +460,12 @@ public sealed class UpNextAndLoungePanel : Grid
         _rootStack.Children.Add(card);
     }
 
+    private static void DetachFromParent(FrameworkElement element)
+    {
+        if (element.Parent is Panel parent)
+            parent.Children.Remove(element);
+    }
+
     private void RenderCreateJoinLobby(ResolvedThemePalette p)
     {
         var jam = ListenTogetherManager.Shared;
@@ -491,6 +497,7 @@ public sealed class UpNextAndLoungePanel : Grid
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             Foreground = new SolidColorBrush(p.TertiaryTextColor)
         });
+        DetachFromParent(_nameBox);
         stack.Children.Add(_nameBox);
 
         var createBtn = MakePillButton("🎧 Start a Listen Together Lounge", true, p, () =>
@@ -514,6 +521,7 @@ public sealed class UpNextAndLoungePanel : Grid
         joinGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         joinGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        DetachFromParent(_codeBox);
         Grid.SetColumn(_codeBox, 0);
         joinGrid.Children.Add(_codeBox);
 
@@ -577,6 +585,7 @@ public sealed class UpNextAndLoungePanel : Grid
             _renderMode = LoungeRenderMode.ActiveRoom;
             _rootStack.Children.Clear();
             _rootStack.Children.Add(_loungeHeaderStack);
+            DetachFromParent(_loungeSearchField);
             _rootStack.Children.Add(_loungeSearchField);
             _rootStack.Children.Add(_loungeSearchStatus);
             _rootStack.Children.Add(_loungeSearchResultsStack);

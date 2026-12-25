@@ -1763,6 +1763,87 @@ public final class PlaylistManager: NSObject {
     }
 
     public func importPlaylist(from urlOrID: String, completion: @escaping (Result<(playlistID: String, title: String, trackCount: Int), Error>) -> Void) {
+        // Case 0: SoundCloud Playlist / Track URL (matches metadata onto YouTube Music)
+        if SoundCloudPlaylistImporter.isSoundCloudURL(urlOrID) {
+            SoundCloudPlaylistImporter.fetchPlaylist(from: urlOrID) { [weak self] fetchResult in
+                guard let self = self else { return }
+                switch fetchResult {
+                case .failure(let error):
+                    DispatchQueue.main.async { completion(.failure(error)) }
+                case .success(let meta):
+                    let group = DispatchGroup()
+                    var matched: [Int: YTMClient.Track] = [:]
+                    let lock = NSLock()
+                    let gate = DispatchSemaphore(value: 4)
+                    let workerQueue = DispatchQueue(label: "mooziac.soundcloud.match", attributes: .concurrent)
+
+                    for (index, item) in meta.tracks.enumerated() {
+                        group.enter()
+                        workerQueue.async {
+                            gate.wait()
+                            let query = "\(item.title) \(item.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
+                            YTMClient.shared.searchTracks(query: query, filter: .songs, limit: 5) { searchResult in
+                                if case .success(let candidates) = searchResult, let best = candidates.first {
+                                    lock.lock()
+                                    matched[index] = best
+                                    lock.unlock()
+                                }
+                                gate.signal()
+                                group.leave()
+                            }
+                        }
+                    }
+
+                    group.notify(queue: .main) {
+                        var seen = Set<String>()
+                        var orderedTracks: [YTMClient.Track] = []
+                        for idx in 0..<meta.tracks.count {
+                            if let track = matched[idx], !track.videoId.isEmpty, seen.insert(track.videoId).inserted {
+                                orderedTracks.append(track)
+                            }
+                        }
+                        guard !orderedTracks.isEmpty else {
+                            completion(.failure(NSError(
+                                domain: "PlaylistManager",
+                                code: 404,
+                                userInfo: [NSLocalizedDescriptionKey: "No matching YouTube Music tracks found for this SoundCloud link"]
+                            )))
+                            return
+                        }
+                        let playlistTitle = meta.title.isEmpty ? "SoundCloud Playlist" : meta.title
+                        guard let newID = LocalDatabaseManager.shared.createPlaylist(name: playlistTitle) else {
+                            completion(.failure(NSError(
+                                domain: "PlaylistManager",
+                                code: 500,
+                                userInfo: [NSLocalizedDescriptionKey: "Failed to create playlist in database"]
+                            )))
+                            return
+                        }
+                        let now = Date().timeIntervalSince1970
+                        for (sortOrder, track) in orderedTracks.enumerated() {
+                            LocalDatabaseManager.shared.appendPlaylistItem(PlaylistItemRecord(
+                                playlistID: newID,
+                                sortOrder: sortOrder,
+                                refType: "yt",
+                                refID: track.videoId,
+                                ytVideoId: track.videoId,
+                                title: track.title,
+                                artist: track.artist,
+                                artworkUrl: track.artworkUrl,
+                                duration: track.duration,
+                                isLiked: false,
+                                dateAdded: now
+                            ))
+                        }
+                        self.invalidateSummary(for: newID)
+                        NotificationCenter.default.post(name: NSNotification.Name("Mooziac_LibraryUpdated"), object: nil)
+                        completion(.success((playlistID: newID, title: playlistTitle, trackCount: orderedTracks.count)))
+                    }
+                }
+            }
+            return
+        }
+
         // Case 1: Playlist URL / ID
         if let playlistID = Self.extractPlaylistID(from: urlOrID) {
             YTMClient.shared.fetchPlaylistDetails(playlistId: playlistID) { [weak self] result in

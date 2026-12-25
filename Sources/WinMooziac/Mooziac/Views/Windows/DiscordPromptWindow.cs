@@ -33,7 +33,7 @@ public sealed class DiscordPromptWindow : WindowEx
             p.SetBorderAndTitleBar(true, false);
         }
 
-        this.SetWindowSize(360, 300);
+        this.SetWindowSize(380, 340);
         this.CenterOnScreen();
 
         Content = BuildUi();
@@ -41,9 +41,14 @@ public sealed class DiscordPromptWindow : WindowEx
 
     private UIElement BuildUi()
     {
+        var outer = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(228, 18, 16, 26)),
+            CornerRadius = new CornerRadius(12)
+        };
         var root = new StackPanel
         {
-            Padding = new Thickness(20),
+            Padding = new Thickness(22, 28, 22, 20),
             Spacing = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
@@ -114,6 +119,12 @@ public sealed class DiscordPromptWindow : WindowEx
         laterBtn.Click += (_, _) => Close();
         root.Children.Add(laterBtn);
 
-        return root;
+        outer.Child = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = root
+        };
+        return outer;
     }
 }

@@ -26,6 +26,9 @@ public sealed class ShortsWindow : WindowEx
     {
         Title = "YouTube Shorts";
         IsTitleBarVisible = false;
+        IsResizable = true;
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+            presenter.IsResizable = true;
         AppWindow.Resize(new SizeInt32(316, 617));
         this.CenterOnScreen();
 

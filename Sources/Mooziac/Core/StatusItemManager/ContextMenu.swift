@@ -350,6 +350,17 @@ extension StatusItemManager {
         }
         quickMenu.addItem(customizeShortcutsItem)
 
+        let connectItem = NSMenuItem(
+            title: "Remote Control (Connect)…",
+            action: #selector(openConnectWindow),
+            keyEquivalent: ""
+        )
+        connectItem.target = self
+        if let img = NSImage(systemSymbolName: "hifispeaker.2", accessibilityDescription: "Remote Control") {
+            connectItem.image = img
+        }
+        quickMenu.addItem(connectItem)
+
         let launchRes = makeCapsuleToggleMenuItem(
             title: "Launch at Login",
             isOn: LaunchAtLoginManager.isEnabled,
@@ -759,13 +770,13 @@ extension StatusItemManager {
         let alert = NSAlert()
         alert.window.level = .statusBar + 1
         alert.messageText = "Import Playlist from Link"
-        alert.informativeText = "Paste a YouTube Music or YouTube playlist link:"
+        alert.informativeText = "Paste a YouTube Music, YouTube, or SoundCloud playlist link:"
         alert.alertStyle = .informational
 
         let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        textField.placeholderString = "https://music.youtube.com/playlist?list=..."
+        textField.placeholderString = "YouTube Music or SoundCloud URL..."
         if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           clip.contains("list=") || clip.hasPrefix("PL") || clip.hasPrefix("RD") {
+           clip.contains("list=") || clip.hasPrefix("PL") || clip.hasPrefix("RD") || SoundCloudPlaylistImporter.isSoundCloudURL(clip) {
             textField.stringValue = clip
         }
         alert.accessoryView = textField
@@ -841,6 +852,10 @@ extension StatusItemManager {
         let ytCustomizeShortcuts = NSMenuItem(title: "Customize Shortcuts…", action: #selector(openKeyboardShortcutsWindow), keyEquivalent: "")
         ytCustomizeShortcuts.target = self
         menu.addItem(ytCustomizeShortcuts)
+
+        let ytConnectItem = NSMenuItem(title: "Remote Control (Connect)…", action: #selector(openConnectWindow), keyEquivalent: "")
+        ytConnectItem.target = self
+        menu.addItem(ytConnectItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -961,5 +976,9 @@ extension StatusItemManager {
 
     @objc private func openKeyboardShortcutsWindow() {
         KeyboardShortcutsWindowController.shared.showWindow()
+    }
+
+    @objc private func openConnectWindow() {
+        MooziacConnectWindowController.shared.showWindow()
     }
 }

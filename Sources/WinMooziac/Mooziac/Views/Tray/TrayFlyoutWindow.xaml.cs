@@ -74,6 +74,28 @@ public sealed partial class TrayFlyoutWindow : WindowEx
     private double? _savedTopY;
     private double? _savedMidX;
     private uint? _savedDisplayId;
+    private bool _isResizingGrip;
+    private POINT _resizeStartCursor;
+    private double _resizeStartW;
+    private double _resizeStartH;
+    private readonly Microsoft.UI.Xaml.Controls.Border _resizeGrip = new()
+    {
+        Width = 18,
+        Height = 18,
+        HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Right,
+        VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Bottom,
+        Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(1, 255, 255, 255)),
+        Margin = new Thickness(0, 0, 2, 2),
+        CornerRadius = new CornerRadius(4),
+        Child = new Microsoft.UI.Xaml.Controls.FontIcon
+        {
+            Glyph = "\uE740",
+            FontSize = 9,
+            Opacity = 0.45,
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Center,
+            VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center
+        }
+    };
 
     public event Action<bool>? PinStateChanged;
 
@@ -84,6 +106,12 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         AppArtworkHelper.Shared.SetUiDispatcher(DispatcherQueue);
         ShellView = new MainShellView();
         RootPill.Children.Insert(0, ShellView);
+        _resizeGrip.PointerPressed += OnResizeGripPressed;
+        _resizeGrip.PointerMoved += OnResizeGripMoved;
+        _resizeGrip.PointerReleased += OnResizeGripReleased;
+        _resizeGrip.PointerCaptureLost += OnResizeGripReleased;
+        Microsoft.UI.Xaml.Controls.Canvas.SetZIndex(_resizeGrip, 100);
+        RootPill.Children.Add(_resizeGrip);
 
         SyncBackdropForPalette(ArtworkThemeManager.Shared.GetCurrentPalette(), initialConfigure: true);
         ArtworkThemeManager.Shared.ThemeChanged += palette => DispatcherQueue.TryEnqueue(() =>
@@ -514,6 +542,39 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         {
             this.IsAlwaysOnTop = false;
         }
+    }
+
+    private void OnResizeGripPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(_resizeGrip).Properties.IsLeftButtonPressed) return;
+        _isResizingGrip = true;
+        _resizeStartW = _currentWidthDip;
+        _resizeStartH = _currentHeightDip;
+        GetCursorPos(out _resizeStartCursor);
+        _resizeGrip.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnResizeGripMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingGrip) return;
+        if (!GetCursorPos(out var cur)) return;
+        var hwnd = WindowNative.GetWindowHandle(this);
+        double scale = Math.Max(1.0, _displayManager.GetScaleFactor(hwnd));
+        double newW = Math.Clamp(_resizeStartW + (cur.X - _resizeStartCursor.X) / scale, 320.0, 960.0);
+        double newH = Math.Clamp(_resizeStartH + (cur.Y - _resizeStartCursor.Y) / scale, 120.0, 960.0);
+        _currentWidthDip = newW;
+        _currentHeightDip = newH;
+        PositionWindow(newW, newH, _lastTrayAnchorPx);
+        e.Handled = true;
+    }
+
+    private void OnResizeGripReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingGrip) return;
+        _isResizingGrip = false;
+        _resizeGrip.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
     }
 
     private void OnPillPointerPressed(object sender, PointerRoutedEventArgs e)

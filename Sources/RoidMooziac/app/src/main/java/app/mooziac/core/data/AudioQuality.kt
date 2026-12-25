@@ -1,13 +1,13 @@
 package app.mooziac.core.data
 
-enum class AudioQuality(val label: String, val targetKbps: Int? = null) {
-    AUTOMATIC("Automatic"),
-    SAVER("Data Saver (48 kbps)", 48),
-    LOW("Low (72 kbps)", 72),
-    NORMAL("Normal (128 kbps)", 128),
-    HIGH("High (160 kbps)", 160),
-    BEST("Best (up to 256 kbps)"),
-    LOSSLESS("Highest (256+ kbps / FLAC if available)");
+enum class AudioQuality(val label: String, val targetKbps: Int? = null, val shortLabel: String = label) {
+    AUTOMATIC("Automatic", null, "Automatic"),
+    SAVER("Data Saver (48 kbps)", 48, "Data Saver"),
+    LOW("Low (72 kbps)", 72, "Low"),
+    NORMAL("Normal (128 kbps)", 128, "Normal"),
+    HIGH("High (160 kbps)", 160, "High"),
+    BEST("Best (up to 256 kbps)", null, "Best"),
+    LOSSLESS("Highest (256+ kbps / FLAC if available)", null, "Highest");
 
     fun resolve(metered: Boolean, downstreamKbps: Int): AudioQuality = when {
         this != AUTOMATIC -> this

@@ -252,9 +252,21 @@ internal fun VideoPreferences(graph: AppGraph, close: () -> Unit) {
                 Action("Hide related videos", checked = options.hideRelated) { store.update { copy(hideRelated = !hideRelated) } }
                 Action("Advance Shorts automatically", checked = options.autoShorts) { store.update { copy(autoShorts = !autoShorts) } }
                 Action("Resume unfinished videos", checked = options.resume) { store.update { copy(resume = !resume) } }
+                Action(
+                    "High-res codecs (VP9 / AV1 · 1440p–4K)",
+                    "Unlocks 1440p, 4K, and HDR when your phone has a hardware decoder. Turn off to force H.264.",
+                    checked = options.allowHighResCodecs,
+                ) {
+                    store.update { copy(allowHighResCodecs = !allowHighResCodecs) }
+                    (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.streamResolver?.allowHighResCodecs = !options.allowHighResCodecs
+                }
                 listOf(true, false).forEach { wifi ->
                     Text(if (wifi) "Wi-Fi video quality" else "Mobile video quality", color = t.textPrimary)
-                    ChoiceStrip(listOf(360,480,720,1080,1440,2160), if (wifi) options.wifi else options.mobile, { "${it}p" }) { height ->
+                    ChoiceStrip(
+                        listOf(0, 360, 480, 720, 1080, 1440, 2160),
+                        if (wifi) options.wifi else options.mobile,
+                        { if (it == 0) "Auto" else "${it}p" },
+                    ) { height ->
                         store.update { if (wifi) copy(wifi = height) else copy(mobile = height) }
                     }
                 }

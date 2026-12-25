@@ -106,6 +106,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import app.mooziac.AppGraph
 import app.mooziac.ui.chrome.rememberMooziacHaptics
 import app.mooziac.core.data.ArtworkUrl
@@ -155,6 +157,8 @@ fun LibraryScreen(
     var showAddPlaylistMenu by rememberSaveable { mutableStateOf(false) }
     var showSpotify by rememberSaveable { mutableStateOf(false) }
     val spotify by graph.spotifyImport.state.collectAsState()
+    var showSoundCloud by rememberSaveable { mutableStateOf(false) }
+    val soundCloud by graph.soundCloudImport.state.collectAsState()
     var trimTarget by remember { mutableStateOf<MooziacTrack?>(null) }
 
     var downloads by remember { mutableStateOf<List<DownloadedAudio>?>(null) }
@@ -325,7 +329,7 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (selectedSection == 2) "Downloads" else "Library",
+                    text = if (selectedSection == 2) stringResource(R.string.downloads) else stringResource(R.string.nav_library),
                     color = tokens.textPrimary,
                     fontFamily = AppDisplayFontFamily,
                     fontSize = 34.sp,
@@ -351,6 +355,12 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxWidth().clickable { showSpotify = true }.padding(vertical = 6.dp),
                 )
             }
+            (soundCloud as? app.mooziac.core.soundcloud.SoundCloudImportState.Running)?.let { running ->
+                Text(
+                    "Importing from SoundCloud… ${running.done}/${running.total}", color = tokens.accent, fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { showSoundCloud = true }.padding(vertical = 6.dp),
+                )
+            }
 
             BackHandler(enabled = selected && selectedSection != -1) {
                 when {
@@ -364,11 +374,11 @@ fun LibraryScreen(
             if (selectedSection != -1) {
                 Text(
                     when {
-                        activeId != null -> "‹ Playlists"
+                        activeId != null -> "‹ " + stringResource(R.string.playlists)
                         selectedSection == 7 && folderPath.isNotEmpty() ->
-                            "‹ " + (if (folderPath.contains('/')) folderPath.substringBeforeLast('/').substringAfterLast('/') else "Folders")
-                        groupFilter != null -> if (selectedSection == 4) "‹ Artists" else "‹ Albums"
-                        else -> "‹ Library"
+                            "‹ " + (if (folderPath.contains('/')) folderPath.substringBeforeLast('/').substringAfterLast('/') else stringResource(R.string.folders))
+                        groupFilter != null -> if (selectedSection == 4) "‹ " + stringResource(R.string.artists) else "‹ " + stringResource(R.string.albums)
+                        else -> "‹ " + stringResource(R.string.nav_library)
                     }, color = tokens.accent, fontSize = 16.sp,
                     modifier = Modifier.clickable {
                         when {
@@ -383,7 +393,11 @@ fun LibraryScreen(
             }
             if (selectedSection == 2 || selectedSection == 3 || selectedSection == 7) {
                 Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("All songs" to 3, "Folders" to 7, "Downloads" to 2).forEach { (label, section) ->
+                    listOf(
+                        stringResource(R.string.all_songs) to 3,
+                        stringResource(R.string.folders) to 7,
+                        stringResource(R.string.downloads) to 2,
+                    ).forEach { (label, section) ->
                         FilterChip(
                             selected = selectedSection == section,
                             onClick = {
@@ -416,40 +430,40 @@ fun LibraryScreen(
                     val gap = Arrangement.spacedBy(10.dp)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                         val tile = Modifier.weight(1f).aspectRatio(1.45f)
-                        LibraryTile("YouTube Music Liked", Icons.Rounded.Favorite, art[LibraryBox.YTM_LIKED], tile) {
+                        LibraryTile(stringResource(R.string.ytm_liked), Icons.Rounded.Favorite, art[LibraryBox.YTM_LIKED], tile) {
                             openDetail = Detail("Liked Music", "LM", false)
                         }
-                        LibraryTile("YouTube Music History", Icons.Outlined.History, art[LibraryBox.YTM_HISTORY], tile) {
+                        LibraryTile(stringResource(R.string.ytm_history), Icons.Outlined.History, art[LibraryBox.YTM_HISTORY], tile) {
                             openDetail = Detail("History", "HISTORY", false)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                         val tile = Modifier.weight(1f).aspectRatio(1.45f)
                         PickerLink(
-                            label = "YouTube Music Playlists",
+                            label = stringResource(R.string.ytm_playlists),
                             key = "ytm",
                             trigger = { show ->
-                                LibraryTile("YouTube Music Playlists", Icons.Outlined.QueueMusic,
+                                LibraryTile(stringResource(R.string.ytm_playlists), Icons.Outlined.QueueMusic,
                                     art[LibraryBox.YTM_PLAYLISTS], tile, show)
                             },
                         ) { ytmPlaylists(graph) }
-                        LibraryTile("Playlists", Icons.Outlined.QueueMusic, art[LibraryBox.PLAYLISTS], tile) { open(1) }
+                        LibraryTile(stringResource(R.string.playlists), Icons.Outlined.QueueMusic, art[LibraryBox.PLAYLISTS], tile) { open(1) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                         val tile = Modifier.weight(1f).aspectRatio(1.45f)
-                        LibraryTile("Artists", Icons.Outlined.Mic, art[LibraryBox.ARTISTS], tile) { open(4) }
-                        LibraryTile("Albums", Icons.Outlined.Album, art[LibraryBox.ALBUMS], tile) { open(5) }
+                        LibraryTile(stringResource(R.string.artists), Icons.Outlined.Mic, art[LibraryBox.ARTISTS], tile) { open(4) }
+                        LibraryTile(stringResource(R.string.albums), Icons.Outlined.Album, art[LibraryBox.ALBUMS], tile) { open(5) }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                         val tile = Modifier.weight(1f).aspectRatio(1.45f)
-                        LibraryTile("Liked", Icons.Outlined.ThumbUp, art[LibraryBox.LIKED], tile) { open(0) }
-                        LibraryTile("On this device", Icons.Outlined.Computer, art[LibraryBox.DEVICE], tile) { open(3) }
+                        LibraryTile(stringResource(R.string.liked), Icons.Outlined.ThumbUp, art[LibraryBox.LIKED], tile) { open(0) }
+                        LibraryTile(stringResource(R.string.on_this_device), Icons.Outlined.Computer, art[LibraryBox.DEVICE], tile) { open(3) }
                     }
                     if (sync.signedIn) {
                         Row(Modifier.fillMaxWidth().clickable { selectedSection = 6 }.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Icon(Icons.Rounded.Refresh, null, tint = tokens.accent, modifier = Modifier.size(19.dp))
-                            Text("Synced library", color = tokens.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                            Text(stringResource(R.string.synced_library), color = tokens.textPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
                             Icon(Icons.Rounded.ChevronRight, null, tint = tokens.textTertiary)
                         }
                     }
@@ -551,7 +565,7 @@ fun LibraryScreen(
                 selectedSection == 1 -> {
                     if (playlists.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No playlists yet. Tap + to create one.", color = tokens.textSecondary, fontSize = 14.sp)
+                            Text(stringResource(R.string.no_playlists_yet), color = tokens.textSecondary, fontSize = 14.sp)
                         }
                     } else {
                         LazyColumn(contentPadding = PaddingValues(bottom = bottomInsetPadding)) {
@@ -598,7 +612,7 @@ fun LibraryScreen(
                         }
                     } else if (localTracks.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No local audio files found on device", color = tokens.textSecondary, fontSize = 14.sp)
+                            Text(stringResource(R.string.no_local_audio), color = tokens.textSecondary, fontSize = 14.sp)
                         }
                     } else {
                         val deviceSongs = remember(localTracks, likedIds) { localTracks.map(::marked) }
@@ -690,7 +704,7 @@ fun LibraryScreen(
                         }
                     } else if (localTracks.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No local audio files found on device", color = tokens.textSecondary, fontSize = 14.sp)
+                            Text(stringResource(R.string.no_local_audio), color = tokens.textSecondary, fontSize = 14.sp)
                         }
                     } else {
                         val deviceSongs = remember(localTracks, likedIds) { localTracks.map(::marked) }
@@ -764,6 +778,22 @@ fun LibraryScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(tokens.fieldFill)
+                            .clickable { showAddPlaylistMenu = false; showSoundCloud = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Link, null, tint = tokens.accent, modifier = Modifier.size(22.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Import from SoundCloud Link", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text("Paste a public SoundCloud playlist or track URL", color = tokens.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(tokens.fieldFill)
                             .clickable { showAddPlaylistMenu = false; importLauncher.launch(arrayOf("*/*")) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -783,6 +813,7 @@ fun LibraryScreen(
         )
     }
     if (showSpotify) SpotifyImportDialog(graph.spotifyImport) { showSpotify = false }
+    if (showSoundCloud) SoundCloudImportDialog(graph.soundCloudImport) { showSoundCloud = false }
     songMenu?.let { song ->
         SongActions(graph, song, dismiss = { songMenu = null }, trim = { trimTarget = song },
             unlike = {
@@ -1299,7 +1330,7 @@ private fun AccountLibrary(
                     Text(sync.message.ifBlank { "YouTube account" }, color = tokens.textSecondary,
                         fontSize = 13.sp, modifier = Modifier.weight(1f))
                     TextButton(enabled = !sync.running && sync.groups.isNotEmpty(), onClick = graph.accountSync::syncNow) {
-                        Text("Sync now", color = tokens.accent)
+                        Text(stringResource(R.string.sync_now), color = tokens.accent)
                     }
                 }
             }
@@ -1311,7 +1342,7 @@ private fun AccountLibrary(
                         Icon(Icons.Rounded.ChevronRight, null, tint = tokens.textTertiary)
                     }
                 }
-                if (sync.groups.isEmpty()) item { Text("Choose categories in Settings", color = tokens.textSecondary) }
+                if (sync.groups.isEmpty()) item { Text(stringResource(R.string.choose_categories_settings), color = tokens.textSecondary) }
             } else {
                 val list = rows.orEmpty()
                 if (list.isNotEmpty()) item {
@@ -1319,7 +1350,7 @@ private fun AccountLibrary(
                         artist = selected == SyncGroup.ARTISTS || selected == SyncGroup.CHANNELS)
                 }
                 if (list.isEmpty()) item {
-                    Text(if (rows == null || sync.running) "Loading…" else "No synced items yet", color = tokens.textSecondary)
+                    Text(if (rows == null || sync.running) stringResource(R.string.loading) else stringResource(R.string.no_synced_items), color = tokens.textSecondary)
                 }
                 items(list) { row ->
                     Row(Modifier.fillMaxWidth().clickable {

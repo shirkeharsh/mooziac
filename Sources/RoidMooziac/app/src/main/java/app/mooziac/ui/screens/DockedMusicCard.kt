@@ -1,13 +1,33 @@
 package app.mooziac.ui.screens
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.TextureView
+import android.view.WindowManager
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,13 +36,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.mooziac.ui.player.PlayPauseButton
+import app.mooziac.ui.player.SkipTrackButton
+import app.mooziac.ui.theme.LocalMooziacTokens
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -44,6 +78,10 @@ private data class PictureMatch(val id: String, val expectedDuration: Int?)
 
 internal fun lowerVideoHeight(quality: HomeVideoQuality, height: Int): Int? = when {
     quality != HomeVideoQuality.AUTO -> null
+    height > 1440 -> 1440
+    height > 1080 -> 1080
+    height > 720 -> 720
+    height > 480 -> 480
     height > 360 -> 360
     height > 240 -> 240
     else -> null
@@ -115,21 +153,212 @@ internal fun DockedMusicCard(
     }
     val source = stream?.takeIf { canPreview && preferVideo && !failed }
     val showingVideo = source != null && rendered
+    val config = LocalConfiguration.current
+    val activity = LocalContext.current as? Activity
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.screenWidthDp > config.screenHeightDp
+    var dismissedLandscape by remember(track.id) { mutableStateOf(false) }
+    var manualFullscreen by remember(track.id) { mutableStateOf(false) }
+    LaunchedEffect(isLandscape) {
+        if (!isLandscape) dismissedLandscape = false
+    }
+    DisposableEffect(manualFullscreen) {
+        if (manualFullscreen) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        onDispose {
+            if (manualFullscreen) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+    val exitFullscreen: () -> Unit = {
+        manualFullscreen = false
+        dismissedLandscape = true
+    }
+    val showFullscreenVideo = source != null && (manualFullscreen || (isLandscape && !dismissedLandscape))
+    val lower = source?.let { lowerVideoHeight(options.homeVideo, minOf(height, it.videoHeight)) }
+
+    if (showFullscreenVideo && source != null) {
+        var showHud by remember { mutableStateOf(true) }
+        var showQualityMenu by remember { mutableStateOf(false) }
+        val tokens = LocalMooziacTokens.current
+        LaunchedEffect(showHud, showQualityMenu) {
+            if (showHud && !showQualityMenu) {
+                delay(3_000L)
+                showHud = false
+            }
+        }
+        Dialog(
+            onDismissRequest = exitFullscreen,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            val view = LocalView.current
+            DisposableEffect(view) {
+                val window = (view.parent as? DialogWindowProvider)?.window
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+                controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+                onDispose {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    controller?.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .pointerInput(Unit) {
+                        var totalDown = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { totalDown = 0f },
+                            onDragEnd = { if (totalDown > 72.dp.toPx()) exitFullscreen() },
+                        ) { _, dragAmount ->
+                            totalDown += dragAmount
+                        }
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showHud = !showHud },
+                contentAlignment = Alignment.Center,
+            ) {
+                key(track.id, source.videoUrl) {
+                    SyncedVideo(
+                        graph, track.id, source,
+                        onReady = { rendered = true },
+                        onFailure = { failed = true; exitFullscreen() },
+                        onStall = lower?.let { next -> { height = next } },
+                    )
+                }
+                if (showHud) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            if (track.artist.isNotBlank()) {
+                                Text(track.artist, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                TextButton(onClick = { showQualityMenu = true }) {
+                                    Text(options.homeVideo.shortLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                }
+                                DropdownMenu(
+                                    expanded = showQualityMenu,
+                                    onDismissRequest = { showQualityMenu = false },
+                                    containerColor = tokens.dialogSurface,
+                                ) {
+                                    HomeVideoQuality.entries.forEach { q ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (q == options.homeVideo) "✓ ${q.label}" else q.label,
+                                                    color = if (q == options.homeVideo) tokens.accent else tokens.textPrimary,
+                                                    fontWeight = if (q == options.homeVideo) FontWeight.Bold else FontWeight.Normal,
+                                                )
+                                            },
+                                            onClick = {
+                                                showQualityMenu = false
+                                                graph.media.update { copy(homeVideo = q, homeAutoplay = q != HomeVideoQuality.OFF) }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = exitFullscreen) {
+                                Icon(Icons.Rounded.Close, "Exit fullscreen", tint = Color.White)
+                            }
+                        }
+                    }
+                    val fsDuration = state.durationMs.coerceAtLeast(1L)
+                    var fsScrub by remember(track.id) { mutableStateOf<Float?>(null) }
+                    val fsProgress by graph.player.state.collectAsState()
+                    val fsPos = (fsScrub?.toLong() ?: fsProgress.positionMs).coerceIn(0L, fsDuration)
+                    fun fsFmt(ms: Long): String {
+                        val s = (ms / 1000L).coerceAtLeast(0L)
+                        return "%d:%02d".format(s / 60L, s % 60L)
+                    }
+                    LaunchedEffect(fsScrub) {
+                        if (fsScrub != null) showHud = true
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (state.durationMs > 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(fsFmt(fsPos), color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp)
+                                Slider(
+                                    value = fsPos.toFloat(),
+                                    onValueChange = { fsScrub = it },
+                                    onValueChangeFinished = {
+                                        fsScrub?.let { graph.player.seekTo(it.toLong()) }
+                                        fsScrub = null
+                                    },
+                                    valueRange = 0f..fsDuration.toFloat(),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = tokens.accent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(fsFmt(state.durationMs), color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SkipTrackButton(forward = false, Color.White, { graph.player.skipToPreviousTrack() }, iconSize = 26.dp, animate = false)
+                            PlayPauseButton(state.showsPause, Color.White, graph.player::togglePlayPause,
+                                iconSize = 34.dp, enabled = !state.isLoading, loading = state.showsLoadingRing)
+                            SkipTrackButton(forward = true, Color.White, graph.player::skipNext, iconSize = 26.dp, animate = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     DockedPlayerFrame(
         player = graph.player, state = state, active = visible, expand = expand, restore = restore,
         openOptions = openOptions, videoSelected = preferVideo,
+        videoQuality = options.homeVideo,
+        onSelectVideoQuality = { chosen ->
+            graph.media.update { copy(homeVideo = chosen, homeAutoplay = chosen != HomeVideoQuality.OFF) }
+        },
+        onEnterFullscreen = { manualFullscreen = true },
         switchMode = if (showingVideo || (!preferVideo && match != null && !failed)) {
             { preferVideo = !preferVideo }
         } else null,
     ) {
         // Keep the controls alive through a skip. Only the picture and lyrics belong to this track.
         key(track.id) {
-            if (source != null) {
+            if (source != null && !showFullscreenVideo) {
                 DisposableEffect(source) { onDispose { rendered = false } }
                 if (cover != null) Image(cover, null, Modifier.fillMaxSize().then(
                     if (lowPower) Modifier else Modifier.blur(18.dp)), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(0.55f)), contentAlignment = Alignment.Center) {
-                    val lower = lowerVideoHeight(options.homeVideo, minOf(height, source.videoHeight))
                     SyncedVideo(graph, track.id, source, onReady = { rendered = true },
                         onFailure = { failed = true },
                         onStall = lower?.let { next -> { height = next } })
@@ -161,19 +390,30 @@ internal fun pictureSeekPosition(positionMs: Long, playing: Boolean, speed: Floa
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private fun pictureSource(graph: AppGraph, stream: ResolvedStream, url: String): ProgressiveMediaSource {
-    val source = ChunkedDataSource.Factory(
+    val http = ChunkedDataSource.Factory(
         upstream = OkHttpDataSource.Factory(graph.httpClient).setDefaultRequestProperties(stream.headers),
-        chunkBytes = 2L * 1024 * 1024, rangeLimitForUrl = graph.streamResolver::rangeBytesFor,
+        chunkBytes = 8L * 1024 * 1024, rangeLimitForUrl = graph.streamResolver::rangeBytesFor,
     )
-    return ProgressiveMediaSource.Factory(source).createMediaSource(MediaItem.fromUri(url))
+    // Cache music video chunks on disk so 4K/4K60 replays and loops without stuttering.
+    val cached = CacheDataSource.Factory()
+        .setCache(graph.streamCache.cache)
+        .setUpstreamDataSourceFactory(http)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    return ProgressiveMediaSource.Factory(cached).createMediaSource(MediaItem.fromUri(url))
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private fun silentDecoder(context: android.content.Context, preview: Boolean): ExoPlayer {
     val buffers = DefaultLoadControl.Builder()
-    if (preview) buffers.setBufferDurationsMs(1200, 4000, 400, 800)
-    else buffers.setBufferDurationsMs(3000, 9000, 400, 900)
-    return ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+    if (preview) buffers.setBufferDurationsMs(1_500, 6_000, 500, 1_000)
+    else buffers.setBufferDurationsMs(12_000, 30_000, 1_200, 2_500)
+    buffers.setPrioritizeTimeOverSizeThresholds(true)
+    return ExoPlayer.Builder(
+        context,
+        DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setAllowedVideoJoiningTimeMs(5_000),
+    )
         .setLoadControl(buffers.build()).build().apply {
             volume = 0f
             trackSelectionParameters = trackSelectionParameters.buildUpon()

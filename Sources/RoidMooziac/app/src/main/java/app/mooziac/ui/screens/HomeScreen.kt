@@ -71,6 +71,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -128,12 +130,12 @@ import kotlinx.coroutines.withContext
 
 internal data class HomeHeading(val title: String, val link: String? = null)
 
-internal fun homeHeading(time: LocalDateTime): HomeHeading {
+internal fun homeHeading(time: LocalDateTime, context: android.content.Context? = null): HomeHeading {
     val greeting = when (time.hour) {
-        in 5..11 -> "Good morning"
-        in 12..16 -> "Good afternoon"
-        in 17..21 -> "Good evening"
-        else -> "Good night"
+        in 5..11 -> context?.getString(R.string.good_morning) ?: "Good morning"
+        in 12..16 -> context?.getString(R.string.good_afternoon) ?: "Good afternoon"
+        in 17..21 -> context?.getString(R.string.good_evening) ?: "Good evening"
+        else -> context?.getString(R.string.good_night) ?: "Good night"
     }
     // A date-based rotation keeps the title stable across recompositions and tab changes.
     val slot = time.dayOfYear + time.toLocalTime().toSecondOfDay() / 30
@@ -150,19 +152,19 @@ private fun HomeTitle(
     onExpandPlayer: () -> Unit,
     modifier: Modifier,
 ) {
-    var heading by remember { mutableStateOf(homeHeading(LocalDateTime.now())) }
+    val context = LocalContext.current
+    var heading by remember(context) { mutableStateOf(homeHeading(LocalDateTime.now(), context)) }
     val track = playback.currentTrack
     val showLive = track != null
-    LaunchedEffect(showLive) {
+    LaunchedEffect(showLive, context) {
         if (showLive) return@LaunchedEffect
         while (true) {
             val now = LocalDateTime.now()
-            heading = homeHeading(now)
+            heading = homeHeading(now, context)
             delay((30L - now.second % 30) * 1000L - now.nano / 1_000_000L)
         }
     }
     val uriHandler = LocalUriHandler.current
-    val context = LocalContext.current
     val tokens = LocalMooziacTokens.current
     Row(
         modifier = modifier,
@@ -184,9 +186,9 @@ private fun HomeTitle(
         ) { hasTrack ->
             if (hasTrack && track != null) {
                 val statusText = when {
-                    playback.isLoading -> "Loading…"
-                    playback.isPlaying -> "Now Playing"
-                    else -> "Paused"
+                    playback.isLoading -> stringResource(R.string.loading)
+                    playback.isPlaying -> stringResource(R.string.now_playing)
+                    else -> stringResource(R.string.paused)
                 }
                 Row(
                     modifier = Modifier
@@ -424,7 +426,7 @@ internal fun HomeScreen(
                             Box(Modifier.fillMaxSize().clickable(onClick = onExpandPlayer)) {
                                 DockedLyrics(graph.player, playback, playerCover, visible)
                             }
-                        } else EmptySpace("Play music to see lyrics", onExplore)
+                        } else EmptySpace(stringResource(R.string.play_music_for_lyrics), onExplore)
                         else -> CollectionTile(graph, source, visible, autoplay, quality, height)
                     }
                 }
@@ -775,7 +777,7 @@ private fun VideoWidget(
                 val card = cards.getOrNull(index)
                 if (card == null) {
                     FeedPlaceholder(true, preview == null || feed.previewRefreshing.value, openYouTube,
-                        emptyMessage = if (feed.noNewPreviews.value) "No new videos · Pull down to refresh" else "Tap to retry") {
+                        emptyMessage = if (feed.noNewPreviews.value) stringResource(R.string.no_new_videos) else stringResource(R.string.tap_to_retry)) {
                         feed.loadHomePreview(force = true)
                     }
                     return@VerticalPager

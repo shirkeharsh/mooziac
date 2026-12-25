@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="nav_home" xml:space="preserve"><value>Home</value></data>
+  <data name="nav_browse" xml:space="preserve"><value>Browse</value></data>
+  <data name="nav_library" xml:space="preserve"><value>Library</value></data>
+  <data name="nav_settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="search_hint" xml:space="preserve"><value>Search songs, artists, albums</value></data>
+  <data name="play" xml:space="preserve"><value>Play</value></data>
+  <data name="pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="next" xml:space="preserve"><value>Next</value></data>
+  <data name="previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="playlists" xml:space="preserve"><value>Playlists</value></data>
+  <data name="liked_songs" xml:space="preserve"><value>Liked Songs</value></data>
+  <data name="history" xml:space="preserve"><value>History</value></data>
+  <data name="downloads" xml:space="preserve"><value>Downloads</value></data>
+  <data name="lyrics" xml:space="preserve"><value>Lyrics</value></data>
+  <data name="equalizer" xml:space="preserve"><value>Equalizer</value></data>
+  <data name="language" xml:space="preserve"><value>Language</value></data>
+  <data name="remote_control" xml:space="preserve"><value>Remote Control (Connect)</value></data>
+  <data name="credits" xml:space="preserve"><value>Credits &amp; Open Source</value></data>
+  <data name="about" xml:space="preserve"><value>About</value></data>
+  <data name="cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="close" xml:space="preserve"><value>Close</value></data>
+  <data name="save" xml:space="preserve"><value>Save</value></data>
+  <data name="import_soundcloud" xml:space="preserve"><value>Import from SoundCloud</value></data>
+</root>

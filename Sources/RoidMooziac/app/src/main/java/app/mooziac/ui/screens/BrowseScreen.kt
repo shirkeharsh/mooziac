@@ -83,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import app.mooziac.AppGraph
 import app.mooziac.ui.chrome.rememberMooziacHaptics
 import app.mooziac.core.data.ArtworkUrl
@@ -318,7 +320,7 @@ internal fun BrowseScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Home", color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
+            Text(stringResource(R.string.nav_home), color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
                 fontSize = 29.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
             Spacer(Modifier.weight(1f))
             RadioToggle(radio.isRadioActive, graph.player::toggleTasteMix, animate = active)
@@ -416,9 +418,9 @@ internal fun BrowseScreen(
             if (page == null && !isLoading && error != null) {
                 item(key = "explore-error") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Couldn’t load Home", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.couldnt_load_home), color = tokens.textPrimary, fontWeight = FontWeight.SemiBold)
                         Text(error.orEmpty(), color = tokens.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                        TextButton(onClick = state::refresh) { Text("Try again", color = tokens.accent) }
+                        TextButton(onClick = state::refresh) { Text(stringResource(R.string.try_again), color = tokens.accent) }
                     }
                 }
             }
@@ -432,7 +434,7 @@ internal fun BrowseScreen(
             }
             if (home == null && homeError != null) {
                 item { TextButton(onClick = recommendations::refresh, modifier = Modifier.padding(horizontal = 12.dp)) {
-                    Text("Retry recommendations")
+                    Text(stringResource(R.string.retry_recommendations))
                 } }
             }
             if (hasMore || recommendations.hasMore.value) {
@@ -444,7 +446,7 @@ internal fun BrowseScreen(
                                 if (error != null) state.loadMore()
                                 if (homeError != null) recommendations.loadMore()
                             }) {
-                                Text("Couldn’t load more · Tap to retry", color = tokens.accent)
+                                Text(stringResource(R.string.couldnt_load_more), color = tokens.accent)
                             }
                             else -> Spacer(Modifier.height(1.dp))
                         }
@@ -485,7 +487,7 @@ private fun MusicVideoRow(
     val tokens = LocalMooziacTokens.current
     val shape = RoundedCornerShape(ExploreCardCorner)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Music videos", color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
+        Text(stringResource(R.string.music_videos), color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
             fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp,
             modifier = Modifier.padding(horizontal = 20.dp))
         LazyRow(state = row, flingBehavior = fling, contentPadding = PaddingValues(horizontal = 20.dp),

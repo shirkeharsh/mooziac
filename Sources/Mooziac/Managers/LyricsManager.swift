@@ -542,7 +542,7 @@ public final class LyricsManager {
     private func searchLRCLibTitleOnly(requestID: UUID, trackKey: String, title: String, artist: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
         guard let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://lrclib.net/api/search?q=\(encodedTitle)") else {
-            finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, fallbackPlain: fallbackPlain, completion: completion)
+            finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, duration: duration, fallbackPlain: fallbackPlain, completion: completion)
             return
         }
         
@@ -571,18 +571,31 @@ public final class LyricsManager {
             }
             
             // Tier 4: Use candidate plain lyrics or fallback to Lyrics.ovh
-            self.finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, fallbackPlain: candidatePlain, completion: completion)
+            self.finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, duration: duration, fallbackPlain: candidatePlain, completion: completion)
         }.resume()
     }
 
-    private func finalizePlainOrOVHFallback(requestID: UUID, trackKey: String, artist: String, title: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
-        if let plain = fallbackPlain, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            self.currentLRCLines = []
-            // Plain lyrics are delivered for viewing in the panel, but with EMPTY synced lines so menu bar gracefully displays Title • Artist without fake jumps
-            self.deliverLyrics(trackKey: trackKey, plainText: plain.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
-            return
+    private func finalizePlainOrOVHFallback(requestID: UUID, trackKey: String, artist: String, title: String, duration: Double, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
+        let activeVideoId = NowPlayingManager.shared.currentVideoId.isEmpty ? nil : NowPlayingManager.shared.currentVideoId
+        ExtraLyricsProviders.fetchSyncedLRC(videoId: activeVideoId, title: title, artist: artist, durationSec: duration) { [weak self] syncedLrc in
+            guard let self = self, requestID == self.currentRequestID else { return }
+            if let syncedLrc = syncedLrc {
+                let parsedLines = SyncedLyricsParser.parse(lrcText: syncedLrc)
+                if !parsedLines.isEmpty {
+                    self.currentLRCLines = parsedLines
+                    let cleanText = syncedLrc.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
+                    self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                    return
+                }
+            }
+            if let plain = fallbackPlain, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.currentLRCLines = []
+                // Plain lyrics are delivered for viewing in the panel, but with EMPTY synced lines so menu bar gracefully displays Title • Artist without fake jumps
+                self.deliverLyrics(trackKey: trackKey, plainText: plain.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
+                return
+            }
+            self.fetchLyricsOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, completion: completion)
         }
-        self.fetchLyricsOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, completion: completion)
     }
     
     private func fetchLyricsOVHFallback(requestID: UUID, trackKey: String, artist: String, title: String, completion: @escaping (String?, [LRCLine]) -> Void) {

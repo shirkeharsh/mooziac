@@ -100,7 +100,7 @@ class MooziacPlaybackService : MediaSessionService() {
             upstream = OkHttpDataSource.Factory(streamHttp),
             // Upper bound only; StreamResolver.rangeBytesFor() picks the real size per client
             // (512 KiB for PoToken/web clients, 4 MiB for native clients -> far fewer round trips).
-            chunkBytes = 4L * 1024L * 1024L,
+            chunkBytes = 8L * 1024L * 1024L,
             rangeLimitForUrl = { url -> graph.streamResolver.rangeBytesFor(url) },
         )
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
@@ -143,10 +143,10 @@ class MooziacPlaybackService : MediaSessionService() {
         // Start playing as soon as ~0.8s is buffered (default is 2.5s) and keep a comfortable cushion afterwards.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 20_000,
-                /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 800,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                /* minBufferMs = */ 25_000,
+                /* maxBufferMs = */ 75_000,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -183,7 +183,8 @@ class MooziacPlaybackService : MediaSessionService() {
                 val selected = audio?.let { group ->
                     (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat)
                 }
-                graph.media.playingFormat.value = selected?.let { format ->
+                val extBadge = exoPlayer.currentMediaItem?.mediaMetadata?.extras?.getString("external_lossless_badge")
+                graph.media.playingFormat.value = extBadge ?: selected?.let { format ->
                     val codec = SpatialAudioSupport.formatCodecLabel(format.sampleMimeType)
                     listOfNotNull(
                         codec,

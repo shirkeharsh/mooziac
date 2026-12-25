@@ -293,7 +293,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     private func showUpdateAvailableAlert(newVersion: String, releaseNotes: String, zipURL: URL?, dmgURL: URL?, webURL: URL?) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "🎉 New Update Available! (\(newVersion))"
+        alert.messageText = "Merry Christmas! 🎄 New Update Available (\(newVersion))"
 
         let formattedNotes = formatCompactReleaseNotes(releaseNotes)
         alert.informativeText = "You are currently running Mooziac \(currentVersion).\n\nHighlights:\n\(formattedNotes)"
@@ -449,16 +449,25 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
             }
 
             let totalH = cv.bounds.height
+            let festiveIconSize: CGFloat = 34.0
+            let festiveIconView = NSImageView(frame: NSRect(x: margin, y: totalH - 28 - titleHeight - 4, width: festiveIconSize, height: festiveIconSize))
+            festiveIconView.image = Self.makeFestiveUpdateIcon(size: festiveIconSize)
+            cv.addSubview(festiveIconView)
+
             if let title = titleField {
                 title.font = NSFont.systemFont(ofSize: 18, weight: .bold)
                 title.textColor = .labelColor
-                title.frame = NSRect(x: margin, y: totalH - 28 - titleHeight, width: targetWidth, height: titleHeight)
+                let iconOffset = festiveIconSize + 10.0
+                title.frame = NSRect(x: margin + iconOffset, y: totalH - 28 - titleHeight, width: targetWidth - iconOffset, height: titleHeight)
             }
 
             if let info = infoField {
                 let titleMinY = titleField?.frame.minY ?? (totalH - 28 - titleHeight)
                 info.frame = NSRect(x: margin, y: titleMinY - 14 - neededInfoHeight, width: targetWidth, height: neededInfoHeight)
             }
+
+            // Gentle, subtle snowfall layer drifting softly behind text & controls
+            Self.attachSnowfallLayer(to: cv)
         }
 
         win.center()
@@ -470,6 +479,52 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
                 NSWorkspace.shared.open(downloadURL)
             }
         }
+    }
+
+    private static func makeFestiveUpdateIcon(size: CGFloat) -> NSImage {
+        let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+            let appIcon = NSApp.applicationIconImage ?? Bundle.main.image(forResource: "MenuBarIcon")
+            appIcon?.draw(in: NSRect(x: 2, y: 1, width: size - 8, height: size - 8))
+            StatusItemManager.drawMiniSantaCap(origin: NSPoint(x: size * 0.42, y: size * 0.62), scale: size / 18.0 * 0.55)
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
+
+    private static func attachSnowfallLayer(to view: NSView) {
+        view.wantsLayer = true
+        guard let rootLayer = view.layer else { return }
+        let emitter = CAEmitterLayer()
+        emitter.frame = view.bounds
+        emitter.emitterPosition = CGPoint(x: view.bounds.midX, y: view.bounds.height + 10)
+        emitter.emitterSize = CGSize(width: view.bounds.width, height: 1)
+        emitter.emitterShape = .line
+        emitter.masksToBounds = true
+        emitter.zPosition = -1
+
+        let flakeImg = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { _ in
+            NSColor.white.withAlphaComponent(0.75).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 6, height: 6)).fill()
+            return true
+        }
+        var rect = CGRect(x: 0, y: 0, width: 8, height: 8)
+        let cgFlake = flakeImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+
+        let cell = CAEmitterCell()
+        cell.contents = cgFlake
+        cell.birthRate = 7.0
+        cell.lifetime = 9.0
+        cell.velocity = -26.0
+        cell.velocityRange = 12.0
+        cell.xAcceleration = 4.0
+        cell.emissionLongitude = .pi
+        cell.emissionRange = 0.25
+        cell.scale = 0.45
+        cell.scaleRange = 0.28
+        cell.alphaSpeed = -0.06
+        emitter.emitterCells = [cell]
+        rootLayer.insertSublayer(emitter, at: 0)
     }
 
     @objc private func coffeeButtonClicked(_ sender: Any) {

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -95,7 +97,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        "Lounge",
+                        stringResource(R.string.nav_lounge),
                         color = tokens.textPrimary,
                         fontFamily = AppDisplayFontFamily,
                         fontSize = if (connected) 26.sp else 33.sp,
@@ -109,7 +111,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                             Modifier
                                 .clip(CircleShape)
                                 .background(tokens.glassStrongFill)
-                                .clickable(onClickLabel = "Room information") { info = true }
+                                .clickable(onClickLabel = stringResource(R.string.room_info)) { info = true }
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -129,7 +131,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                             onClick = { shareLounge(context, room.code) },
                             modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(Icons.Rounded.Share, "Invite to Lounge", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Share, stringResource(R.string.invite_to_lounge), tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
                             onClick = { client.disconnect() },
@@ -137,7 +139,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Leave Lounge",
+                                contentDescription = stringResource(R.string.leave_lounge),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -166,7 +168,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                     }
                     val song = room.currentTrack
                     Text(
-                        song?.title ?: "Ready to listen",
+                        song?.title ?: stringResource(R.string.ready_to_listen),
                         color = tokens.textPrimary,
                         maxLines = 1,
                         fontFamily = AppDisplayFontFamily,
@@ -176,7 +178,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        song?.artist ?: if (room.isHost) "Play a song to start" else "Waiting for the host",
+                        song?.artist ?: if (room.isHost) stringResource(R.string.play_song_to_start) else stringResource(R.string.waiting_for_host),
                         color = tokens.textSecondary,
                         fontSize = 13.5.sp,
                         maxLines = 1,
@@ -188,7 +190,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                             enabled = !playback.isLoading,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         ) {
-                            Text(if (playback.isVideoMode) "Audio only" else "Watch together", fontSize = 12.5.sp)
+                            Text(if (playback.isVideoMode) stringResource(R.string.audio_only) else stringResource(R.string.watch_together), fontSize = 12.5.sp)
                         }
                     }
                     if (song != null) LoungeProgress(graph, room, visible)
@@ -220,7 +222,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                                     android.widget.Toast.makeText(context, "Syncing with Lounge…", android.widget.Toast.LENGTH_SHORT).show()
                                 },
                             ) {
-                                Icon(Icons.Rounded.Sync, "Sync with Lounge", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Sync, stringResource(R.string.sync_with_lounge), modifier = Modifier.size(20.dp))
                             }
                             if (room.isHost) {
                                 IconButton(
@@ -416,7 +418,7 @@ fun JamScreen(graph: AppGraph, bottomInsetPadding: Dp, active: Boolean, onOpenSe
                     item("queue") {
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)
                             .clickable { expanded = !expanded }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LoungeSection("Up Next", queue.size)
+                            LoungeSection(stringResource(R.string.up_next), queue.size)
                             Spacer(Modifier.weight(1f))
                             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 if (expanded) "Collapse queue" else "Expand queue", tint = tokens.textPrimary)

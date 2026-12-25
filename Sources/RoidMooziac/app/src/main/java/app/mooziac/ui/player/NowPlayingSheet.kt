@@ -10,8 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.Job
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -66,11 +70,13 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -109,6 +115,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import app.mooziac.core.data.MooziacTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -122,6 +129,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -246,11 +254,14 @@ fun NowPlayingSheet(
     val scope = rememberCoroutineScope()
 
     val jamSnap by graph.jamClient.snapshot.collectAsState()
+    val playingFormat by graph.media.playingFormat.collectAsState()
 
     var showLyrics by remember { mutableStateOf(false) }
     var showJamSheet by remember { mutableStateOf(false) }
+    var showAudioPipeline by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showJamSheet) { showJamSheet = false }
+    BackHandler(enabled = showAudioPipeline) { showAudioPipeline = false }
 
     val artworkScale by animateFloatAsState(
         targetValue = if (state.isPlaying) 1f else 0.91f,
@@ -504,10 +515,11 @@ fun NowPlayingSheet(
             val isFullArtworkTheme = npTheme == NowPlayingTheme.FULL_ARTWORK
             val hasArtwork = track.artworkUrl.isNotBlank() || !track.isLocal
             val coverRequest = remember(context, track.id, track.artworkUrl, isFullArtworkTheme, lowPower) {
-                val pixels = if (lowPower) 720 else if (isFullArtworkTheme) 1440 else 800
+                val pixels = if (lowPower) 1080 else if (isFullArtworkTheme) 1440 else 1200
                 ImageRequest.Builder(context)
                     .data(ArtworkUrl.highRes(track.artworkUrl, track.id, pixels))
                     .size(pixels, pixels)
+                    .precision(coil3.size.Precision.INEXACT)
                     .crossfade(false)
                     .build()
             }
@@ -699,7 +711,8 @@ fun NowPlayingSheet(
                                             rotationZ = p * 360f
                                         }
                                         .clip(CircleShape)
-                                        .background(Color(0xFF141418)),
+                                        .background(Color(0xFF141418))
+                                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (hasArtwork) {
@@ -939,19 +952,46 @@ fun NowPlayingSheet(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = formatTime(displayedPositionMs),
                                         style = MooziacTimecodeStyle,
                                         color = themeStyle.textSecondary,
                                     )
-                                    if (state.speed != 1f) {
-                                        Text(
-                                            text = "${"%.2f".format(state.speed)}×",
-                                            style = MooziacTimecodeStyle,
-                                            color = artPrimary,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (state.speed != 1f) {
+                                            Text(
+                                                text = "${"%.2f".format(state.speed)}×",
+                                                style = MooziacTimecodeStyle,
+                                                color = artPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                        val showQualityBadge = remember(
+                                            shown,
+                                            track.id,
+                                            state.isUpgradingQuality,
+                                            state.activeQualitySource,
+                                            playingFormat,
+                                        ) {
+                                            app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context) ||
+                                                state.isUpgradingQuality ||
+                                                state.activeQualitySource != null
+                                        }
+                                        if (showQualityBadge) {
+                                            AudioFormatBadge(
+                                                format = playingFormat,
+                                                isUpgrading = state.isUpgradingQuality,
+                                                textPrimary = themeStyle.textPrimary,
+                                                textSecondary = themeStyle.textSecondary,
+                                                accent = artPrimary,
+                                                onClick = { showAudioPipeline = true },
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "-${formatTime((cdDurationMs - displayedPositionMs).coerceAtLeast(0L))}",
@@ -1098,13 +1138,56 @@ fun NowPlayingSheet(
                                 grayscale = npTheme == NowPlayingTheme.VINTAGE_BW,
                             )
                             Column(page, horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = { haptics.tab(); closeLyrics(0f) }) {
-                                    Icon(
-                                        Icons.Rounded.ExpandMore,
-                                        contentDescription = "Close lyrics",
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(30.dp),
-                                    )
+                                val lyricCtx = LocalContext.current
+                                var showLyricsLangMenu by remember { mutableStateOf(false) }
+                                var activeLyricsLang by remember {
+                                    mutableStateOf(app.mooziac.core.lyrics.LyricsSettings.lyricsLanguage)
+                                }
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    IconButton(
+                                        onClick = { haptics.tab(); closeLyrics(0f) },
+                                        modifier = Modifier.align(Alignment.Center),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ExpandMore,
+                                            contentDescription = "Close lyrics",
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                    Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)) {
+                                        IconButton(onClick = { haptics.click(); showLyricsLangMenu = true }) {
+                                            Icon(
+                                                Icons.Rounded.Translate,
+                                                contentDescription = "Lyrics Language",
+                                                tint = if (activeLyricsLang.isNotBlank()) tokens.accent else Color.White.copy(alpha = 0.82f),
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showLyricsLangMenu,
+                                            onDismissRequest = { showLyricsLangMenu = false },
+                                            containerColor = tokens.dialogSurface,
+                                        ) {
+                                            app.mooziac.core.lyrics.LyricsSettings.LYRICS_LANGUAGES.forEach { (tag, label) ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = if (tag == activeLyricsLang) "✓ $label" else label,
+                                                            color = if (tag == activeLyricsLang) tokens.accent else tokens.textPrimary,
+                                                            fontWeight = if (tag == activeLyricsLang) FontWeight.Bold else FontWeight.Normal,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showLyricsLangMenu = false
+                                                        activeLyricsLang = tag
+                                                        app.mooziac.core.lyrics.LyricsSettings.setLyricsLanguage(lyricCtx, tag)
+                                                        graph.player.reloadCurrentLyrics()
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 val moving by remember { derivedStateOf { lyricsOffset.floatValue > 0f } }
                                 KaraokeLyricsStage(
@@ -1120,6 +1203,22 @@ fun NowPlayingSheet(
                 }
             }
         }
+    }
+
+    if (showAudioPipeline) {
+        val preferredOutput by graph.player.preferredOutput.collectAsState()
+        AudioPipelineDialog(
+            track = track,
+            format = playingFormat,
+            sourceLabel = state.activeQualitySource ?: if (track.isLocal) "Local File" else "YouTube Music",
+            isUpgrading = state.isUpgradingQuality,
+            preferredOutput = preferredOutput,
+            onDismiss = { showAudioPipeline = false },
+            onOpenEqualizer = {
+                showAudioPipeline = false
+                app.mooziac.ui.screens.showEqualizer = true
+            },
+        )
     }
 
     // Listen together Quick Sheet right inside Now Playing
@@ -1519,8 +1618,8 @@ private fun FullArtworkBackdrop(
         } else {
             Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp)
-                .height(minOf(maxHeight * 0.70f, maxWidth * 1.15f))
+                .padding(top = 8.dp)
+                .height(minOf(maxHeight * 0.78f, maxWidth * 1.28f))
         }
         Box(cover) {
             Image(
@@ -1546,9 +1645,9 @@ private fun FullArtworkBackdrop(
                         } else {
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.08f to Color.White,
-                                0.72f to Color.White,
-                                0.88f to Color.White.copy(alpha = 0.35f),
+                                0.06f to Color.White,
+                                0.84f to Color.White,
+                                0.94f to Color.White.copy(alpha = 0.35f),
                                 1f to Color.Transparent,
                             )
                         }
@@ -1561,11 +1660,11 @@ private fun FullArtworkBackdrop(
             )
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(0.16f),
-            0.10f to Color.Transparent,
-            (if (landscape) 0.68f else 0.50f) to Color.Transparent,
-            (if (landscape) 0.90f else 0.74f) to base.copy(if (landscape) 0.20f else 0.44f),
-            1f to base.copy(if (landscape) 0.40f else 0.66f),
+            0f to Color.Black.copy(0.14f),
+            0.08f to Color.Transparent,
+            (if (landscape) 0.68f else 0.68f) to Color.Transparent,
+            (if (landscape) 0.90f else 0.84f) to base.copy(if (landscape) 0.20f else 0.44f),
+            1f to base.copy(if (landscape) 0.40f else 0.68f),
         )))
     }
 }
@@ -1997,3 +2096,194 @@ internal fun PlaylistPicker(graph: AppGraph, track: MooziacTrack, onDismiss: () 
         )
     }
 }
+
+private fun formatAudioDeviceLabel(device: android.media.AudioDeviceInfo?): String = when (device?.type) {
+    android.media.AudioDeviceInfo.TYPE_USB_DEVICE,
+    android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "USB DAC · ${device.productName}"
+    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth · ${device.productName}"
+    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired Headphones"
+    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone Speaker"
+    else -> device?.productName?.toString()?.takeIf { it.isNotBlank() } ?: "System Default"
+}
+
+@Composable
+private fun AudioPipelineDialog(
+    track: MooziacTrack,
+    format: String?,
+    sourceLabel: String,
+    isUpgrading: Boolean,
+    preferredOutput: android.media.AudioDeviceInfo?,
+    onDismiss: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+) {
+    val context = LocalContext.current
+    val tokens = LocalMooziacTokens.current
+    var deviceTick by remember { mutableStateOf(0) }
+
+    DisposableEffect(context) {
+        val am = context.getSystemService(android.media.AudioManager::class.java)
+        val callback = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>) { deviceTick++ }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>) { deviceTick++ }
+        }
+        am?.registerAudioDeviceCallback(callback, null)
+        onDispose { am?.unregisterAudioDeviceCallback(callback) }
+    }
+
+    val spatial = remember(context, deviceTick, preferredOutput?.id) {
+        app.mooziac.core.playback.SpatialAudioSupport.query(context)
+    }
+    val outputName = remember(context, deviceTick, preferredOutput?.id) {
+        if (preferredOutput != null) {
+            "${formatAudioDeviceLabel(preferredOutput)} (Selected)"
+        } else {
+            runCatching {
+                val am = context.getSystemService(android.media.AudioManager::class.java)
+                val outs = am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+                val chosen = outs.firstOrNull {
+                    it.type == android.media.AudioDeviceInfo.TYPE_USB_DEVICE ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                } ?: outs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                formatAudioDeviceLabel(chosen)
+            }.getOrDefault("System Default")
+        }
+    }
+    app.mooziac.core.playback.EqSettings.load(context)
+    val eqPart = when {
+        app.mooziac.core.playback.EqSettings.useSystemEq -> "System Equalizer"
+        app.mooziac.core.playback.EqSettings.enabled -> "10-Band EQ (Float32)"
+        else -> "Bypassed (Float32)"
+    }
+    val eqLabel = if (app.mooziac.core.playback.EqSettings.spatialEnabled) {
+        "$eqPart · Widening ${(app.mooziac.core.playback.EqSettings.spatialWidth * 100).toInt()}%"
+    } else eqPart
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.dialogSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textPrimary,
+        title = { Text("Audio Pipeline", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "${track.title} — ${track.artist.ifBlank { "Mooziac" }}",
+                    color = tokens.textSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PipelineRow("Source", if (isUpgrading) "Checking addons…" else sourceLabel, tokens.accent)
+                PipelineRow("Format", format ?: "Resolving…", tokens.textPrimary)
+                PipelineRow("Spatial / Atmos", spatial.summaryLine(), tokens.textPrimary)
+                PipelineRow("Processing", eqLabel, tokens.textPrimary)
+                PipelineRow("Output", outputName, tokens.textPrimary)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenEqualizer) { Text("Equalizer", color = tokens.accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = tokens.textSecondary) }
+        },
+    )
+}
+
+@Composable
+private fun PipelineRow(label: String, value: String, valueColor: Color) {
+    val tokens = LocalMooziacTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(tokens.fieldFill)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(label.uppercase(), color = tokens.textTertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun AudioFormatBadge(
+    format: String?,
+    isUpgrading: Boolean = false,
+    textPrimary: Color,
+    textSecondary: Color,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val raw = format?.trim()?.takeIf { it.isNotEmpty() }
+    if (raw == null && !isUpgrading) return
+    val upper = (raw ?: "").uppercase()
+    val isAtmos = upper.contains("DOLBY ATMOS")
+    val isLossless = upper.contains("LOSSLESS") || upper.contains("FLAC") || upper.contains("ALAC") || upper.contains("WAV") || upper.contains("AIFF")
+    val isHiRes = isLossless && (
+        upper.contains("24-BIT") ||
+            upper.contains("32-BIT") ||
+            upper.contains("88.2 KHZ") ||
+            upper.contains("96 KHZ") ||
+            upper.contains("176.4 KHZ") ||
+            upper.contains("192 KHZ")
+        )
+
+    val (label, tint, bgAlpha, borderAlpha) = when {
+        isUpgrading -> BadgeQuad("Upgrading…", accent, 0.16f, 0.50f)
+        isAtmos -> BadgeQuad("Dolby Atmos", Color(0xFF7AD7F0), 0.16f, 0.45f)
+        isHiRes -> BadgeQuad("Hi-Res Lossless", Color(0xFFFFD166), 0.16f, 0.45f)
+        isLossless -> BadgeQuad("Lossless", accent, 0.16f, 0.45f)
+        else -> {
+            val short = (raw ?: "").split("·").take(2).joinToString(" · ") { it.trim() }
+            BadgeQuad(short, textSecondary.copy(alpha = 0.85f), 0.08f, 0.16f)
+        }
+    }
+
+    val pulseAlpha = if (isUpgrading) {
+        val transition = rememberInfiniteTransition(label = "upgradePulse")
+        val a by transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+            label = "upgradeAlpha",
+        )
+        a
+    } else 1f
+
+    Row(
+        modifier = Modifier
+            .alpha(pulseAlpha)
+            .clip(RoundedCornerShape(6.dp))
+            .background((if (isUpgrading || isAtmos || isLossless) tint else textPrimary).copy(alpha = bgAlpha))
+            .border(0.6.dp, (if (isUpgrading || isAtmos || isLossless) tint else textPrimary).copy(alpha = borderAlpha), RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (isLossless || isUpgrading) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(11.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 9.5.sp,
+            fontWeight = if (isUpgrading || isAtmos || isLossless) FontWeight.Bold else FontWeight.SemiBold,
+            letterSpacing = 0.25.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+private data class BadgeQuad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

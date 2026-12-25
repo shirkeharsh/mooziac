@@ -28,6 +28,7 @@ internal data class VideoOptions(
     val hideCounts: Boolean = false, val hideRelated: Boolean = false,
     val focus: Boolean = false, val autoShorts: Boolean = false,
     val wifi: Int = 1080, val mobile: Int = 720,
+    val allowHighResCodecs: Boolean = true,
     val hiddenTabs: Set<String> = emptySet(), val searches: List<String> = emptyList(),
     val hidden: Map<String, String> = emptyMap(), val channels: Map<String, String> = emptyMap(),
     val disliked: Set<String> = emptySet(), val shortSpeed: Float = 1f, val shortCaptions: Boolean = false,

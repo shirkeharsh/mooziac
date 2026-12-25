@@ -186,6 +186,23 @@ public sealed class LyricsManager
                 catch (OperationCanceledException) { throw; }
                 catch { }
 
+                // Tier 4.5: SimpMusic -> NetEase -> KuGou synced LRC fallbacks (clean-room)
+                try
+                {
+                    string? extraLrc = await ExtraLyricsProviders.FetchSyncedLrcAsync(videoId, cleanT, cleanA, duration, cts.Token);
+                    if (!string.IsNullOrWhiteSpace(extraLrc))
+                    {
+                        var parsed = SyncedLyricsParser.Parse(extraLrc);
+                        if (parsed.Count > 0)
+                        {
+                            CommitResult(key, null, parsed, completion);
+                            return;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+
                 // Tier 5: lyrics.ovh plain lyrics fallback
                 if (!string.IsNullOrEmpty(cleanA))
                 {

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="nav_home" xml:space="preserve"><value>होम</value></data>
+  <data name="nav_browse" xml:space="preserve"><value>ब्राउज़</value></data>
+  <data name="nav_library" xml:space="preserve"><value>लाइब्रेरी</value></data>
+  <data name="nav_settings" xml:space="preserve"><value>सेटिंग्स</value></data>
+  <data name="search_hint" xml:space="preserve"><value>गाने, कलाकार, एल्बम खोजें</value></data>
+  <data name="play" xml:space="preserve"><value>चलाएँ</value></data>
+  <data name="pause" xml:space="preserve"><value>रोकें</value></data>
+  <data name="next" xml:space="preserve"><value>अगला</value></data>
+  <data name="previous" xml:space="preserve"><value>पिछला</value></data>
+  <data name="playlists" xml:space="preserve"><value>प्लेलिस्ट</value></data>
+  <data name="liked_songs" xml:space="preserve"><value>पसंदीदा गाने</value></data>
+  <data name="history" xml:space="preserve"><value>इतिहास</value></data>
+  <data name="downloads" xml:space="preserve"><value>डाउनलोड</value></data>
+  <data name="lyrics" xml:space="preserve"><value>लिरिक्स</value></data>
+  <data name="equalizer" xml:space="preserve"><value>इक्वलाइज़र</value></data>
+  <data name="language" xml:space="preserve"><value>भाषा</value></data>
+  <data name="remote_control" xml:space="preserve"><value>रिमोट कंट्रोल (कनेक्ट)</value></data>
+  <data name="credits" xml:space="preserve"><value>क्रेडिट्स और ओपन सोर्स</value></data>
+  <data name="about" xml:space="preserve"><value>परिचय</value></data>
+  <data name="cancel" xml:space="preserve"><value>रद्द करें</value></data>
+  <data name="close" xml:space="preserve"><value>बंद करें</value></data>
+  <data name="save" xml:space="preserve"><value>सहेजें</value></data>
+  <data name="import_soundcloud" xml:space="preserve"><value>SoundCloud से इम्पोर्ट करें</value></data>
+</root>

@@ -115,6 +115,7 @@ public sealed class TrayIconManager : IDisposable
         Core.Services.PlaylistManager.Shared.TracksEdited += PlaylistSyncManager.Shared.Schedule;
         if (LikedSongsManager.Shared.IsSignedIn) PlaylistSyncManager.Shared.Schedule();
         _contextMenu.AboutRequested += () => new RatingPromptWindow().Activate();
+        _contextMenu.ConnectRequested += () => MooziacConnectWindow.ShowSingleton();
         _contextMenu.SupportRequested += () =>
         {
             try { Process.Start(new ProcessStartInfo("https://mooziac.pages.dev/support.html") { UseShellExecute = true }); } catch { }

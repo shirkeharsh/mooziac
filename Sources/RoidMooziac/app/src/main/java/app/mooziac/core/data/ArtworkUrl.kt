@@ -30,10 +30,10 @@ object ArtworkUrl {
         if ("googleusercontent.com" in raw || "ggpht.com" in raw) {
             val clean = raw.substringBefore('?')
             return when {
-                G_W_H.containsMatchIn(clean) -> clean.replace(G_W_H, "=w$sizePx-h$sizePx-l95-rj")
+                G_W_H.containsMatchIn(clean) -> clean.replace(G_W_H, "=w$sizePx-h$sizePx-l100-rj")
                 G_S.containsMatchIn(clean) -> clean.replace(G_S, "=s$sizePx-c-k-c0x00ffffff-no-rj")
-                '=' in clean -> "${clean.substringBefore('=')}=w$sizePx-h$sizePx-l95-rj"
-                else -> "$clean=w$sizePx-h$sizePx-l95-rj"
+                '=' in clean -> "${clean.substringBefore('=')}=w$sizePx-h$sizePx-l100-rj"
+                else -> "$clean=w$sizePx-h$sizePx-l100-rj"
             }
         }
 

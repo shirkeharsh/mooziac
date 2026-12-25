@@ -72,6 +72,37 @@ class StreamResolver(
 
     private val sigTimestampMutex = Mutex()
 
+    @Volatile
+    var allowHighResCodecs: Boolean = true
+
+    private val hwDecoders: Pair<Boolean, Boolean> by lazy {
+        var hasVp9 = false
+        var hasAv1 = false
+        runCatching {
+            val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+            for (info in list) {
+                if (info.isEncoder) continue
+                val hw = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) info.isHardwareAccelerated
+                    else !info.name.startsWith("OMX.google.", ignoreCase = true)
+                if (!hw) continue
+                for (t in info.supportedTypes) {
+                    if (t.equals("video/x-vnd.on2.vp9", ignoreCase = true)) hasVp9 = true
+                    if (t.equals("video/av01", ignoreCase = true)) hasAv1 = true
+                }
+            }
+        }
+        hasVp9 to hasAv1
+    }
+
+    private fun isSupportedVideoCodec(mimeType: String): Boolean {
+        val m = mimeType.lowercase()
+        if (m.contains("avc1")) return true
+        if (!allowHighResCodecs) return false
+        val (hasVp9, hasAv1) = hwDecoders
+        return (hasVp9 && (m.contains("vp09") || m.contains("vp9"))) ||
+            (hasAv1 && m.contains("av01"))
+    }
+
     private data class CacheKey(
         val videoId: String,
         val preferVideo: Boolean,
@@ -79,6 +110,7 @@ class StreamResolver(
         val directShortPlayback: Boolean,
         val quality: AudioQuality,
         val pictureOnly: Boolean,
+        val highResCodecs: Boolean,
     )
 
     private class CacheEntry(val stream: ResolvedStream, val expiresAtMs: Long)
@@ -171,7 +203,12 @@ class StreamResolver(
         if (c == null && "googlevideo.com" !in (parsed.host ?: "")) {
             return Long.MAX_VALUE
         }
-        return NARROW_RANGE_BYTES
+        // Only web/PoToken clients need tiny 512 KiB ranges; native clients stream 4K60 smoothly in 8 MiB chunks.
+        return if (c == null || c.startsWith("WEB") || c.startsWith("MWEB") || c.startsWith("TV")) {
+            NARROW_RANGE_BYTES
+        } else {
+            NATIVE_RANGE_BYTES
+        }
     }
 
     /** Drops cached stream URLs for [videoId] (call after a playback error so a retry re-resolves). */
@@ -179,6 +216,12 @@ class StreamResolver(
         resolveCache.keys.removeAll { it.videoId == videoId }
         // The fast path produced a stream that failed: next time use the conservative client order.
         safePathVideos.add(videoId)
+    }
+
+    fun registerExternalHeaders(url: String, headers: Map<String, String>) {
+        if (headers.isNotEmpty()) {
+            headerCache.put(url, headers)
+        }
     }
 
     fun headersForUrl(url: String): Map<String, String> {
@@ -253,7 +296,7 @@ class StreamResolver(
         quality: AudioQuality = AudioQuality.BEST,
         pictureOnly: Boolean = false,
     ): ResolvedStream? {
-        val key = CacheKey(videoId, preferVideo, if (preferVideo) maxVideoHeight else 0, directShortPlayback, quality, pictureOnly)
+        val key = CacheKey(videoId, preferVideo, if (preferVideo) maxVideoHeight else 0, directShortPlayback, quality, pictureOnly, allowHighResCodecs)
         val now = System.currentTimeMillis()
         resolveCache[key]?.let { entry ->
             if (entry.expiresAtMs > now) return entry.stream.also(::rememberHeaders)
@@ -491,9 +534,9 @@ class StreamResolver(
                         (!it.url.isNullOrBlank() || !it.signatureCipher.isNullOrBlank() || !it.cipher.isNullOrBlank()) &&
                         (it.height ?: 0) >= 144
                 }
-            // Force H.264 (avc1). VP9/AV1 are what usually fail to decode or stall, which shows up as "video never loads".
-            // Only if a client returns no H.264 at all do we fall back to whatever it has.
-            val adaptiveVideoPool = allAdaptiveVideo.filter { it.mimeType.contains("avc1") }
+            // Prefer hardware-accelerated VP9/AV1 (1440p, 4K, HDR) when enabled & supported; fall back safely to H.264.
+            val adaptiveVideoPool = allAdaptiveVideo.filter { isSupportedVideoCodec(it.mimeType) }
+                .ifEmpty { allAdaptiveVideo.filter { it.mimeType.contains("avc1") } }
                 .ifEmpty { allAdaptiveVideo }
             val availableHeights = (adaptiveVideoPool + streamingData.formats.orEmpty())
                 .mapNotNull { it.height }
@@ -505,7 +548,11 @@ class StreamResolver(
             val adaptiveVideoSorted = adaptiveVideoPool.sortedWith(
                 compareByDescending<PlayerResponse.StreamingData.Format> { (it.height ?: 0) <= maxVideoHeight }
                     .thenByDescending { it.height ?: 0 }
-                    .thenByDescending { it.mimeType.contains("avc1") }
+                    .thenByDescending {
+                        if (allowHighResCodecs && (it.height ?: 0) > 1080) it.mimeType.contains("av01") || it.mimeType.contains("vp09") || it.mimeType.contains("vp9")
+                        else it.mimeType.contains("avc1")
+                    }
+                    .thenByDescending { (it.fps ?: 0) >= 50 }
                     .thenByDescending { it.mimeType.startsWith("video/mp4") }
                     .thenByDescending { it.bitrate },
             )
@@ -975,5 +1022,6 @@ class StreamResolver(
         const val PROBE_READ_BYTES = 16L * 1024L
         const val RANGE_BYTES = 1024L * 1024L
         const val NARROW_RANGE_BYTES = 512L * 1024L
+        const val NATIVE_RANGE_BYTES = 8L * 1024L * 1024L
     }
 }

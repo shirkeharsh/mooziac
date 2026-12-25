@@ -69,6 +69,13 @@ public sealed partial class YouTubeMainWindow : WindowEx
     private YouTubeMainWindow()
     {
         Title = "Mooziac YouTube";
+        IsResizable = true;
+        IsMaximizable = true;
+        if (AppWindow.Presenter is OverlappedPresenter initialPresenter)
+        {
+            initialPresenter.IsResizable = true;
+            initialPresenter.IsMaximizable = true;
+        }
         if (Mooziac.Services.UI.AppFonts.IsWindows11OrGreater)
             SystemBackdrop = new DesktopAcrylicBackdrop();
         AppWindow.Resize(new SizeInt32(1180, 700));

@@ -98,6 +98,8 @@ data class PlayerUiState(
     val isLyricsLoading: Boolean = false,
     val sponsorSegments: List<SponsorSegment> = emptyList(),
     val meshColors: List<Color> = DefaultMeshColors,
+    val isUpgradingQuality: Boolean = false,
+    val activeQualitySource: String? = null,
     val error: String? = null,
 ) {
     /** Icon state for play/pause buttons: stays on "pause" while the next song loads or buffers. */
@@ -200,6 +202,11 @@ class MooziacPlayerCoordinator(
     private var connectionJob: Job? = null
     private var positionJob: Job? = null
     private var resolveJob: Job? = null
+    private var losslessUpgradeJob: Job? = null
+    private var preloadNextJob: Job? = null
+    private var volumeFadeJob: Job? = null
+    private var preloadedTrackId: String? = null
+    private var preloadedLoudnessGain: Float = 1f
     private var sleepTimerJob: Job? = null
     private var autoplayJob: Job? = null
     private var prefetchJob: Job? = null
@@ -260,7 +267,13 @@ class MooziacPlayerCoordinator(
 
     private fun stopActiveMedia() {
         positionJob?.cancel()
+        volumeFadeJob?.cancel()
         resolveJob?.cancel()
+        losslessUpgradeJob?.cancel()
+        preloadNextJob?.cancel()
+        preloadedTrackId = null
+        preloadedLoudnessGain = 1f
+        _state.value = _state.value.copy(isUpgradingQuality = false, activeQualitySource = null)
         autoplayJob?.cancel()
         prefetchJob?.cancel()
         extrasJob?.cancel()
@@ -418,6 +431,21 @@ class MooziacPlayerCoordinator(
                     if (playWhenReady) jamClient.publishPlay(seconds) else jamClient.publishPause(seconds)
                 }
 
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val nextId = mediaItem?.mediaId ?: return
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
+                        nextId == _state.value.currentTrack?.id &&
+                        mc.currentMediaItemIndex > 0
+                    ) {
+                        // Trim finished item after async seekToNextMediaItem() completes over Binder IPC.
+                        mc.removeMediaItems(0, mc.currentMediaItemIndex)
+                        return
+                    }
+                    if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+                    if (_state.value.currentTrack?.id == nextId) return
+                    handleAutoTransition(nextId)
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val active = _state.value.currentTrack ?: return
                     if (mc.currentMediaItem?.mediaId != active.id) return
@@ -483,14 +511,16 @@ class MooziacPlayerCoordinator(
         if (!player.isPlaying) return
         if (state.isYouTubePlayback && !state.isLoading) ytTaste?.checkpoint(track.id, pos, dur)
 
-        if ((state.sleepTimerRemainingSec ?: 5) > 4) {
+        if (volumeFadeJob?.isActive != true && (state.sleepTimerRemainingSec ?: 5) > 4) {
             val fadeSec = crossfadeDurationSec.coerceIn(0, 12)
             val fadeMs = fadeSec * 1000L
             val edge = if (fadeBetweenSongs && fadeSec > 0 && dur > fadeMs * 2L) {
-                (minOf(pos, dur - pos) / fadeMs.toFloat()).coerceIn(0.05f, 1f)
+                val t = (minOf(pos, dur - pos) / fadeMs.toFloat()).coerceIn(0.02f, 1f)
+                // Equal-power sin curve avoids the perceived volume dip of linear fades.
+                kotlin.math.sin(t * (kotlin.math.PI.toFloat() / 2f)).coerceIn(0.02f, 1f)
             } else 1f
             val target = (if (normalizeLoudness) loudnessGain else 1f) * edge
-            if (player.volume != target) player.volume = target
+            if (kotlin.math.abs(player.volume - target) > 0.004f) player.volume = target
         }
         if (sponsorEnabled) {
             state.sponsorSegments.firstOrNull { pos >= it.startMs && pos < it.endMs - 250L }
@@ -514,7 +544,11 @@ class MooziacPlayerCoordinator(
         positionJob = scope.launch {
             while (isActive && player.isPlaying) {
                 updatePosition(player)
-                delay(if (prefs.lowPower.value) 500L else 250L)
+                val st = _state.value
+                val fadeMs = crossfadeDurationSec.coerceIn(0, 12) * 1000L
+                val inFadeWindow = fadeBetweenSongs && fadeMs > 0L && st.durationMs > fadeMs * 2L &&
+                    (st.positionMs < fadeMs || (st.durationMs - st.positionMs) < fadeMs)
+                delay(if (inFadeWindow) 50L else if (prefs.lowPower.value) 500L else 250L)
             }
         }
     }
@@ -711,6 +745,10 @@ class MooziacPlayerCoordinator(
         q.add(if (next) (st.queueIndex + 1).coerceIn(0, q.size) else q.size, track)
         originalQueue = originalQueue + track
         _state.value = st.copy(queue = q)
+        if (next || preloadedTrackId == null) {
+            if (next) clearPreloadedNext()
+            preloadNextInExoPlayer()
+        }
     }
 
     fun playList(tracks: List<MooziacTrack>, shuffle: Boolean = false) {
@@ -736,6 +774,7 @@ class MooziacPlayerCoordinator(
         val retained = state.queue.take(state.queueIndex + 1)
         originalQueue = retained
         _state.value = state.copy(queue = retained, isRadioActive = false, radioTitle = null)
+        clearPreloadedNext()
     }
 
     fun localFileDeleted(track: MooziacTrack) {
@@ -776,6 +815,10 @@ class MooziacPlayerCoordinator(
             queue = st.queue.filterIndexed { i, _ -> i != index },
             queueIndex = if (index < st.queueIndex) st.queueIndex - 1 else st.queueIndex,
         )
+        if (index == st.queueIndex + 1) {
+            clearPreloadedNext()
+            preloadNextInExoPlayer()
+        }
     }
 
     // Publish one complete move. A stale drag must not move a different song after a queue change.
@@ -785,6 +828,10 @@ class MooziacPlayerCoordinator(
         val moved = current.movingQueueItem(from, to)
         if (moved === current) return false
         _state.value = moved
+        if (moved.queue.getOrNull(moved.queueIndex + 1)?.id != preloadedTrackId) {
+            clearPreloadedNext()
+            preloadNextInExoPlayer()
+        }
         return true
     }
 
@@ -836,17 +883,74 @@ class MooziacPlayerCoordinator(
         val track = queue.getOrNull(index) ?: return
         if (!applyingJamState && !isYouTubePlayback && guestLocked()) return
         positionJob?.cancel()
+        volumeFadeJob?.cancel()
         prefetchJob?.cancel()
         autoplayJob?.cancel()
         if (originalQueue.isEmpty() || originalQueue.none { it.id == track.id }) {
             originalQueue = queue
         }
+
+        // Fast-path: if the next track is already preloaded in ExoPlayer, skip instantly with zero prepare() gap.
+        val mc = controller?.takeIf { it.isConnected }
+        val hasPreloadedTarget = !videoMode && !isYouTubePlayback && musicRoom == null &&
+            startMs == 0L && playWhenReady &&
+            mc != null && mc.currentMediaItemIndex == 0 && mc.mediaItemCount > 1 &&
+            mc.getMediaItemAt(1).mediaId == track.id && preloadedTrackId == track.id
+        if (hasPreloadedTarget && mc != null) {
+            resolveJob?.cancel()
+            losslessUpgradeJob?.cancel()
+            preloadNextJob?.cancel()
+            val targetGain = preloadedLoudnessGain
+            preloadedTrackId = null
+            preloadedLoudnessGain = 1f
+            loudnessGain = targetGain
+            tracker = PlaybackTracker()
+            if (autoRetriedTrackId != track.id) autoRetriedTrackId = null
+            val targetVol = if (normalizeLoudness) loudnessGain else 1f
+            _state.value = _state.value.loadingTrack(
+                queue, index, 0L, true, false, false, miniPlayerDocked,
+                videoQualityHeight = _state.value.videoQualityHeight,
+            ).copy(
+                isLoading = false,
+                isBuffering = false,
+                isPlaying = true,
+                isUpgradingQuality = false,
+                activeQualitySource = null,
+            )
+            mc.seekToNextMediaItem()
+            // seekToNextMediaItem() is async over Binder IPC; onMediaItemTransition trims index 0 when ready.
+            if (mc.currentMediaItemIndex > 0 && mc.currentMediaItem?.mediaId == track.id) {
+                mc.removeMediaItems(0, mc.currentMediaItemIndex)
+            }
+            mc.volume = targetVol
+            mc.playWhenReady = true
+            mc.play()
+            if (!applyingJamState && musicRoom?.canControl == true) {
+                jamClient.publishTrack(track, 0.0, true)
+            }
+            val artUri = ArtworkUrl.highRes(track.artworkUrl, track.id, 1080)
+                .takeIf { it.isNotBlank() }
+                ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (!track.isLocal) tryUpgradeToExternalLossless(track, artUri)
+            recordStartedTrack(track, fromYouTube = false, seekMs = 0L)
+            loadExtras(track, false)
+            maybePrefetchUpNext(queue, index)
+            preloadNextInExoPlayer()
+            return
+        }
+
+        clearPreloadedNext(mc)
         _state.value = _state.value.loadingTrack(
             queue, index, startMs, playWhenReady, videoMode, isYouTubePlayback, miniPlayerDocked,
-            videoQualityHeight = if (isYouTubePlayback) videoHeight() else _state.value.videoQualityHeight,
+            videoQualityHeight = if (isYouTubePlayback) {
+                val chosen = if ((context.applicationContext as? app.mooziac.MooziacApp)?.graph?.let { g ->
+                    if (g.media.homeNetwork().wifi) g.videos.options.wifi else g.videos.options.mobile
+                } == 0) 0 else videoHeight()
+                chosen
+            } else _state.value.videoQualityHeight,
         )
         // A slow or failed lookup must never leave the last song audible under the new artwork.
-        controller?.takeIf { it.mediaItemCount > 0 }?.apply {
+        mc?.takeIf { it.mediaItemCount > 0 }?.apply {
             stop()
             clearMediaItems()
         }
@@ -875,6 +979,8 @@ class MooziacPlayerCoordinator(
 
     private fun resolveAndStart(track: MooziacTrack, videoMode: Boolean, seekMs: Long, playWhenReady: Boolean = true) {
         resolveJob?.cancel()
+        losslessUpgradeJob?.cancel()
+        _state.value = _state.value.copy(isUpgradingQuality = false, activeQualitySource = null)
         resolveJob = scope.launch {
             _state.value = _state.value.copy(
                 isLoading = true, playWhenReady = playWhenReady, isVideoMode = videoMode, error = null,
@@ -887,7 +993,7 @@ class MooziacPlayerCoordinator(
                 val resolved = streamResolver.resolve(
                     videoId = track.id,
                     preferVideo = videoMode,
-                    maxVideoHeight = _state.value.videoQualityHeight,
+                    maxVideoHeight = if (_state.value.videoQualityHeight > 0) _state.value.videoQualityHeight else videoHeight(),
                 )
                 ensureActive()
                 if (_state.value.currentTrack?.id != track.id) return@launch
@@ -911,33 +1017,7 @@ class MooziacPlayerCoordinator(
             val artUri = ArtworkUrl.highRes(track.artworkUrl, track.id, 1080)
                 .takeIf { it.isNotBlank() }
                 ?.let { runCatching { Uri.parse(it) }.getOrNull() }
-            val extras = Bundle().apply {
-                if (!audioMuxUrl.isNullOrBlank()) putString("mux_audio_url", audioMuxUrl)
-            }
-            val item = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(uri)
-                .apply {
-                    if (track.isLocal && (track.cueStartMs > 0L || track.cueEndMs > 0L)) {
-                        val clipping = MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(track.cueStartMs.coerceAtLeast(0L))
-                            .apply {
-                                if (track.cueEndMs > track.cueStartMs) setEndPositionMs(track.cueEndMs)
-                            }
-                            .build()
-                        setClippingConfiguration(clipping)
-                    }
-                }
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setAlbumTitle(track.album)
-                        .setExtras(extras)
-                        .apply { artUri?.let { setArtworkUri(it) } }
-                        .build(),
-                )
-                .build()
+            val item = buildMediaItem(track, uri, audioMuxUrl, artUri)
 
             if (controller?.isConnected != true) connectController().join()
             ensureActive()
@@ -951,6 +1031,7 @@ class MooziacPlayerCoordinator(
             // A guest may have joined or received a pause/seek while the stream was resolving.
             val room = musicRoom?.takeIf { it.currentTrack?.id == track.id }
             val startPlaying = room?.isPlaying ?: playWhenReady
+            mc.volume = if (normalizeLoudness) loudnessGain else 1f
             mc.setMediaItem(item, room?.estimatedPositionMs() ?: seekMs.coerceAtLeast(0L))
             mc.playWhenReady = startPlaying
             mc.prepare()
@@ -960,16 +1041,259 @@ class MooziacPlayerCoordinator(
                 playWhenReady = startPlaying,
                 isBuffering = mc.playbackState == Player.STATE_BUFFERING,
             )
+
+            // Dual-engine seamless upgrade: start fast on YouTube Music, swap to external lossless FLAC/ALAC when matched.
+            if (!track.isLocal && !videoMode) {
+                tryUpgradeToExternalLossless(track, artUri)
+                preloadNextInExoPlayer()
+            }
             if (!startPlaying) return@launch
             val fromYouTube = _state.value.isYouTubePlayback
-            if (privateSessionEnabled || (fromYouTube && privateVideo())) return@launch
-            if (fromYouTube) ytTaste?.recordWatch(track)
-            if (!fromYouTube || ytTaste?.recording?.invoke() != false) withContext(Dispatchers.IO) { db.recordPlay(track, isVideo = fromYouTube) }
+            recordStartedTrack(track, fromYouTube, seekMs)
+        }
+    }
 
+    private fun buildMediaItem(
+        track: MooziacTrack,
+        uri: String,
+        audioMuxUrl: String? = null,
+        artUri: Uri? = ArtworkUrl.highRes(track.artworkUrl, track.id, 1080)
+            .takeIf { it.isNotBlank() }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() },
+    ): MediaItem {
+        val extras = Bundle().apply {
+            if (!audioMuxUrl.isNullOrBlank()) putString("mux_audio_url", audioMuxUrl)
+        }
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(uri)
+            .apply {
+                if (track.isLocal && (track.cueStartMs > 0L || track.cueEndMs > 0L)) {
+                    val clipping = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(track.cueStartMs.coerceAtLeast(0L))
+                        .apply {
+                            if (track.cueEndMs > track.cueStartMs) setEndPositionMs(track.cueEndMs)
+                        }
+                        .build()
+                    setClippingConfiguration(clipping)
+                }
+            }
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setExtras(extras)
+                    .apply { artUri?.let { setArtworkUri(it) } }
+                    .build(),
+            )
+            .build()
+    }
+
+    private fun recordStartedTrack(track: MooziacTrack, fromYouTube: Boolean, seekMs: Long) {
+        if (privateSessionEnabled || (fromYouTube && privateVideo())) return
+        scope.launch {
+            if (fromYouTube) ytTaste?.recordWatch(track)
+            if (!fromYouTube || ytTaste?.recording?.invoke() != false) {
+                withContext(Dispatchers.IO) { db.recordPlay(track, isVideo = fromYouTube) }
+            }
             val flags = prefs.integrationFlagsFlow.first()
             scrobbleManager.sendNowPlaying(track, flags.lastFmEnabled, flags.listenBrainzEnabled)
             if (flags.discordEnabled) {
                 discordClient.updatePresence(track.title, track.artist, true, seekMs, track.durationSec * 1000L)
+            }
+        }
+    }
+
+    private fun clearPreloadedNext(mc: MediaController? = controller) {
+        preloadNextJob?.cancel()
+        preloadNextJob = null
+        preloadedTrackId = null
+        preloadedLoudnessGain = 1f
+        if (mc != null && mc.isConnected && mc.currentMediaItemIndex == 0 && mc.mediaItemCount > 1) {
+            mc.removeMediaItems(1, mc.mediaItemCount)
+        }
+    }
+
+    private fun nextQueuedIndexAndTrack(st: PlayerUiState = _state.value): Pair<Int, MooziacTrack>? {
+        if (st.repeatMode == MooziacRepeatMode.ONE || st.queue.isEmpty()) return null
+        val nextIdx = when {
+            st.queueIndex in 0 until st.queue.lastIndex -> st.queueIndex + 1
+            st.repeatMode == MooziacRepeatMode.ALL && st.queue.size > 1 -> 0
+            else -> return null
+        }
+        val next = st.queue.getOrNull(nextIdx) ?: return null
+        return nextIdx to next
+    }
+
+    private fun preloadNextInExoPlayer() {
+        preloadNextJob?.cancel()
+        val startState = _state.value
+        if (startState.isVideoMode || startState.isYouTubePlayback || musicRoom != null) return
+        val anchorId = startState.currentTrack?.id ?: return
+        val (_, nextTrack) = nextQueuedIndexAndTrack(startState) ?: return
+        if (nextTrack.id == anchorId || nextTrack.id == preloadedTrackId) return
+
+        preloadNextJob = scope.launch {
+            // Let the active track start buffering first so preload never slows initial playback.
+            delay(1_500L)
+            ensureActive()
+            val live = _state.value
+            if (live.currentTrack?.id != anchorId || live.isVideoMode || musicRoom != null) return@launch
+            val (_, currentNext) = nextQueuedIndexAndTrack(live) ?: return@launch
+            if (currentNext.id != nextTrack.id) return@launch
+
+            var nextGain = 1f
+            val uri = if (nextTrack.isLocal && !nextTrack.localUri.isNullOrBlank()) {
+                nextTrack.localUri
+            } else {
+                val resolved = streamResolver.resolve(
+                    videoId = nextTrack.id,
+                    preferVideo = false,
+                    maxVideoHeight = if (live.videoQualityHeight > 0) live.videoQualityHeight else videoHeight(),
+                ) ?: return@launch
+                nextGain = resolved.loudnessDb?.let { Math.pow(10.0, -it / 20.0).toFloat().coerceIn(0.2f, 1f) } ?: 1f
+                resolved.url
+            }
+
+            ensureActive()
+            val after = _state.value
+            if (after.currentTrack?.id != anchorId || after.isVideoMode || musicRoom != null) return@launch
+            val (_, stillNext) = nextQueuedIndexAndTrack(after) ?: return@launch
+            if (stillNext.id != nextTrack.id) return@launch
+            val mc = controller?.takeIf { it.isConnected } ?: return@launch
+            if (mc.currentMediaItem?.mediaId != anchorId) return@launch
+            if (mc.currentMediaItemIndex > 0) {
+                mc.removeMediaItems(0, mc.currentMediaItemIndex)
+            }
+
+            val nextItem = buildMediaItem(nextTrack, uri)
+            if (mc.mediaItemCount > 1) mc.removeMediaItems(1, mc.mediaItemCount)
+            mc.addMediaItem(nextItem)
+            preloadedTrackId = nextTrack.id
+            preloadedLoudnessGain = nextGain
+        }
+    }
+
+    private fun handleAutoTransition(targetTrackId: String) {
+        val st = _state.value
+        val matchIdx = st.queue.indexOfFirst { it.id == targetTrackId }
+        val nextTrack = st.queue.getOrNull(matchIdx) ?: return
+        val mc = controller?.takeIf { it.isConnected } ?: return
+        if (musicRoom?.isHost == false) return
+
+        // Trim the finished track so the active track stays at index 0.
+        if (mc.currentMediaItemIndex > 0) {
+            mc.removeMediaItems(0, mc.currentMediaItemIndex)
+        }
+        losslessUpgradeJob?.cancel()
+        preloadNextJob?.cancel()
+        loudnessGain = preloadedLoudnessGain
+        preloadedTrackId = null
+        preloadedLoudnessGain = 1f
+        tracker = PlaybackTracker()
+        autoRetriedTrackId = null
+        mc.volume = if (normalizeLoudness) loudnessGain else 1f
+
+        _state.value = st.loadingTrack(
+            st.queue, matchIdx, 0L, true, false, false, st.isMiniPlayerDocked,
+            videoQualityHeight = st.videoQualityHeight,
+        ).copy(
+            isLoading = false,
+            isBuffering = false,
+            isPlaying = mc.isPlaying,
+            isUpgradingQuality = false,
+            activeQualitySource = null,
+        )
+
+        val artUri = ArtworkUrl.highRes(nextTrack.artworkUrl, nextTrack.id, 1080)
+            .takeIf { it.isNotBlank() }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        if (!nextTrack.isLocal) tryUpgradeToExternalLossless(nextTrack, artUri)
+        recordStartedTrack(nextTrack, fromYouTube = false, seekMs = 0L)
+        loadExtras(nextTrack, false)
+        maybePrefetchUpNext(st.queue, matchIdx)
+        preloadNextInExoPlayer()
+    }
+
+    private fun tryUpgradeToExternalLossless(track: MooziacTrack, artUri: Uri?) {
+        if (!app.mooziac.core.stream.ExternalAudioProvider.hasAvailableAddon(context)) return
+        if (app.mooziac.core.stream.ExternalAudioProvider.isWifiOnly(context) &&
+            !app.mooziac.core.stream.ExternalAudioProvider.isOnUnmeteredNetwork(context)
+        ) return
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = scope.launch {
+            _state.value = _state.value.copy(isUpgradingQuality = true)
+            val result = try {
+                app.mooziac.core.stream.ExternalAudioProvider.resolve(
+                    context = context,
+                    httpClient = (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.httpClient
+                        ?: okhttp3.OkHttpClient(),
+                    videoId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    durationSec = track.durationSec,
+                )
+            } finally {
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.value = _state.value.copy(isUpgradingQuality = false)
+                }
+            } ?: return@launch
+
+            ensureActive()
+            if (_state.value.currentTrack?.id != track.id || _state.value.isVideoMode) return@launch
+            val mc = controller?.takeIf { it.isConnected } ?: return@launch
+
+            streamResolver.registerExternalHeaders(result.url, result.headers)
+            val badge = result.badgeLabel()
+            val extras = Bundle().apply {
+                putString("external_lossless_badge", badge)
+            }
+            val upgradedItem = MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(result.url)
+                .setMimeType(result.mimeType)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setExtras(extras)
+                        .apply { artUri?.let { setArtworkUri(it) } }
+                        .build(),
+                )
+                .build()
+
+            val pos = mc.currentPosition.coerceAtLeast(0L)
+            val keepPlaying = mc.playWhenReady
+            clearPreloadedNext(mc)
+            loudnessGain = 1f
+            mc.setMediaItem(upgradedItem, pos)
+            mc.playWhenReady = keepPlaying
+            mc.prepare()
+            preloadNextInExoPlayer()
+
+            (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = badge
+            _state.value = _state.value.copy(
+                isUpgradingQuality = false,
+                activeQualitySource = result.addonName.ifBlank { "External Addon" },
+            )
+            android.widget.Toast.makeText(
+                context,
+                "Upgraded to ${result.codecShort}${result.bitDepth?.let { " · ${it}-bit" } ?: ""}${if (result.addonName.isNotBlank()) " · ${result.addonName}" else ""}",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    fun reloadCurrentLyrics() {
+        val track = _state.value.currentTrack ?: return
+        if (_state.value.isYouTubePlayback) return
+        _state.value = _state.value.copy(isLyricsLoading = true)
+        scope.launch {
+            val lyrics = lyricsEngine.fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSec)
+            if (_state.value.currentTrack?.id == track.id) {
+                _state.value = _state.value.copy(lyrics = lyrics, isLyricsLoading = false)
             }
         }
     }
@@ -1043,7 +1367,42 @@ class MooziacPlayerCoordinator(
         val mc = controller
         if (state.error != null || mc?.isConnected != true || mc.currentMediaItem?.mediaId != state.currentTrack.id) {
             retryCurrent()
-        } else if (mc.playWhenReady) mc.pause() else mc.play()
+        } else if (mc.playWhenReady) {
+            fadeVolumeAndPause(mc)
+        } else {
+            resumeWithFadeIn(mc)
+        }
+    }
+
+    private fun fadeVolumeAndPause(mc: MediaController) {
+        volumeFadeJob?.cancel()
+        val startVol = mc.volume.coerceIn(0f, 1f)
+        volumeFadeJob = scope.launch {
+            val steps = 7
+            for (i in 1..steps) {
+                val t = 1f - (i / steps.toFloat())
+                mc.volume = startVol * t * t
+                delay(16L)
+            }
+            mc.pause()
+            mc.volume = if (normalizeLoudness) loudnessGain else 1f
+        }
+    }
+
+    private fun resumeWithFadeIn(mc: MediaController) {
+        volumeFadeJob?.cancel()
+        val targetVol = if (normalizeLoudness) loudnessGain else 1f
+        mc.volume = 0f
+        mc.play()
+        volumeFadeJob = scope.launch {
+            val steps = 7
+            for (i in 1..steps) {
+                val t = i / steps.toFloat()
+                mc.volume = targetVol * kotlin.math.sin(t * (kotlin.math.PI.toFloat() / 2f))
+                delay(16L)
+            }
+            mc.volume = targetVol
+        }
     }
 
     fun seekTo(ms: Long) {
@@ -1120,6 +1479,7 @@ class MooziacPlayerCoordinator(
         val merged = st.queue + fresh
         originalQueue = originalQueue + fresh
         _state.value = st.copy(queue = merged)
+        if (preloadedTrackId == null) preloadNextInExoPlayer()
     }
 
     private fun fetchAutoplayAndAdvance() {
@@ -1301,6 +1661,12 @@ class MooziacPlayerCoordinator(
         }
         controller?.repeatMode = if (next == MooziacRepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         _state.value = _state.value.copy(repeatMode = next)
+        if (next == MooziacRepeatMode.ONE) {
+            clearPreloadedNext()
+        } else if (nextQueuedIndexAndTrack()?.second?.id != preloadedTrackId) {
+            clearPreloadedNext()
+            preloadNextInExoPlayer()
+        }
     }
 
     fun toggleShuffle() {
@@ -1321,6 +1687,8 @@ class MooziacPlayerCoordinator(
             val idx = restored.indexOfFirst { it.id == cur.id }.let { if (it >= 0) it else 0 }
             _state.value = _state.value.copy(isShuffleEnabled = false, queue = restored, queueIndex = idx)
         }
+        clearPreloadedNext()
+        preloadNextInExoPlayer()
     }
 
     fun toggleAutoplay() {

@@ -49,8 +49,8 @@ class InnerTube {
     private var httpClient = createClient()
 
     var locale = YouTubeLocale(
-        gl = Locale.getDefault().country,
-        hl = Locale.getDefault().toLanguageTag()
+        gl = Locale.getDefault().country.ifBlank { "US" },
+        hl = Locale.getDefault().toLanguageTag().ifBlank { "en" }
     )
     var visitorData: String? = null
     var dataSyncId: String? = null

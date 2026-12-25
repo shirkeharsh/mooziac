@@ -204,33 +204,40 @@ internal fun AudioOutputIconButton(
 
 @Composable
 private fun EarbudsPairIcon(tint: Color, modifier: Modifier = Modifier) {
+    // Crisp Apple AirPods-style dual earbud silhouette (inward-facing acoustic heads + tapered stems)
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stemW = w * 0.13f
-        // Left earbud (rounded head facing right + angled/vertical stem)
-        drawOval(
-            color = tint,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.14f),
-            size = androidx.compose.ui.geometry.Size(w * 0.34f, h * 0.32f),
-        )
-        drawRoundRect(
-            color = tint,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.16f, h * 0.38f),
-            size = androidx.compose.ui.geometry.Size(stemW, h * 0.48f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(stemW / 2f, stemW / 2f),
-        )
-        // Right earbud (mirrored)
-        drawOval(
-            color = tint,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.58f, h * 0.14f),
-            size = androidx.compose.ui.geometry.Size(w * 0.34f, h * 0.32f),
-        )
-        drawRoundRect(
-            color = tint,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.71f, h * 0.38f),
-            size = androidx.compose.ui.geometry.Size(stemW, h * 0.48f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(stemW / 2f, stemW / 2f),
-        )
+
+        fun drawPod(mirror: Boolean) {
+            fun px(x: Float) = if (mirror) w * (1f - x) else w * x
+            val head = androidx.compose.ui.graphics.Path().apply {
+                // Rounded AirPods head tilted subtly inward, flowing cleanly into the stem
+                moveTo(px(0.32f), h * 0.14f)
+                cubicTo(px(0.45f), h * 0.14f, px(0.48f), h * 0.25f, px(0.45f), h * 0.36f)
+                cubicTo(px(0.42f), h * 0.45f, px(0.33f), h * 0.48f, px(0.24f), h * 0.45f)
+                // Inner curve descending into sleek rounded stem
+                lineTo(px(0.20f), h * 0.80f)
+                cubicTo(px(0.19f), h * 0.86f, px(0.15f), h * 0.88f, px(0.12f), h * 0.87f)
+                cubicTo(px(0.085f), h * 0.86f, px(0.075f), h * 0.82f, px(0.085f), h * 0.77f)
+                lineTo(px(0.12f), h * 0.40f)
+                cubicTo(px(0.09f), h * 0.30f, px(0.12f), h * 0.14f, px(0.32f), h * 0.14f)
+                close()
+            }
+            drawPath(path = head, color = tint)
+
+            // Subtle dark acoustic grille accent inside the earbud head (uses low-alpha blend cutout feel)
+            drawOval(
+                color = Color.Black.copy(alpha = 0.28f),
+                topLeft = androidx.compose.ui.geometry.Offset(
+                    x = if (mirror) w * (1f - 0.39f) else w * 0.30f,
+                    y = h * 0.24f,
+                ),
+                size = androidx.compose.ui.geometry.Size(w * 0.09f, h * 0.13f),
+            )
+        }
+
+        drawPod(mirror = false)
+        drawPod(mirror = true)
     }
 }

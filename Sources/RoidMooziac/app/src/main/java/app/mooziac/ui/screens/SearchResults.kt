@@ -69,3 +69,34 @@ internal fun addVideoShelf(sections: List<SearchSection>, videos: List<SongItem>
         add(if (afterSongs > 0) afterSongs else minOf(1, size), SearchSection(SearchCategory.VIDEOS, results))
     }
 }
+
+private val MATCH_BRACKETS = Regex("""\s*[\(\[][^)\]]*[\)\]]""")
+private val MATCH_NOISE = Regex("""(?i)\b(official\s*(music\s*)?video|official\s*audio|lyric(s)?\s*video|hd|4k|full\s*song|video|audio)\b""")
+
+private fun normalizedMatchTitle(raw: String): String =
+    raw.replace(MATCH_BRACKETS, " ")
+        .replace(MATCH_NOISE, " ")
+        .lowercase()
+        .filter { it.isLetterOrDigit() || it == ' ' }
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+/** Matches a song row to its corresponding music video in [videos] so Search shows one unified row. */
+internal fun matchVideoForSong(song: SongItem, videos: List<SongItem>): SongItem? {
+    val songTitle = normalizedMatchTitle(song.title)
+    if (songTitle.isBlank()) return null
+    val songArtist = song.artists.firstOrNull()?.name?.lowercase()?.trim().orEmpty()
+    val songDur = song.duration ?: 0
+    return videos.firstOrNull { vid ->
+        if (vid.id == song.id) return@firstOrNull true
+        val vidTitle = normalizedMatchTitle(vid.title)
+        if (vidTitle.isBlank()) return@firstOrNull false
+        val titleMatches = vidTitle == songTitle || vidTitle.contains(songTitle) || songTitle.contains(vidTitle)
+        if (!titleMatches) return@firstOrNull false
+        val vidArtist = vid.artists.firstOrNull()?.name?.lowercase()?.trim().orEmpty()
+        val artistMatches = songArtist.isNotBlank() && vidArtist.isNotBlank() &&
+            (vidArtist.contains(songArtist) || songArtist.contains(vidArtist))
+        val durMatches = songDur > 0 && (vid.duration ?: 0) > 0 && kotlin.math.abs((vid.duration ?: 0) - songDur) <= 10
+        artistMatches || durMatches
+    }
+}

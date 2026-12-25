@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.shape.CircleShape
@@ -50,9 +52,14 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.AlertDialog
@@ -61,6 +68,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,6 +82,7 @@ import app.mooziac.ui.theme.mooziacSwitchColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Wifi
@@ -92,6 +102,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -143,6 +155,7 @@ import app.mooziac.core.download.DownloadFormat
 import app.mooziac.core.download.DownloadUsage
 import app.mooziac.core.download.downloadUsage
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(
     initialPage: SettingsPage? = null,
@@ -212,10 +225,10 @@ internal fun SettingsScreen(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = tokens.textPrimary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back), tint = tokens.textPrimary)
                     }
                     Text(
-                        section?.title ?: "Settings", modifier = Modifier.weight(1f),
+                        section?.let { stringResource(it.titleRes) } ?: stringResource(R.string.nav_settings), modifier = Modifier.weight(1f),
                         color = tokens.textPrimary, fontFamily = AppDisplayFontFamily,
                         fontSize = if (section == null) 26.sp else 21.sp, fontWeight = FontWeight.Bold,
                     )
@@ -252,7 +265,7 @@ internal fun SettingsScreen(
                         ) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "Search settings",
+                                    text = stringResource(R.string.search_settings_hint),
                                     color = tokens.textTertiary,
                                     fontSize = 14.sp,
                                     maxLines = 1,
@@ -278,7 +291,7 @@ internal fun SettingsScreen(
                         if (query.isNotEmpty()) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = stringResource(R.string.clear_search),
                                 tint = tokens.textSecondary,
                                 modifier = Modifier
                                     .size(18.dp)
@@ -297,7 +310,7 @@ internal fun SettingsScreen(
             }
             if (section == null && query.isBlank()) item { SettingsFooter() }
             if (section == SettingsPage.ACCOUNT) item {
-                SettingsSection(title = "Account") {
+                SettingsSection(title = stringResource(R.string.sec_account)) {
                     if (isGoogleSignedIn && !sync.accountAvatarUrl.isNullOrBlank()) {
                         Row(
                             modifier = Modifier
@@ -325,12 +338,12 @@ internal fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "Signed in",
+                                    text = stringResource(R.string.signed_in),
                                     color = tokens.textSecondary,
                                     fontSize = 12.5.sp,
                                 )
                             }
-                            SettingsTextAction("Sign Out", SettingsDestructive) {
+                            SettingsTextAction(stringResource(R.string.sign_out), SettingsDestructive) {
                                 graph.changeAccount(null)
                                 CookieManager.getInstance().removeAllCookies(null)
                             }
@@ -339,12 +352,12 @@ internal fun SettingsScreen(
                         SettingsRow(
                             icon = Icons.Rounded.AccountCircle,
                             title = "Google / YouTube Music",
-                            subtitle = if (isGoogleSignedIn) (sync.accountName?.takeIf { it.isNotBlank() } ?: "Signed in") else if (sync.auto) "Sign in to sync your library and recent history" else "Plays without login",
+                            subtitle = if (isGoogleSignedIn) (sync.accountName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.signed_in)) else if (sync.auto) "Sign in to sync your library and recent history" else "Plays without login",
                             trailing = {
                                 if (!isGoogleSignedIn) {
-                                    SettingsTextAction("Sign In", tokens.accent) { showGoogleSignIn = true }
+                                    SettingsTextAction(stringResource(R.string.sign_in), tokens.accent) { showGoogleSignIn = true }
                                 } else {
-                                    SettingsTextAction("Sign Out", SettingsDestructive) {
+                                    SettingsTextAction(stringResource(R.string.sign_out), SettingsDestructive) {
                                         graph.changeAccount(null)
                                         CookieManager.getInstance().removeAllCookies(null)
                                     }
@@ -357,16 +370,16 @@ internal fun SettingsScreen(
 
             if (section == SettingsPage.PRIVACY) item {
                 val tabLabel = when (playbackPrefs.defaultLaunchTab) {
-                    "LAST" -> "Last opened"
-                    "HOME" -> "Home"
-                    "SEARCH" -> "Search"
-                    "LIBRARY" -> "Library"
-                    else -> "For You"
+                    "LAST" -> stringResource(R.string.row_last_opened)
+                    "HOME" -> stringResource(R.string.nav_home)
+                    "SEARCH" -> stringResource(R.string.nav_search)
+                    "LIBRARY" -> stringResource(R.string.nav_library)
+                    else -> stringResource(R.string.nav_for_you)
                 }
-                SettingsSection(title = "Library & Privacy") {
+                SettingsSection(title = stringResource(R.string.settings_page_privacy)) {
                     SettingsRow(
                         icon = Icons.Rounded.PlayCircle,
-                        title = "Default Launch Tab",
+                        title = stringResource(R.string.row_default_launch_tab),
                         subtitle = tabLabel,
                         onClick = { showLaunchTabPicker = true },
                         trailing = { SettingsChevron() },
@@ -374,7 +387,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Visibility,
-                        title = "Private Session",
+                        title = stringResource(R.string.row_private_session),
                         subtitle = "Pause watch history and scrobbling",
                         trailing = {
                             Switch(
@@ -387,7 +400,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Tune,
-                        title = "Explicit Content Filter",
+                        title = stringResource(R.string.row_explicit_filter),
                         subtitle = "Skip tracks marked explicit",
                         trailing = {
                             Switch(
@@ -401,20 +414,20 @@ internal fun SettingsScreen(
             }
 
             if (section == SettingsPage.ACCOUNT && isGoogleSignedIn) item {
-                SettingsSection(title = "YouTube Sync") {
+                SettingsSection(title = stringResource(R.string.sec_youtube_sync)) {
                     SettingsRow(
-                        icon = Icons.Rounded.Update, title = "Auto-sync",
+                        icon = Icons.Rounded.Update, title = stringResource(R.string.row_auto_sync),
                         subtitle = if (lowPower && sync.auto) "Paused in Low Power Mode"
                             else "Import account data every 6 hours. Local playlists stay private.",
                     ) {
                         Switch(checked = sync.auto, onCheckedChange = { graph.accountSync.configure(auto = it) }, colors = switchColors)
                     }
                     SettingsDivider()
-                    SettingsRow(icon = Icons.Rounded.Wifi, title = "Wi-Fi only") {
+                    SettingsRow(icon = Icons.Rounded.Wifi, title = stringResource(R.string.row_wifi_only)) {
                         Switch(checked = sync.wifi, onCheckedChange = { graph.accountSync.configure(wifi = it) }, colors = switchColors)
                     }
                     SettingsDivider()
-                    SettingsRow(icon = Icons.Rounded.Tune, title = "What to sync",
+                    SettingsRow(icon = Icons.Rounded.Tune, title = stringResource(R.string.row_what_to_sync),
                         onClick = { showGroups = !showGroups }) {
                         SettingsValueChevron(sync.groups.size.toString())
                     }
@@ -433,11 +446,11 @@ internal fun SettingsScreen(
                         else "Last synced " + java.text.DateFormat.getDateTimeInstance(
                             java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
                         ).format(java.util.Date(sync.lastSuccess))
-                    SettingsRow(icon = Icons.Rounded.SystemUpdate, title = "Sync status",
+                    SettingsRow(icon = Icons.Rounded.SystemUpdate, title = stringResource(R.string.row_sync_status),
                         subtitle = if (sync.groups.isEmpty()) "Select a category" else listOf(sync.message, last)
                             .filter { it.isNotBlank() }.joinToString(" · ")) {
                         if (!sync.running && !sync.queued && sync.groups.isNotEmpty()) {
-                            SettingsTextAction("Sync now", tokens.accent) { graph.accountSync.syncNow() }
+                            SettingsTextAction(stringResource(R.string.sync_now), tokens.accent) { graph.accountSync.syncNow() }
                         }
                     }
                 }
@@ -448,20 +461,20 @@ internal fun SettingsScreen(
                 val mediaOptions by graph.media.options.collectAsState()
                 val pm = context.getSystemService(android.os.PowerManager::class.java)
                 val unrestricted = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-                SettingsSection(title = "Performance") {
-                    SettingsRow(icon = Icons.Rounded.BatterySaver, title = "Low Power Mode",
+                SettingsSection(title = stringResource(R.string.sec_performance)) {
+                    SettingsRow(icon = Icons.Rounded.BatterySaver, title = stringResource(R.string.row_low_power),
                         subtitle = "Reduces motion and polling, pauses previews and auto-sync") {
                         Switch(checked = lowPower, onCheckedChange = graph.accountSync::setLowPower, colors = switchColors)
                     }
                     SettingsDivider()
-                    SettingsRow(icon = Icons.Rounded.BatterySaver, title = "Data Saver",
+                    SettingsRow(icon = Icons.Rounded.BatterySaver, title = stringResource(R.string.row_data_saver),
                         subtitle = "Reduces audio and Home video data use") {
                         Switch(checked = mediaOptions.dataSaver, onCheckedChange = { graph.media.update { copy(dataSaver = it) } }, colors = switchColors)
                     }
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.BatterySaver,
-                        title = "Battery Optimization",
+                        title = stringResource(R.string.row_battery_opt),
                         subtitle = if (unrestricted) "Unrestricted (recommended for locked playback)" else "Tap to allow unrestricted background use",
                         onClick = {
                             val pkgUri = android.net.Uri.parse("package:${context.packageName}")
@@ -488,7 +501,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Visibility,
-                        title = "Keep Screen On",
+                        title = stringResource(R.string.row_keep_screen_on),
                         subtitle = "Prevent screen sleep while Now Playing is open",
                         trailing = {
                             Switch(
@@ -504,10 +517,10 @@ internal fun SettingsScreen(
             if (section == SettingsPage.APPEARANCE) item {
                 val playerState by graph.player.displayState.collectAsState()
                 val headerMedia by graph.media.options.collectAsState()
-                SettingsSection(title = "Theme & Display") {
+                SettingsSection(title = stringResource(R.string.sec_theme_display)) {
                     SettingsRow(
                         icon = Icons.Rounded.Palette,
-                        title = "App Theme",
+                        title = stringResource(R.string.row_app_theme),
                         subtitle = theme.themeMode.title,
                         onClick = { showAppThemePicker = true },
                         trailing = {
@@ -524,16 +537,16 @@ internal fun SettingsScreen(
                             }
                         },
                     )
-                    SettingsRow(Icons.Rounded.TextFields, "App Font", theme.appFont.title,
+                    SettingsRow(Icons.Rounded.TextFields, stringResource(R.string.row_app_font), theme.appFont.title,
                         onClick = { showFontPicker = true }, trailing = { SettingsChevron() })
-                    SettingsRow(Icons.Rounded.Videocam, "Show YouTube icon", "Show the YouTube mode shortcut on For You") {
+                    SettingsRow(Icons.Rounded.Videocam, stringResource(R.string.row_show_youtube_icon), "Show the YouTube mode shortcut on For You") {
                         Switch(headerMedia.showHeaderYouTube, { graph.media.update { copy(showHeaderYouTube = it) } }, colors = switchColors)
                     }
                 }
-                SettingsSection(title = "Now Playing") {
+                SettingsSection(title = stringResource(R.string.sec_now_playing)) {
                     SettingsRow(
                         icon = Icons.Rounded.Brush,
-                        title = "Player Themes",
+                        title = stringResource(R.string.row_player_themes),
                         subtitle = theme.nowPlayingTheme.title,
                         onClick = { showThemePicker = true },
                         trailing = {
@@ -560,7 +573,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Tune,
-                        title = "Progress Bar Style",
+                        title = stringResource(R.string.row_progress_bar_style),
                         subtitle = theme.progressStyle.title,
                         onClick = { progressPicker = ProgressPicker.STYLE },
                         trailing = { SettingsChevron() },
@@ -568,7 +581,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Visibility,
-                        title = "Progress Bar Visibility",
+                        title = stringResource(R.string.row_progress_bar_visibility),
                         subtitle = theme.progressVisibility.title,
                         onClick = { progressPicker = ProgressPicker.VISIBILITY },
                         trailing = { SettingsChevron() },
@@ -576,16 +589,130 @@ internal fun SettingsScreen(
                 }
             }
 
+            if (section == SettingsPage.LANGUAGE) item {
+                val systemDefaultLabel = stringResource(R.string.system_default)
+                val appLocales = remember(systemDefaultLabel) {
+                    listOf(
+                        "" to systemDefaultLabel,
+                        "en" to "English",
+                        "hi" to "हिन्दी (Hindi)",
+                        "es" to "Español",
+                        "pt" to "Português",
+                        "fr" to "Français",
+                        "de" to "Deutsch",
+                        "ja" to "日本語",
+                        "ko" to "한국어",
+                        "ar" to "العربية",
+                        "zh-CN" to "中文 (简体)",
+                        "ru" to "Русский",
+                        "id" to "Bahasa Indonesia",
+                    )
+                }
+                val localePrefs = remember { context.getSharedPreferences("app_locale", android.content.Context.MODE_PRIVATE) }
+                var selectedLocale by remember { mutableStateOf(localePrefs.getString("locale_tag", "").orEmpty()) }
+
+                LaunchedEffect(Unit) { app.mooziac.core.lyrics.LyricsSettings.load(context) }
+                var preferWordSync by remember { mutableStateOf(app.mooziac.core.lyrics.LyricsSettings.preferWordSync) }
+                var disabledLyrics by remember { mutableStateOf(app.mooziac.core.lyrics.LyricsSettings.disabledProviders) }
+                var lyricsLang by remember { mutableStateOf(app.mooziac.core.lyrics.LyricsSettings.lyricsLanguage) }
+
+                SettingsSection(title = stringResource(R.string.language)) {
+                    ChoiceRow(
+                        title = stringResource(R.string.app_language),
+                        icon = Icons.Rounded.TextFields,
+                        value = appLocales.firstOrNull { it.first == selectedLocale } ?: appLocales.first(),
+                        choices = appLocales,
+                        label = { it.second },
+                    ) { (tag, _) ->
+                        selectedLocale = tag
+                        localePrefs.edit().putString("locale_tag", tag).apply()
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            val lm = context.getSystemService(android.app.LocaleManager::class.java)
+                            lm?.applicationLocales = if (tag.isBlank()) {
+                                android.os.LocaleList.getEmptyLocaleList()
+                            } else {
+                                android.os.LocaleList.forLanguageTags(tag)
+                            }
+                        } else {
+                            (context as? android.app.Activity)?.recreate()
+                        }
+                    }
+                    SettingsDivider()
+                    val origLabel = stringResource(R.string.lyrics_original)
+                    val lyricLangChoices = remember(origLabel) {
+                        app.mooziac.core.lyrics.LyricsSettings.LYRICS_LANGUAGES.map { (tag, label) ->
+                            if (tag.isBlank()) tag to origLabel else tag to label
+                        }
+                    }
+                    ChoiceRow(
+                        title = stringResource(R.string.lyrics_language),
+                        icon = Icons.Rounded.Lyrics,
+                        value = lyricLangChoices.firstOrNull { it.first == lyricsLang } ?: lyricLangChoices.first(),
+                        choices = lyricLangChoices,
+                        label = { it.second },
+                    ) { (tag, _) ->
+                        lyricsLang = tag
+                        app.mooziac.core.lyrics.LyricsSettings.setLyricsLanguage(context, tag)
+                        graph.player.reloadCurrentLyrics()
+                    }
+                }
+
+                SettingsSection(stringResource(R.string.lyrics_section)) {
+                    SettingsRow(
+                        icon = Icons.Rounded.Lyrics,
+                        title = stringResource(R.string.prefer_word_sync),
+                        subtitle = stringResource(R.string.prefer_word_sync_sub),
+                    ) {
+                        Switch(
+                            checked = preferWordSync,
+                            onCheckedChange = {
+                                preferWordSync = it
+                                app.mooziac.core.lyrics.LyricsSettings.setPreferWordSync(context, it)
+                            },
+                            colors = switchColors,
+                        )
+                    }
+                    app.mooziac.core.lyrics.LyricsSettings.ALL_PROVIDERS.forEach { provider ->
+                        SettingsDivider()
+                        val isOn = provider !in disabledLyrics
+                        SettingsRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = provider,
+                            subtitle = when (provider) {
+                                "BetterLyrics" -> "TTML word-by-word synced lyrics"
+                                "LyricsPlus" -> "Multi-source synced lyrics"
+                                "SimpMusic" -> "Community synced lyrics"
+                                "LRCLIB" -> "Open synced lyrics database"
+                                "KuGou" -> "Asian & global word/line synced lyrics"
+                                "NetEase" -> "NetEase Cloud Music LRC fallback"
+                                "YouTube" -> "Official YouTube transcript fallback"
+                                "lyrics.ovh" -> "Plain text final fallback"
+                                else -> null
+                            },
+                        ) {
+                            Switch(
+                                checked = isOn,
+                                onCheckedChange = { on ->
+                                    app.mooziac.core.lyrics.LyricsSettings.setProviderEnabled(context, provider, on)
+                                    disabledLyrics = app.mooziac.core.lyrics.LyricsSettings.disabledProviders
+                                },
+                                colors = switchColors,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (section == SettingsPage.AUDIO) item {
                 StreamingSettings(graph)
-                SettingsSection(title = "Playback") {
-                    SettingsRow(Icons.Rounded.GraphicEq, "Equalizer",
+                SettingsSection(title = stringResource(R.string.sec_playback)) {
+                    SettingsRow(Icons.Rounded.GraphicEq, stringResource(R.string.equalizer),
                         subtitle = "10-Band & System",
                         onClick = { showEqualizer = true }) { SettingsChevron() }
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.FastForward,
-                        title = "SponsorBlock",
+                        title = stringResource(R.string.row_sponsorblock),
                         subtitle = "Auto-skip sponsors & non-music parts",
                         trailing = {
                             Switch(
@@ -598,7 +725,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.GraphicEq,
-                        title = "Skip Silence",
+                        title = stringResource(R.string.row_skip_silence),
                         trailing = {
                             Switch(
                                 checked = playbackPrefs.skipSilence,
@@ -610,15 +737,15 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Tune,
-                        title = "Crossfade",
-                        subtitle = if (playbackPrefs.crossfadeSec == 0) "Off" else "${playbackPrefs.crossfadeSec}s smooth transition",
+                        title = stringResource(R.string.row_crossfade),
+                        subtitle = if (playbackPrefs.crossfadeSec == 0) stringResource(R.string.off) else "${playbackPrefs.crossfadeSec}s smooth transition",
                         onClick = { showCrossfadePicker = true },
                         trailing = { SettingsChevron() },
                     )
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.PlayCircle,
-                        title = "Autoplay Similar Songs",
+                        title = stringResource(R.string.row_autoplay_similar),
                         subtitle = "Continue with radio when queue finishes",
                         trailing = {
                             Switch(
@@ -631,7 +758,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.MusicNote,
-                        title = "Gapless Playback",
+                        title = stringResource(R.string.row_gapless),
                         subtitle = "Eliminate silence between consecutive tracks",
                         trailing = {
                             Switch(
@@ -644,7 +771,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.GraphicEq,
-                        title = "Volume Normalization",
+                        title = stringResource(R.string.row_volume_norm),
                         subtitle = "Balance loudness across tracks",
                         trailing = {
                             Switch(
@@ -662,7 +789,7 @@ internal fun SettingsScreen(
                     }
                     SettingsRow(
                         icon = Icons.Rounded.DeleteOutline,
-                        title = "Clear App Cache",
+                        title = stringResource(R.string.row_clear_cache),
                         subtitle = "${cacheBytes / (1024L * 1024L)} MB used",
                         onClick = {
                             context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -674,7 +801,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Headphones,
-                        title = "Background Playback",
+                        title = stringResource(R.string.row_bg_playback),
                         trailing = {
                             Switch(
                                 checked = playbackPrefs.backgroundPlaybackEnabled,
@@ -687,12 +814,12 @@ internal fun SettingsScreen(
             }
 
             if (section == SettingsPage.CONTROLS) item {
-                SettingsSection(title = "Controls & Touch") {
+                SettingsSection(title = stringResource(R.string.sec_controls_touch)) {
                     MooziTouchSettingsRow()
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Headphones,
-                        title = "Pause on Disconnect",
+                        title = stringResource(R.string.row_pause_disconnect),
                         subtitle = "Pause playback when headphones unplug or disconnect",
                         trailing = {
                             Switch(
@@ -705,7 +832,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Headphones,
-                        title = "Resume on Bluetooth",
+                        title = stringResource(R.string.row_resume_bt),
                         subtitle = "Auto-resume when headphones or Bluetooth audio connect",
                         trailing = {
                             Switch(
@@ -718,7 +845,7 @@ internal fun SettingsScreen(
                     SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.LibraryMusic,
-                        title = "Offline Mode",
+                        title = stringResource(R.string.row_offline_mode),
                         subtitle = "Play only downloaded & cached tracks",
                         trailing = {
                             Switch(
@@ -731,11 +858,347 @@ internal fun SettingsScreen(
                 }
             }
 
+            if (section == SettingsPage.CONTROLS) item {
+                SettingsSection(stringResource(R.string.remote_control)) {
+                    val connectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
+                    val discovered by app.mooziac.core.connect.MooziacConnectClient.discovered.collectAsState()
+                    var showConnectDialog by remember { mutableStateOf(false) }
+
+                    SettingsRow(
+                        icon = Icons.Rounded.Headphones,
+                        title = stringResource(R.string.control_mac_windows),
+                        subtitle = if (connectState.connected) {
+                            "Connected · ${connectState.deviceName} (${connectState.os})"
+                        } else if (discovered.isNotEmpty()) {
+                            "${discovered.size} desktop(s) nearby on Wi-Fi"
+                        } else {
+                            stringResource(R.string.pair_desktop_hint)
+                        },
+                        onClick = { showConnectDialog = true },
+                    ) { SettingsChevron() }
+
+                    if (showConnectDialog) {
+                        LaunchedEffect(Unit) { app.mooziac.core.connect.MooziacConnectClient.startDiscovery() }
+                        DisposableEffect(Unit) {
+                            onDispose { app.mooziac.core.connect.MooziacConnectClient.stopDiscovery() }
+                        }
+                        val (savedHost, savedPort) = remember { app.mooziac.core.connect.MooziacConnectClient.lastHost(context) }
+                        var hostInput by remember { mutableStateOf(savedHost) }
+                        var pinInput by remember { mutableStateOf("") }
+                        var dragSeekMs by remember { mutableStateOf<Float?>(null) }
+                        val playerSt by graph.player.displayState.collectAsState()
+                        val haptics = rememberMooziacHaptics()
+
+                        ModalBottomSheet(
+                            onDismissRequest = { showConnectDialog = false },
+                            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                            containerColor = tokens.dialogSurface,
+                            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 22.dp)
+                                    .padding(bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (connectState.connected) {
+                                    // Live connection badge
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF35C87A).copy(alpha = 0.14f))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF35C87A)),
+                                        )
+                                        Text(
+                                            text = "${connectState.deviceName} · ${connectState.os}",
+                                            color = tokens.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    // Desktop Now Playing artwork
+                                    Box(
+                                        modifier = Modifier
+                                            .size(164.dp)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(tokens.glassStrongFill),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (connectState.artworkUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = connectState.artworkUrl,
+                                                contentDescription = connectState.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = tokens.textSecondary,
+                                                modifier = Modifier.size(56.dp),
+                                            )
+                                        }
+                                    }
+
+                                    // Track info
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = connectState.title.ifBlank { "Nothing playing" },
+                                            color = tokens.textPrimary,
+                                            fontFamily = AppDisplayFontFamily,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = connectState.artist.ifBlank { "Desktop ready for playback" },
+                                            color = tokens.textSecondary,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+
+                                    // Seek slider + timestamps
+                                    val duration = connectState.durationMs.coerceAtLeast(1L)
+                                    val shownMs = (dragSeekMs?.toLong() ?: connectState.positionMs).coerceIn(0L, duration)
+                                    fun fmt(ms: Long): String {
+                                        val total = (ms / 1000L).coerceAtLeast(0L)
+                                        return "%d:%02d".format(total / 60L, total % 60L)
+                                    }
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Slider(
+                                            value = shownMs.toFloat(),
+                                            onValueChange = { dragSeekMs = it },
+                                            onValueChangeFinished = {
+                                                dragSeekMs?.let { ms ->
+                                                    app.mooziac.core.connect.MooziacConnectClient.sendCommand(
+                                                        action = "seek",
+                                                        value = (ms / 1000.0),
+                                                    )
+                                                }
+                                                dragSeekMs = null
+                                            },
+                                            valueRange = 0f..duration.toFloat(),
+                                            enabled = connectState.durationMs > 0L,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = tokens.accent,
+                                                activeTrackColor = tokens.accent,
+                                                inactiveTrackColor = tokens.glassStrongFill,
+                                            ),
+                                        )
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(fmt(shownMs), color = tokens.textSecondary, fontSize = 11.5.sp)
+                                            Text(fmt(connectState.durationMs), color = tokens.textSecondary, fontSize = 11.5.sp)
+                                        }
+                                    }
+
+                                    // Tactile circular transport controls
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.glassFill)
+                                                .clickable {
+                                                    haptics.click()
+                                                    app.mooziac.core.connect.MooziacConnectClient.sendCommand("prev")
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.previous), tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(68.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.accent)
+                                                .clickable {
+                                                    haptics.confirm()
+                                                    app.mooziac.core.connect.MooziacConnectClient.sendCommand("toggle")
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (connectState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (connectState.isPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
+                                                tint = tokens.onAccent,
+                                                modifier = Modifier.size(34.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.glassFill)
+                                                .clickable {
+                                                    haptics.click()
+                                                    app.mooziac.core.connect.MooziacConnectClient.sendCommand("next")
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.SkipNext, stringResource(R.string.next), tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                                        }
+                                    }
+
+                                    // Hand-off current song button
+                                    playerSt.currentTrack?.takeIf { !it.isLocal }?.let { cur ->
+                                        Button(
+                                            onClick = {
+                                                haptics.confirm()
+                                                app.mooziac.core.connect.MooziacConnectClient.sendCommand(
+                                                    action = "play_video",
+                                                    videoId = cur.id,
+                                                    title = cur.title,
+                                                    artist = cur.artist,
+                                                )
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = tokens.glassFill,
+                                                contentColor = tokens.textPrimary,
+                                            ),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.PlayCircle, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Play “${cur.title}” on ${connectState.deviceName.ifBlank { "Desktop" }}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        TextButton(onClick = { app.mooziac.core.connect.MooziacConnectClient.disconnect() }) {
+                                            Text(stringResource(R.string.disconnect), color = SettingsDestructive, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        TextButton(onClick = { showConnectDialog = false }) {
+                                            Text(stringResource(R.string.close), color = tokens.textSecondary)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.remote_control),
+                                        color = tokens.textPrimary,
+                                        fontFamily = AppDisplayFontFamily,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (discovered.isNotEmpty()) {
+                                        Text(
+                                            text = "Nearby Desktops",
+                                            color = tokens.textSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        discovered.forEach { dev ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(tokens.glassFill)
+                                                    .clickable { hostInput = dev.host }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text("${dev.name} (${dev.os})", color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                Text(dev.host, color = tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = hostInput,
+                                        onValueChange = { hostInput = it },
+                                        singleLine = true,
+                                        label = { Text("Desktop IP (same Wi-Fi)") },
+                                        colors = fieldColors,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = pinInput,
+                                        onValueChange = { pinInput = it.filter(Char::isDigit).take(6) },
+                                        singleLine = true,
+                                        label = { Text("6-digit PIN from Desktop") },
+                                        colors = fieldColors,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    connectState.error?.let { err ->
+                                        Text(err, color = SettingsDestructive, fontSize = 12.5.sp, modifier = Modifier.fillMaxWidth())
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { showConnectDialog = false },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f).height(46.dp),
+                                        ) {
+                                            Text(stringResource(R.string.close), color = tokens.textSecondary)
+                                        }
+                                        Button(
+                                            enabled = hostInput.isNotBlank() && pinInput.length == 6,
+                                            onClick = {
+                                                app.mooziac.core.connect.MooziacConnectClient.connect(context, hostInput, savedPort, pinInput)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.onAccent),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f).height(46.dp),
+                                        ) {
+                                            Text(stringResource(R.string.pair), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+            }
+
             if (section == SettingsPage.SOCIAL) item {
-                SettingsSection(title = "Listen together") {
+                SettingsSection(title = stringResource(R.string.sec_listen_together)) {
                     SettingsRow(
                         icon = Icons.Rounded.Person,
-                        title = "Display Name",
+                        title = stringResource(R.string.row_display_name),
                         onClick = jam.editName,
                         trailing = { SettingsValueChevron(jam.displayName.ifBlank { "Set name" }) },
                     )
@@ -743,7 +1206,7 @@ internal fun SettingsScreen(
                     if (jamSnap.isConnected) {
                         SettingsRow(
                             icon = Icons.Rounded.Group,
-                            title = "Lounge ${jamSnap.code}",
+                            title = "${stringResource(R.string.nav_lounge)} ${jamSnap.code}",
                             subtitle = "${jamSnap.participants.size} listening",
                             trailing = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -755,7 +1218,7 @@ internal fun SettingsScreen(
                     } else {
                         SettingsRow(
                             icon = Icons.Rounded.Group,
-                            title = "Start a Lounge",
+                            title = stringResource(R.string.row_start_lounge),
                             subtitle = "Mac, Windows & Android",
                             onClick = jam.create,
                             trailing = { SettingsChevron() },
@@ -763,7 +1226,7 @@ internal fun SettingsScreen(
                         SettingsDivider()
                         SettingsRow(
                             icon = Icons.Rounded.Forum,
-                            title = "Join a Lounge",
+                            title = stringResource(R.string.row_join_lounge),
                             onClick = { showJamJoinDialog = true },
                             trailing = { SettingsChevron() },
                         )
@@ -772,7 +1235,7 @@ internal fun SettingsScreen(
             }
 
             if (section == SettingsPage.SOCIAL) item {
-                SettingsSection(title = "Scrobbling & Integrations") {
+                SettingsSection(title = stringResource(R.string.sec_scrobbling)) {
                     SettingsRow(
                         icon = Icons.Rounded.MusicNote,
                         title = "Last.fm",
@@ -898,21 +1361,21 @@ internal fun SettingsScreen(
                                     strokeWidth = 2.dp,
                                     color = tokens.accent,
                                 )
-                                is UpdateState.ReadyToInstall -> SettingsTextAction("Install", tokens.accent, graph.updater::showPromptIfAvailable)
-                                is UpdateState.Available -> SettingsTextAction("Update", tokens.accent, onUpdateAction)
-                                else -> SettingsTextAction("Check", tokens.accent, onUpdateAction)
+                                is UpdateState.ReadyToInstall -> SettingsTextAction(stringResource(R.string.install), tokens.accent, graph.updater::showPromptIfAvailable)
+                                is UpdateState.Available -> SettingsTextAction(stringResource(R.string.update), tokens.accent, onUpdateAction)
+                                else -> SettingsTextAction(stringResource(R.string.check), tokens.accent, onUpdateAction)
                             }
                         },
                     )
                 }
             }
             if (section == SettingsPage.UPDATES) item {
-                SettingsSection("About") {
-                    SettingsRow(Icons.Rounded.MusicNote, context.getString(app.mooziac.R.string.app_name),
+                SettingsSection(stringResource(R.string.about)) {
+                    SettingsRow(Icons.Rounded.MusicNote, stringResource(R.string.app_name),
                         "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") {}
                     if (!graph.updater.enabled) {
                         SettingsDivider()
-                        SettingsRow(Icons.Rounded.Update, "Updates disabled",
+                        SettingsRow(Icons.Rounded.Update, stringResource(R.string.row_updates_disabled),
                             "Debug builds cannot install production updates.") {}
                     }
                 }
@@ -1396,9 +1859,9 @@ private fun SettingsValueChevron(value: String) {
             value,
             color = tokens.textSecondary,
             fontSize = 14.sp,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 120.dp),
+            modifier = Modifier.widthIn(max = 132.dp),
         )
         SettingsChevron()
     }
@@ -1435,6 +1898,7 @@ private val SettingsPage.icon: ImageVector
         SettingsPage.ACCOUNT -> Icons.Rounded.AccountCircle
         SettingsPage.AUDIO -> Icons.Rounded.Headphones
         SettingsPage.APPEARANCE -> Icons.Rounded.Brush
+        SettingsPage.LANGUAGE -> Icons.Rounded.TextFields
         SettingsPage.SPACES -> Icons.Rounded.Tune
         SettingsPage.STORAGE -> Icons.Rounded.Download
         SettingsPage.PERFORMANCE -> Icons.Rounded.BatterySaver
@@ -1446,16 +1910,17 @@ private val SettingsPage.icon: ImageVector
 
 @Composable
 private fun SettingsIndex(query: String, open: (SettingsPage) -> Unit) {
+    val context = LocalContext.current
     val tokens = LocalMooziacTokens.current
-    val matches = remember(query) { matchingPages(query) }
+    val matches = remember(query, context) { matchingPages(query, context) }
     if (matches.isEmpty()) {
-        Text("No matching settings", color = tokens.textSecondary, modifier = Modifier.padding(16.dp))
+        Text(stringResource(R.string.no_matching_settings), color = tokens.textSecondary, modifier = Modifier.padding(16.dp))
         return
     }
     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)) {
         matches.forEachIndexed { index, (page, detail) ->
             if (index > 0) SettingsDivider()
-            SettingsRow(page.icon, page.title, detail, onClick = { open(page) }) { SettingsChevron() }
+            SettingsRow(page.icon, stringResource(page.titleRes), detail, onClick = { open(page) }) { SettingsChevron() }
         }
     }
 }
@@ -1464,11 +1929,12 @@ private fun SettingsIndex(query: String, open: (SettingsPage) -> Unit) {
 @Composable
 internal fun <T> ChoiceRow(
     title: String, icon: ImageVector, value: T, choices: List<T>,
-    label: (T) -> String, hint: String? = null, choose: (T) -> Unit,
+    label: (T) -> String, hint: String? = null,
+    valueLabel: (T) -> String = label, choose: (T) -> Unit,
 ) {
     val tokens = LocalMooziacTokens.current
     var visible by rememberSaveable { mutableStateOf(false) }
-    SettingsRow(icon, title, onClick = { visible = true }) { SettingsValueChevron(label(value)) }
+    SettingsRow(icon, title, onClick = { visible = true }) { SettingsValueChevron(valueLabel(value)) }
     if (visible) {
         ModalBottomSheet(
             onDismissRequest = { visible = false },
@@ -1500,11 +1966,11 @@ private fun StreamingSettings(graph: AppGraph) {
     val colors = mooziacSwitchColors(LocalMooziacTokens.current)
     val hint = "Applies to the next song. Automatic adjusts to your network. Actual bitrate depends on the source (typically 128–256 kbps Opus/AAC on YouTube Music)."
     SettingsSection("Streaming quality") {
-        ChoiceRow("Wi-Fi quality", Icons.Rounded.Wifi, options.wifi, AudioQuality.entries, { it.label }, hint) {
+        ChoiceRow("Wi-Fi quality", Icons.Rounded.Wifi, options.wifi, AudioQuality.entries, { it.label }, hint, valueLabel = { it.shortLabel }) {
             graph.media.update { copy(wifi = it) }
         }
         SettingsDivider()
-        ChoiceRow("Mobile quality", Icons.Rounded.GraphicEq, options.mobile, AudioQuality.entries, { it.label }, hint) {
+        ChoiceRow("Mobile quality", Icons.Rounded.GraphicEq, options.mobile, AudioQuality.entries, { it.label }, hint, valueLabel = { it.shortLabel }) {
             graph.media.update { copy(mobile = it) }
         }
         SettingsDivider()
@@ -1516,6 +1982,273 @@ private fun StreamingSettings(graph: AppGraph) {
         }
         SettingsDivider()
         SettingsRow(Icons.Rounded.MusicNote, "Current audio", playing ?: "Play a track to see real bitrate & codec") {}
+    }
+    ExternalLosslessSettings(graph)
+}
+
+@Composable
+private fun ExternalLosslessSettings(graph: AppGraph) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tokens = LocalMooziacTokens.current
+    val colors = mooziacSwitchColors(tokens)
+    var enabled by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context)) }
+    var wifiOnly by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.isWifiOnly(context)) }
+    var addons by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.listAddons(context)) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var testingId by remember { mutableStateOf<String?>(null) }
+    val statusMap = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+
+    fun persistAddons(updated: List<app.mooziac.core.stream.AudioAddon>) {
+        addons = updated
+        app.mooziac.core.stream.ExternalAudioProvider.saveAddons(context, updated)
+    }
+
+    SettingsSection("Lossless Addons & Sources") {
+        SettingsRow(
+            icon = Icons.Rounded.GraphicEq,
+            title = "Enable Addon Sources",
+            subtitle = "Starts on YouTube, upgrades to FLAC/ALAC in priority order",
+        ) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = { on ->
+                    enabled = on
+                    app.mooziac.core.stream.ExternalAudioProvider.setEnabled(context, on)
+                },
+                colors = colors,
+            )
+        }
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.Wifi,
+            title = "Upgrade on Wi-Fi Only",
+            subtitle = "Avoids mobile data for large Hi-Res FLAC tracks",
+        ) {
+            Switch(
+                checked = wifiOnly,
+                onCheckedChange = { on ->
+                    wifiOnly = on
+                    app.mooziac.core.stream.ExternalAudioProvider.setWifiOnly(context, on)
+                },
+                colors = colors,
+            )
+        }
+        addons.forEachIndexed { idx, addon ->
+            SettingsDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = addon.name + if (addon.version.isNotBlank()) " v${addon.version}" else "",
+                            color = tokens.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = statusMap[addon.id] ?: addon.url,
+                            color = when {
+                                statusMap[addon.id]?.startsWith("Connected") == true -> tokens.accent
+                                statusMap[addon.id]?.startsWith("Failed") == true -> SettingsDestructive
+                                else -> tokens.textSecondary
+                            },
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = addon.enabled,
+                        onCheckedChange = { on ->
+                            persistAddons(addons.map { if (it.id == addon.id) it.copy(enabled = on) else it })
+                        },
+                        colors = colors,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (testingId == addon.id) "Testing…" else "Test",
+                        color = tokens.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(tokens.accent.copy(alpha = 0.14f))
+                            .clickable {
+                                if (testingId != null) return@clickable
+                                testingId = addon.id
+                                scope.launch {
+                                    val res = app.mooziac.core.stream.ExternalAudioProvider.testAddon(addon, graph.httpClient)
+                                    testingId = null
+                                    statusMap[addon.id] = res.fold(
+                                        onSuccess = { (ms, name) -> "Connected · $name ($ms ms)" },
+                                        onFailure = { "Failed: ${it.message ?: "unreachable"}" },
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    if (idx > 0) {
+                        Text(
+                            text = "↑ Up",
+                            color = tokens.textSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tokens.fieldFill)
+                                .clickable {
+                                    val copy = addons.toMutableList()
+                                    val item = copy.removeAt(idx)
+                                    copy.add(idx - 1, item)
+                                    persistAddons(copy)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (idx < addons.lastIndex) {
+                        Text(
+                            text = "↓ Down",
+                            color = tokens.textSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tokens.fieldFill)
+                                .clickable {
+                                    val copy = addons.toMutableList()
+                                    val item = copy.removeAt(idx)
+                                    copy.add(idx + 1, item)
+                                    persistAddons(copy)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "Remove",
+                        color = SettingsDestructive,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SettingsDestructive.copy(alpha = 0.12f))
+                            .clickable {
+                                statusMap.remove(addon.id)
+                                persistAddons(addons.filterNot { it.id == addon.id })
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.Link,
+            title = "Add Custom Addon",
+            subtitle = "Supports manifest.json or base HTTPS URL (empty by default)",
+            onClick = { showAddDialog = true },
+        ) { SettingsChevron() }
+    }
+
+    if (showAddDialog) {
+        var urlInput by remember { mutableStateOf("") }
+        var tokenInput by remember { mutableStateOf("") }
+        var authHeaderInput by remember { mutableStateOf("") }
+        var authQueryInput by remember { mutableStateOf("") }
+        var adding by remember { mutableStateOf(false) }
+        var addErr by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!adding) showAddDialog = false },
+            containerColor = tokens.dialogSurface,
+            titleContentColor = tokens.textPrimary,
+            textContentColor = tokens.textPrimary,
+            title = { Text("Add Custom Addon") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Paste an HTTPS manifest.json or base URL for your own lossless server (e.g. Navidrome / Jellyfin bridge) or http://127.0.0.1:8765 for local ADB testing.",
+                        color = tokens.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it; addErr = null },
+                        singleLine = true,
+                        label = { Text("Addon URL (manifest.json or base URL)") },
+                    )
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        singleLine = true,
+                        label = { Text("API Key / Token (optional)") },
+                    )
+                    OutlinedTextField(
+                        value = authHeaderInput,
+                        onValueChange = { authHeaderInput = it },
+                        singleLine = true,
+                        label = { Text("Auth Header (optional, e.g. X-API-Key)") },
+                    )
+                    OutlinedTextField(
+                        value = authQueryInput,
+                        onValueChange = { authQueryInput = it },
+                        singleLine = true,
+                        label = { Text("Query Param (optional, e.g. api_key)") },
+                    )
+                    if (addErr != null) {
+                        Text(addErr!!, color = SettingsDestructive, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !adding && urlInput.isNotBlank(),
+                    onClick = {
+                        adding = true
+                        addErr = null
+                        scope.launch {
+                            val res = app.mooziac.core.stream.ExternalAudioProvider.inspectAddon(
+                                rawUrl = urlInput,
+                                token = tokenInput,
+                                httpClient = graph.httpClient,
+                                authHeader = authHeaderInput,
+                                authQueryParam = authQueryInput,
+                            )
+                            adding = false
+                            res.fold(
+                                onSuccess = { addon ->
+                                    persistAddons(addons + addon)
+                                    if (!enabled) {
+                                        enabled = true
+                                        app.mooziac.core.stream.ExternalAudioProvider.setEnabled(context, true)
+                                    }
+                                    showAddDialog = false
+                                    Toast.makeText(context, "Added ${addon.name}", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = {
+                                    addErr = it.message ?: "Could not reach addon"
+                                },
+                            )
+                        }
+                    },
+                ) { Text(if (adding) "Checking…" else "Add", color = tokens.accent) }
+            },
+            dismissButton = {
+                TextButton(enabled = !adding, onClick = { showAddDialog = false }) {
+                    Text("Cancel", color = tokens.textSecondary)
+                }
+            },
+        )
     }
 }
 
@@ -1544,7 +2277,8 @@ private fun DownloadSettings(graph: AppGraph) {
     SettingsSection("Downloads") {
         ChoiceRow("Audio quality", Icons.Rounded.GraphicEq, options.download,
             AudioQuality.entries.filter { it != AudioQuality.LOSSLESS }, { it.label },
-            "Selects the source quality for new audio downloads. Available rates depend on the source.") {
+            "Selects the source quality for new audio downloads. Available rates depend on the source.",
+            valueLabel = { it.shortLabel }) {
             graph.media.update { copy(download = it) }
         }
         SettingsDivider()

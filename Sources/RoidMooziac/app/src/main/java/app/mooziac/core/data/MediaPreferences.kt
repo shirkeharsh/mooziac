@@ -12,14 +12,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class HomeVideoQuality(val label: String, private val height: Int? = null) {
-    OFF("Off", 0), AUTO("Auto"), P240("240p", 240), P360("360p", 360), P480("480p", 480), P720("720p", 720);
+    OFF("Off", 0),
+    AUTO("Auto"),
+    P240("240p", 240),
+    P360("360p", 360),
+    P480("480p", 480),
+    P720("720p", 720),
+    P1080("1080p", 1080),
+    P1440("1440p", 1440),
+    P2160("4K (2160p)", 2160);
+
+    val shortLabel: String
+        get() = when (this) {
+            P2160 -> "4K"
+            P1440 -> "2K"
+            else -> label
+        }
 
     fun targetHeight(metered: Boolean, downstreamKbps: Int, dataSaver: Boolean, lowPower: Boolean): Int {
         if (this == OFF) return 0
         val target = height ?: when {
             downstreamKbps in 1..999 -> 240
             metered || downstreamKbps < 3500 -> 360
-            else -> 480
+            downstreamKbps < 8000 -> 720
+            downstreamKbps < 18000 -> 1080
+            else -> 2160
         }
         return when {
             dataSaver -> 240

@@ -4,15 +4,15 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Mooziac.Core.Services.UpdatesAndRatings;
 using Mooziac.Services.UI;
-using Windows.Graphics;
 using Windows.UI;
 using WinUIEx;
 
 namespace Mooziac.Views.Windows;
 
 /// <summary>
-/// Bento-grid 360x380 Support & Rating modal matching RatingPromptWindowController.swift.
+/// Clean dark bento Support &amp; Rating modal with generous spacing and zero clipping at any DPI.
 /// </summary>
 public sealed class RatingPromptWindow : WindowEx
 {
@@ -23,12 +23,20 @@ public sealed class RatingPromptWindow : WindowEx
         Title = "Mooziac";
         IsResizable = false;
         IsMaximizable = false;
+        IsMinimizable = false;
+        ExtendsContentIntoTitleBar = true;
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
         if (AppWindow.Presenter is OverlappedPresenter p)
+        {
             p.IsAlwaysOnTop = true;
+            p.IsMinimizable = false;
+            p.IsMaximizable = false;
+            p.IsResizable = false;
+            p.SetBorderAndTitleBar(true, false);
+        }
 
-        AppWindow.Resize(new SizeInt32(360, 380));
+        this.SetWindowSize(400, 490);
         this.CenterOnScreen();
 
         Content = BuildUi();
@@ -36,38 +44,52 @@ public sealed class RatingPromptWindow : WindowEx
 
     private UIElement BuildUi()
     {
+        var outer = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(228, 18, 16, 26)),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(0)
+        };
+
         var root = new StackPanel
         {
-            Padding = new Thickness(20),
-            Spacing = 12,
+            Padding = new Thickness(22, 30, 22, 20),
+            Spacing = 14,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
 
         root.Children.Add(new Image
         {
-            Width = 56,
-            Height = 56,
+            Width = 54,
+            Height = 54,
             Source = AppArtworkHelper.GetDefaultAssetImageSource(),
             HorizontalAlignment = HorizontalAlignment.Center
         });
 
-        root.Children.Add(new TextBlock
+        root.Children.Add(new StackPanel
         {
-            Text = "Enjoying Mooziac?",
-            FontSize = 17,
-            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            HorizontalAlignment = HorizontalAlignment.Center
-        });
-
-        root.Children.Add(new TextBlock
-        {
-            Text = "Mooziac is free & open-source. If you're loving the tunes, here are ways to support the journey!",
-            FontSize = 11.5,
-            Opacity = 0.78,
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
+            Spacing = 4,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "Enjoying Mooziac?",
+                    FontSize = 18,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                },
+                new TextBlock
+                {
+                    Text = "Free & open-source music for Windows. Ways to support the project:",
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)),
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            }
         });
 
         var bento = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
@@ -76,25 +98,55 @@ public sealed class RatingPromptWindow : WindowEx
         bento.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bento.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var starCard = MakeBentoCard("★ Star on GitHub", "Give the repo a star", Color.FromArgb(40, 31, 153, 255), () =>
-            OpenUrl("https://github.com/shirkeharsh/mooziac-windows-port"));
-        Grid.SetColumn(starCard, 0);
+        var coffeeCard = MakeBentoCard(
+            "☕", "Buy Me a Coffee", "Support development",
+            Color.FromArgb(46, 255, 196, 61),
+            Color.FromArgb(90, 255, 196, 61),
+            () => OpenUrl("https://buymeacoffee.com/shirkeharsh"));
+        Grid.SetColumn(coffeeCard, 0);
+        Grid.SetRow(coffeeCard, 0);
+        bento.Children.Add(coffeeCard);
+
+        var starCard = MakeBentoCard(
+            "★", "Star on GitHub", "Help others discover it",
+            Color.FromArgb(44, 56, 160, 255),
+            Color.FromArgb(90, 56, 160, 255),
+            () => OpenUrl("https://github.com/shirkeharsh/mooziac"));
+        Grid.SetColumn(starCard, 1);
         Grid.SetRow(starCard, 0);
         bento.Children.Add(starCard);
 
-        var reportCard = MakeBentoCard("💬 Feedback", "Open a GitHub issue", Color.FromArgb(40, 140, 100, 255), () =>
-            OpenUrl("https://github.com/shirkeharsh/mooziac-windows-port/issues"));
-        Grid.SetColumn(reportCard, 1);
-        Grid.SetRow(reportCard, 0);
-        bento.Children.Add(reportCard);
+        var feedbackCard = MakeBentoCard(
+            "💬", "Send Feedback", "Report a bug or idea",
+            Color.FromArgb(44, 156, 108, 255),
+            Color.FromArgb(90, 156, 108, 255),
+            () => OpenUrl("https://github.com/shirkeharsh/mooziac/issues"));
+        Grid.SetColumn(feedbackCard, 0);
+        Grid.SetRow(feedbackCard, 1);
+        bento.Children.Add(feedbackCard);
+
+        var discordCard = MakeBentoCard(
+            "🎧", "Join Discord", "Updates & community",
+            Color.FromArgb(46, 88, 101, 242),
+            Color.FromArgb(96, 88, 101, 242),
+            () => _ = DiscordInviteService.Shared.OpenInviteAsync());
+        Grid.SetColumn(discordCard, 1);
+        Grid.SetRow(discordCard, 1);
+        bento.Children.Add(discordCard);
 
         root.Children.Add(bento);
 
         var dismiss = new Button
         {
             Content = "Maybe Later",
+            Height = 36,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            CornerRadius = new CornerRadius(10)
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+            Foreground = new SolidColorBrush(Color.FromArgb(225, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         };
         dismiss.Click += (_, _) =>
         {
@@ -103,24 +155,49 @@ public sealed class RatingPromptWindow : WindowEx
         };
         root.Children.Add(dismiss);
 
-        return root;
+        outer.Child = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = root
+        };
+        return outer;
     }
 
-    private static Button MakeBentoCard(string title, string sub, Color tint, Action onClick)
+    private static Button MakeBentoCard(string icon, string title, string sub, Color tint, Color border, Action onClick)
     {
         var btn = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 84,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Height = 90,
+            Padding = new Thickness(12, 10, 12, 10),
             CornerRadius = new CornerRadius(14),
             Background = new SolidColorBrush(tint),
+            BorderBrush = new SolidColorBrush(border),
+            BorderThickness = new Thickness(1),
             Content = new StackPanel
             {
                 Spacing = 4,
                 Children =
                 {
-                    new TextBlock { Text = title, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold },
-                    new TextBlock { Text = sub, FontSize = 10.5, Opacity = 0.78, TextWrapping = TextWrapping.Wrap }
+                    new TextBlock { Text = icon, FontSize = 18 },
+                    new TextBlock
+                    {
+                        Text = title,
+                        FontSize = 12.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Colors.White),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    },
+                    new TextBlock
+                    {
+                        Text = sub,
+                        FontSize = 10.5,
+                        Foreground = new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)),
+                        TextWrapping = TextWrapping.Wrap
+                    }
                 }
             }
         };
@@ -130,6 +207,10 @@ public sealed class RatingPromptWindow : WindowEx
 
     private static void OpenUrl(string url)
     {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
     }
 }

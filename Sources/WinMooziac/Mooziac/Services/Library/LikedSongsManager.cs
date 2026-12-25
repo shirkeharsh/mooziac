@@ -27,7 +27,7 @@ public sealed class LikedSongsManager
     {
         var cookies = await AccountSessionManager.Shared.GetCookiesAsync();
         bool signedIn = cookies.Any(c =>
-            (c.Name == "SAPISID" || c.Name == "__Secure-1PAPISID") &&
+            (c.Name == "SAPISID" || c.Name == "__Secure-1PAPISID" || c.Name == "__Secure-3PAPISID") &&
             c.Domain.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrEmpty(c.Value));
         UpdateSignedIn(signedIn);

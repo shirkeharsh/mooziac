@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.annotation.StringRes
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import app.mooziac.R
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
@@ -80,12 +82,12 @@ import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class MooziacTab(val label: String, val icon: ImageVector? = null) {
-    BROWSE("Home", Icons.Rounded.Home),
-    LIBRARY("Library", Icons.Rounded.LibraryMusic),
-    HOME("For You"),
-    JAM("Lounge", Icons.Rounded.Group),
-    SEARCH("Search", Icons.Rounded.Search),
+enum class MooziacTab(@StringRes val labelRes: Int, val label: String, val icon: ImageVector? = null) {
+    BROWSE(R.string.nav_home, "Home", Icons.Rounded.Home),
+    LIBRARY(R.string.nav_library, "Library", Icons.Rounded.LibraryMusic),
+    HOME(R.string.nav_for_you, "For You"),
+    JAM(R.string.nav_lounge, "Lounge", Icons.Rounded.Group),
+    SEARCH(R.string.nav_search, "Search", Icons.Rounded.Search),
 }
 
 @Composable
@@ -379,16 +381,17 @@ private fun NavGlyphRow(
 
 @Composable
 private fun TabGlyph(tab: MooziacTab, tint: Color, selected: Boolean) {
+    val label = stringResource(tab.labelRes)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             painter = tab.icon?.let { rememberVectorPainter(it) } ?: painterResource(R.drawable.mooziac_menu_mark),
-            contentDescription = tab.label,
+            contentDescription = label,
             tint = tint,
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = tab.label,
+            text = label,
             color = tint,
             fontSize = 9.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

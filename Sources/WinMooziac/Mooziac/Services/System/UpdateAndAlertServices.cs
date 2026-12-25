@@ -241,7 +241,8 @@ public sealed class UpdateManager
                 return;
             }
 
-            string? dlSha = ComputeFileSha256Hex(DownloadingExePath);
+            SetStatus(UpdateStage.Applying, "Verifying update integrity...", 1.0);
+            string? dlSha = await Task.Run(() => ComputeFileSha256Hex(DownloadingExePath), ct);
             if (asset.Sha256Hex is not null && !string.Equals(dlSha, asset.Sha256Hex, StringComparison.OrdinalIgnoreCase))
             {
                 try { File.Delete(DownloadingExePath); } catch { }

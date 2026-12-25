@@ -81,6 +81,8 @@ class EqualizerProcessor : BaseAudioProcessor() {
         ) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        rate = inputAudioFormat.sampleRate
+        dirty = true
         return inputAudioFormat
     }
 

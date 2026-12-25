@@ -6,6 +6,10 @@ import android.content.pm.ActivityInfo
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -72,6 +76,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
@@ -708,11 +713,47 @@ fun YouTubeHomeScreen(
             onClose = { loadHome(label = "For You") },
         )
     } else {
+        val density = LocalDensity.current
+        var searchBarVisible by remember { mutableStateOf(true) }
+        var showScrollToTop by remember { mutableStateOf(false) }
+        var topChromeHeightPx by remember { mutableIntStateOf(0) }
+        val keepHeaderVisible = query.isNotEmpty() || liveSuggestions.isNotEmpty() || focusSearch
+        LaunchedEffect(keepHeaderVisible) {
+            if (keepHeaderVisible) searchBarVisible = true
+        }
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collectLatest { (idx, off) ->
+                    if (idx == 0 && off < 24) {
+                        searchBarVisible = true
+                        showScrollToTop = false
+                    } else if (idx <= 1) {
+                        showScrollToTop = false
+                    }
+                }
+        }
+        val searchHideConnection = remember(listState, keepHeaderVisible) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val farDown = listState.firstVisibleItemIndex >= 2
+                    if (available.y < -12f && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 60)) {
+                        if (!keepHeaderVisible) searchBarVisible = false
+                        showScrollToTop = false
+                    } else if (available.y > 10f) {
+                        if (!keepHeaderVisible) searchBarVisible = true
+                        if (farDown) showScrollToTop = true
+                    }
+                    return Offset.Zero
+                }
+            }
+        }
+        val topChromeDp = with(density) { topChromeHeightPx.toDp() }.coerceAtLeast(120.dp)
+
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = { feed.refresh() },
             state = pullState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().nestedScroll(searchHideConnection),
             indicator = {
                 PullToRefreshDefaults.Indicator(
                     state = pullState,
@@ -726,22 +767,9 @@ fun YouTubeHomeScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 10.dp, bottom = bottomInsetPadding),
+                contentPadding = PaddingValues(top = topChromeDp + 6.dp, bottom = bottomInsetPadding),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Header with clickable YouTube logo (refreshes Home & Recommendations) + Sign In + Music/YT toggle
-                item { HeaderBlock(modifier = Modifier.statusBarsPadding()) }
-
-                // Liquid Glass Search Bar
-                item { SearchBarBlock() }
-
-                // Live Suggestions Chips while typing
-                if (liveSuggestions.isNotEmpty()) {
-                    item { SuggestionsBlock() }
-                }
-
-                // Permanent Category Pills (Shorts + History always visible right under searchbar)
-                item { CategoryPillsBlock() }
                 if (graph.videos.privateSession || activeTab.startsWith("List · ") || activeTab == LATER || activeTab == SAVED) item {
                     Text(listOfNotNull(if (graph.videos.privateSession) "Private session" else null,
                         when {
@@ -832,6 +860,60 @@ fun YouTubeHomeScreen(
                             }
                         }
                     }
+                }
+            }
+            AnimatedVisibility(
+                visible = searchBarVisible || keepHeaderVisible,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { if (it.height > 0 && topChromeHeightPx == 0) topChromeHeightPx = it.height },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background((if (tokens.pureOledBlack) Color.Black else tokens.dialogSurface).copy(alpha = 0.94f))
+                        .statusBarsPadding()
+                        .padding(top = 10.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HeaderBlock()
+                    SearchBarBlock()
+                    if (liveSuggestions.isNotEmpty()) {
+                        SuggestionsBlock()
+                    }
+                    CategoryPillsBlock()
+                }
+            }
+            AnimatedVisibility(
+                visible = showScrollToTop,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 18.dp, bottom = (if (floatingVideo) 92.dp else 22.dp)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(YT_CRIMSON.copy(alpha = 0.94f))
+                        .clickable {
+                            showScrollToTop = false
+                            searchBarVisible = true
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Scroll to top",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
                 }
             }
         }
@@ -1308,12 +1390,71 @@ fun YouTubeWatchSheet(
         if (counts) voteCounts = withContext(Dispatchers.IO) { YouTube.ytVotes(track.id).getOrNull() }
     }
 
-    DisposableEffect(isFullscreen) {
+    // Native YouTube-style rotation handling (read-only system Auto-Rotate check — never writes system settings):
+    // - Entering fullscreen (button, swipe up, or rotation) locks SENSOR_LANDSCAPE.
+    // - Exiting fullscreen (button, Back, swipe down, or upright rotation) snaps cleanly to PORTRAIT
+    //   so it never stays stuck sideways when Auto-Rotate is OFF.
+    // - Once held upright (and if Auto-Rotate is ON), releases back to UNSPECIFIED.
+    val latestIsFullscreen by androidx.compose.runtime.rememberUpdatedState(isFullscreen)
+    var forcePortraitUntilUpright by remember { mutableStateOf(false) }
+
+    fun systemAutoRotateOn(): Boolean = runCatching {
+        android.provider.Settings.System.getInt(
+            context.contentResolver,
+            android.provider.Settings.System.ACCELEROMETER_ROTATION,
+            0,
+        ) == 1
+    }.getOrDefault(false)
+
+    DisposableEffect(context, state.isVideoMode) {
+        val listener = if (state.isVideoMode) {
+            object : android.view.OrientationEventListener(context) {
+                private var lastAngleState = 0 // 0=unknown, 1=portrait, 2=landscape
+                override fun onOrientationChanged(orientation: Int) {
+                    if (orientation == ORIENTATION_UNKNOWN) return
+                    val isLandscapeAngle = (orientation in 60..120) || (orientation in 240..300)
+                    val isPortraitAngle = orientation <= 25 || orientation >= 335
+                    val autoOn = systemAutoRotateOn()
+
+                    if (isPortraitAngle) {
+                        if (forcePortraitUntilUpright) {
+                            forcePortraitUntilUpright = false
+                            if (!latestIsFullscreen) {
+                                activity?.requestedOrientation = if (autoOn) {
+                                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                            }
+                        }
+                        if (latestIsFullscreen && lastAngleState == 2 && autoOn) {
+                            isFullscreen = false
+                        }
+                        lastAngleState = 1
+                    } else if (isLandscapeAngle) {
+                        if (!latestIsFullscreen && lastAngleState == 1 && autoOn && !forcePortraitUntilUpright) {
+                            isFullscreen = true
+                        }
+                        lastAngleState = 2
+                    }
+                }
+            }.apply { if (canDetectOrientation()) enable() }
+        } else null
+        onDispose { listener?.disable() }
+    }
+
+    LaunchedEffect(isFullscreen) {
         if (isFullscreen) {
+            forcePortraitUntilUpright = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            val autoOn = systemAutoRotateOn()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            forcePortraitUntilUpright = autoOn
         }
+    }
+
+    DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -1555,7 +1696,7 @@ fun YouTubeWatchSheet(
                     WatchSymbolPill(
                         icon = Icons.Rounded.HighQuality,
                         contentDescription = "Quality",
-                        badgeText = "${state.videoQualityHeight}p",
+                        badgeText = if (state.videoQualityHeight <= 0) "Auto" else "${state.videoQualityHeight}p",
                         active = false,
                         onClick = { showQualitySheet = true },
                     )
@@ -1819,6 +1960,23 @@ fun YouTubeWatchSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("Video Quality", color = tokens.textPrimary, fontFamily = AppDisplayFontFamily, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                val autoSelected = state.videoQualityHeight <= 0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (autoSelected) YT_CRIMSON.copy(alpha = 0.16f) else tokens.fieldFill)
+                        .clickable {
+                            onSetQuality(0)
+                            showQualitySheet = false
+                        }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Auto (Recommended)", color = tokens.textPrimary, fontWeight = FontWeight.SemiBold)
+                    if (autoSelected) Text("Active", color = YT_CRIMSON, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
                 heights.forEach { h ->
                     val selected = state.videoQualityHeight == h
                     Row(

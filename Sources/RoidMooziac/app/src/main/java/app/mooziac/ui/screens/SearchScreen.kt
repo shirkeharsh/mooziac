@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -99,6 +100,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import app.mooziac.R
 import app.mooziac.AppGraph
 import app.mooziac.core.data.ArtworkUrl
 import app.mooziac.core.data.MooziacTrack
@@ -155,6 +158,7 @@ internal fun SearchScreen(
     active: Boolean,
     openSettings: (SettingsPage) -> Unit,
     openPlaylist: (Long) -> Unit,
+    onOpenVideoInForYou: (MooziacTrack) -> Unit = {},
 ) {
     val tokens = LocalMooziacTokens.current
     val backdrop = LocalLayerBackdrop.current
@@ -171,7 +175,7 @@ internal fun SearchScreen(
     var submitted by rememberSaveable { mutableStateOf<String?>(null) }
     val clean = query.trim()
     val library = libraryMatches(graph, clean, active)
-    val settings = remember(clean) { if (clean.length >= 2) matchingPages(clean) else emptyList() }
+    val settings = remember(clean, context) { if (clean.length >= 2) matchingPages(clean, context) else emptyList() }
     var showAllLocal by remember(clean) { mutableStateOf(false) }
     var sections by remember(clean) { mutableStateOf<List<SearchSection>?>(null) }
     var categoryFilter by remember(clean) { mutableStateOf<SearchCategory?>(null) }
@@ -263,7 +267,7 @@ internal fun SearchScreen(
     ) {
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Search",
+            text = stringResource(R.string.nav_search),
             color = tokens.textPrimary,
             fontFamily = AppDisplayFontFamily,
             fontSize = 34.sp,
@@ -293,7 +297,7 @@ internal fun SearchScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search",
+                    contentDescription = stringResource(R.string.nav_search),
                     tint = if (isFocused) tokens.accent else tokens.textSecondary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -303,7 +307,7 @@ internal fun SearchScreen(
                 ) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Music, library and settings",
+                            text = stringResource(R.string.search_placeholder),
                             color = tokens.textTertiary,
                             fontSize = 15.sp,
                             maxLines = 1,
@@ -355,7 +359,7 @@ internal fun SearchScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.clear), tint = tokens.textSecondary, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -380,7 +384,7 @@ internal fun SearchScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Cancel",
+                        text = stringResource(R.string.cancel),
                         color = tokens.accent,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -421,7 +425,7 @@ internal fun SearchScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Recent Searches",
+                                        text = stringResource(R.string.recent_searches),
                                         color = tokens.textPrimary,
                                         fontFamily = AppDisplayFontFamily,
                                         fontSize = 17.sp,
@@ -434,7 +438,7 @@ internal fun SearchScreen(
                                             .clickable { saveHistory(emptyList()) }
                                             .padding(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
-                                        Text("Clear", color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(stringResource(R.string.clear), color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -611,16 +615,38 @@ internal fun SearchScreen(
                         } else if (results.isEmpty() && library.songs.isEmpty() && library.lists.isEmpty() && settings.isEmpty()) item {
                             Text("No results found", color = tokens.textSecondary, modifier = Modifier.padding(16.dp))
                         }
+                        val allVideos = sections.orEmpty()
+                            .filter { it.category == SearchCategory.VIDEOS }
+                            .flatMap { it.rows }
+                            .filterIsInstance<SongItem>()
+                        val songVideoMatches = if (categoryFilter != null) emptyMap<String, SongItem>()
+                        else sections.orEmpty()
+                            .filter { it.category == SearchCategory.SONGS }
+                            .flatMap { it.rows }
+                            .filterIsInstance<SongItem>()
+                            .mapNotNull { song -> matchVideoForSong(song, allVideos)?.let { song.id to it } }
+                            .toMap()
+                        val matchedVideoIds = songVideoMatches.values.map { it.id }.toSet()
                         results.forEach { section ->
                             val category = section.category
+                            val visibleRows = if (categoryFilter == null && category == SearchCategory.VIDEOS) {
+                                section.rows.filterNot { it.id in matchedVideoIds }
+                            } else {
+                                section.rows
+                            }
+                            if (visibleRows.isEmpty()) return@forEach
                             item(key = category.name) {
                                 Text(category.label, color = tokens.textPrimary, fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
                             }
-                            items(section.rows, key = { "${category.name}_${it.id}" }) { ytItem ->
+                            items(visibleRows, key = { "${category.name}_${it.id}" }) { ytItem ->
                                 when (ytItem) {
                                     is SongItem -> {
                                         val track = remember(ytItem.id) { ytItem.toMooziacTrack() }
+                                        val matchedVideo = songVideoMatches[ytItem.id]
+                                        val watchTrack = remember(ytItem.id, matchedVideo?.id) {
+                                            matchedVideo?.toMooziacTrack() ?: track.takeIf { category == SearchCategory.VIDEOS }
+                                        }
                                         SearchSongRow(
                                             track = track,
                                             video = category == SearchCategory.VIDEOS,
@@ -631,7 +657,14 @@ internal fun SearchScreen(
                                                 graph.player.playTrackWithRadio(track)
                                             },
                                             onLongClick = { menuSong = track },
-                                            onDownload = { graph.ytDlp.enqueueTrack(track) },
+                                            onDownload = null,
+                                            onWatchVideo = watchTrack?.let { vt ->
+                                                {
+                                                    focusManager.clearFocus()
+                                                    keyboard?.hide()
+                                                    onOpenVideoInForYou(vt)
+                                                }
+                                            },
                                         )
                                     }
                                     is AlbumItem -> {
@@ -698,6 +731,7 @@ private fun SearchSongRow(
     onPlay: () -> Unit,
     onLongClick: () -> Unit,
     onDownload: (() -> Unit)?,
+    onWatchVideo: (() -> Unit)? = null,
     video: Boolean = false,
 ) {
     val tokens = LocalMooziacTokens.current
@@ -747,7 +781,16 @@ private fun SearchSongRow(
             Text(track.title, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, color = tokens.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (onDownload != null) IconButton(onClick = onDownload) {
+        if (onWatchVideo != null) {
+            IconButton(onClick = { haptics.click(); onWatchVideo() }) {
+                Icon(
+                    Icons.Rounded.Videocam,
+                    contentDescription = "Watch music video in For You",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        } else if (onDownload != null) IconButton(onClick = onDownload) {
             when (dlJob?.state) {
                 DownloadState.QUEUED, DownloadState.RUNNING -> {
                     DownloadIndicator(dlJob.transferPercent)

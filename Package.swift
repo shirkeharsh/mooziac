@@ -16,7 +16,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Mooziac",
-            path: "Sources/Mooziac"
+            path: "Sources/Mooziac",
+            exclude: ["Resources"]
         ),
         .testTarget(
             name: "MooziacTests",

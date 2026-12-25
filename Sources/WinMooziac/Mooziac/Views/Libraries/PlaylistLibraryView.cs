@@ -170,7 +170,14 @@ public sealed class PlaylistLibraryView : Grid
 
         var footerStack = new StackPanel { Spacing = 6 };
         footerStack.Children.Add(_createBar);
-        footerStack.Children.Add(_bottomBar);
+        footerStack.Children.Add(new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            Content = _bottomBar
+        });
         Grid.SetRow(footerStack, 4);
         root.Children.Add(footerStack);
 
@@ -292,6 +299,8 @@ public sealed class PlaylistLibraryView : Grid
     private void RenderPlaylistsList(ResolvedThemePalette p)
     {
         var playlists = PlaylistManager.Shared.FetchPlaylists();
+        if (playlists.Count == 0 && LikedSongsManager.Shared.IsSignedIn && !PlaylistSyncManager.Shared.IsSyncInProgress)
+            PlaylistSyncManager.Shared.Schedule();
         playlists.AddRange(PlaylistManager.Shared.FetchSmartPlaylists());
         if (!string.IsNullOrWhiteSpace(_query))
             playlists = playlists.Where(x => x.Name.Contains(_query, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -312,6 +321,7 @@ public sealed class PlaylistLibraryView : Grid
         }
 
         _bottomBar.Children.Add(MakeFooterBtn("+ New Playlist", PromptCreatePlaylist));
+        _bottomBar.Children.Add(MakeFooterBtn("SoundCloud Link", () => _ = PromptImportSoundCloudAsync()));
         _bottomBar.Children.Add(MakeFooterBtn("Import File", () => _ = ImportPlaylistFileAsync()));
         _bottomBar.Children.Add(MakeFooterBtn("Import Folder", () => _ = ImportFolderAsPlaylistAsync()));
         _bottomBar.Children.Add(MakeFooterBtn("Merge", () => _ = PromptMergePlaylistsAsync()));
@@ -442,6 +452,48 @@ public sealed class PlaylistLibraryView : Grid
             _createBar.Close();
         else
             _createBar.Open();
+    }
+
+    private async Task PromptImportSoundCloudAsync()
+    {
+        if (XamlRoot is null) return;
+        var urlBox = new TextBox
+        {
+            Header = "Public SoundCloud playlist or track URL",
+            PlaceholderText = "https://soundcloud.com/user/sets/..."
+        };
+        var statusText = new TextBlock
+        {
+            Text = "Tracks are matched onto YouTube Music.",
+            FontSize = 11.5,
+            Opacity = 0.72,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(statusText);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Import from SoundCloud",
+            Content = panel,
+            PrimaryButtonText = "Import",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        string url = urlBox.Text?.Trim() ?? "";
+        if (!SoundCloudPlaylistImporter.IsSoundCloudUrl(url)) return;
+
+        try
+        {
+            var result = await PlaylistManager.Shared.ImportSoundCloudPlaylistAsync(url);
+            if (result.PlaylistId is not null)
+                Reload();
+        }
+        catch { }
     }
 
     private async Task ImportPlaylistFileAsync()
@@ -622,7 +674,9 @@ public sealed class PlaylistLibraryView : Grid
         const double corner = 22.0;
         _container.CornerRadius = new CornerRadius(corner);
         UiClipHelper.ApplyRoundedClip(_container, (float)corner, (float)corner);
-        _container.Background = new SolidColorBrush(p.BackgroundColor);
+        _container.BorderThickness = new Thickness(1);
+        var opaqueBg = Color.FromArgb(Math.Max((byte)238, p.BackgroundColor.A), p.BackgroundColor.R, p.BackgroundColor.G, p.BackgroundColor.B);
+        _container.Background = new SolidColorBrush(opaqueBg);
         _container.BorderBrush = new SolidColorBrush(p.BorderColor);
         _headerTitle.Foreground = new SolidColorBrush(p.PrimaryTextColor);
         if (Visibility == Visibility.Visible)

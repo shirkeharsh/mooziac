@@ -27,6 +27,7 @@ public sealed partial class TrayContextMenu : MenuFlyout
     public event Action<ScrobbleProvider>? ScrobbleDisconnectRequested;
     public event Action<ScrobbleProvider, bool>? ScrobbleToggled;
     public event Action? GoogleSignInRequested;
+    public event Action? ConnectRequested;
     public event Action? SyncRequested;
     private void OnSyncClick(object sender, RoutedEventArgs e) => SyncRequested?.Invoke();
     private void OnAutoSyncClick(object sender, RoutedEventArgs e)
@@ -138,6 +139,8 @@ public sealed partial class TrayContextMenu : MenuFlyout
 
     private void OnShortcutsClick(object sender, RoutedEventArgs e) =>
         GlobalHotKeyManager.Shared.IsEnabled = ShortcutsItem.IsChecked;
+
+    private void OnConnectClick(object sender, RoutedEventArgs e) => ConnectRequested?.Invoke();
 
     private void OnPreventWakeClick(object sender, RoutedEventArgs e) =>
         NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled = PreventWakeItem.IsChecked;

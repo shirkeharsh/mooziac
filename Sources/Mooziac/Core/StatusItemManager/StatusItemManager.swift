@@ -202,8 +202,8 @@ class StatusItemManager: NSObject {
         }
     }
 
-    /// Draws a small festive Santa cap perched on the menubar logo.
-    private static func drawMiniSantaCap(origin: NSPoint, scale: CGFloat) {
+    /// Draws a small festive Santa cap perched on the menubar or update icon.
+    static func drawMiniSantaCap(origin: NSPoint, scale: CGFloat) {
         let s = scale
         let hatBody = NSBezierPath()
         hatBody.move(to: NSPoint(x: origin.x, y: origin.y))

@@ -204,27 +204,31 @@ public sealed class YtmClient
 
     public async Task<List<YtmPlaylistSummary>> FetchAccountPlaylistsAsync(CancellationToken ct = default)
     {
-        var pages = await FetchAllBrowsePagesAsync("FEmusic_liked_playlists", 10, ct);
-        try
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<YtmPlaylistSummary>();
+        foreach (var browseId in new[] { "FEmusic_liked_playlists", "FEmusic_library_landing" })
         {
-            if (pages.Count > 0 && !YtmJsonParsers.IsResponseLoggedIn(pages[0].RootElement))
-                throw new YtmException("Not signed in", isNotSignedIn: true);
-
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var list = new List<YtmPlaylistSummary>();
-            foreach (var p in pages)
+            var pages = await FetchAllBrowsePagesAsync(browseId, 10, ct);
+            try
             {
-                foreach (var summary in YtmJsonParsers.ParsePlaylistSummaries(p.RootElement))
+                if (browseId == "FEmusic_liked_playlists" && pages.Count > 0 && !YtmJsonParsers.IsResponseLoggedIn(pages[0].RootElement))
+                    throw new YtmException("Not signed in", isNotSignedIn: true);
+
+                foreach (var p in pages)
                 {
-                    if (seen.Add(summary.PlaylistId)) list.Add(summary);
+                    foreach (var summary in YtmJsonParsers.ParsePlaylistSummaries(p.RootElement))
+                    {
+                        if (seen.Add(summary.PlaylistId)) list.Add(summary);
+                    }
                 }
+                if (list.Count > 0) break;
             }
-            return list;
+            finally
+            {
+                foreach (var p in pages) p.Dispose();
+            }
         }
-        finally
-        {
-            foreach (var p in pages) p.Dispose();
-        }
+        return list;
     }
 
     public async Task<List<YtmTrackRef>> FetchTracksAsync(string browseId, CancellationToken ct = default)

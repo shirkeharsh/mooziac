@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="nav_home" xml:space="preserve"><value>홈</value></data>
+  <data name="nav_browse" xml:space="preserve"><value>둘러보기</value></data>
+  <data name="nav_library" xml:space="preserve"><value>라이브러리</value></data>
+  <data name="nav_settings" xml:space="preserve"><value>설정</value></data>
+  <data name="search_hint" xml:space="preserve"><value>노래, 아티스트, 앨범 검색</value></data>
+  <data name="play" xml:space="preserve"><value>재생</value></data>
+  <data name="pause" xml:space="preserve"><value>일시정지</value></data>
+  <data name="next" xml:space="preserve"><value>다음</value></data>
+  <data name="previous" xml:space="preserve"><value>이전</value></data>
+  <data name="playlists" xml:space="preserve"><value>재생목록</value></data>
+  <data name="liked_songs" xml:space="preserve"><value>좋아요한 곡</value></data>
+  <data name="history" xml:space="preserve"><value>기록</value></data>
+  <data name="downloads" xml:space="preserve"><value>다운로드</value></data>
+  <data name="lyrics" xml:space="preserve"><value>가사</value></data>
+  <data name="equalizer" xml:space="preserve"><value>이퀄라이저</value></data>
+  <data name="language" xml:space="preserve"><value>언어</value></data>
+  <data name="remote_control" xml:space="preserve"><value>원격 제어 (Connect)</value></data>
+  <data name="credits" xml:space="preserve"><value>크레딧 및 오픈소스</value></data>
+  <data name="about" xml:space="preserve"><value>정보</value></data>
+  <data name="cancel" xml:space="preserve"><value>취소</value></data>
+  <data name="close" xml:space="preserve"><value>닫기</value></data>
+  <data name="save" xml:space="preserve"><value>저장</value></data>
+  <data name="import_soundcloud" xml:space="preserve"><value>SoundCloud에서 가져오기</value></data>
+</root>

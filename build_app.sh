@@ -16,8 +16,8 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
     set +a
 fi
 
-APP_VERSION="1.3.2"
-APP_BUILD="31"
+APP_VERSION="1.3.3"
+APP_BUILD="32"
 APP_NAME="Mooziac.app"
 APP_BUNDLE_ID="app.mooziac.mac"
 APP_COPYRIGHT="Copyright © 2026 ThreeTen. All rights reserved."

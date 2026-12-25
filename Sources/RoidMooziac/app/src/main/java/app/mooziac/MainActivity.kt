@@ -113,6 +113,20 @@ import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val tag = newBase.getSharedPreferences("app_locale", android.content.Context.MODE_PRIVATE)
+            .getString("locale_tag", "").orEmpty()
+        if (tag.isNotBlank() && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+            val locale = java.util.Locale.forLanguageTag(tag)
+            java.util.Locale.setDefault(locale)
+            val cfg = android.content.res.Configuration(newBase.resources.configuration)
+            cfg.setLocale(locale)
+            super.attachBaseContext(newBase.createConfigurationContext(cfg))
+        } else {
+            super.attachBaseContext(newBase)
+        }
+    }
+
     private val reviewLounge = MutableStateFlow(false)
     private val pendingJamCode = MutableStateFlow<String?>(null)
     private val isInPip = MutableStateFlow(false)
@@ -490,6 +504,11 @@ class MainActivity : ComponentActivity() {
                                         graph, bottomPadding, active = selectedTab == MooziacTab.SEARCH,
                                         openSettings = { settingsStart = it; showSettings = true },
                                         openPlaylist = { searchPlaylist = it; selectedTab = MooziacTab.LIBRARY },
+                                        onOpenVideoInForYou = { videoTrack ->
+                                            graph.player.playTrackWithRadio(videoTrack)
+                                            graph.player.setMiniPlayerDocked(true)
+                                            selectedTab = MooziacTab.HOME
+                                        },
                                     )
                                 }
                             }

@@ -13,9 +13,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import app.mooziac.core.data.HomeVideoQuality
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -63,16 +69,20 @@ internal fun DockedPlayerFrame(
     openOptions: () -> Unit,
     restore: () -> Unit,
     videoSelected: Boolean,
+    videoQuality: HomeVideoQuality = HomeVideoQuality.AUTO,
+    onSelectVideoQuality: ((HomeVideoQuality) -> Unit)? = null,
+    onEnterFullscreen: (() -> Unit)? = null,
     switchMode: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
     val track = state.currentTrack ?: return
     val lowPower = LocalLowPower.current
     val controls = remember(active) { MutableTransitionState(false) }
+    var showQualityMenu by remember(active) { mutableStateOf(false) }
     val accessibility = LocalAccessibilityManager.current
     var touching by remember(active) { mutableStateOf(false) }
-    LaunchedEffect(controls.targetState, touching) {
-        if (controls.targetState && !touching) {
+    LaunchedEffect(controls.targetState, touching, showQualityMenu) {
+        if (controls.targetState && !touching && !showQualityMenu) {
             delay(accessibility?.calculateRecommendedTimeoutMillis(2_000L, containsControls = true) ?: 2_000L)
             controls.targetState = false
         }
@@ -136,7 +146,7 @@ internal fun DockedPlayerFrame(
             val ink = LocalMooziacTokens.current.textPrimary
             Column(
                 Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 204.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 304.dp)
                     .liquidGlass(backdrop, RoundedCornerShape(20.dp), tintAlpha = 0.52f, elevation = 0.dp)
                     .pointerInput(Unit) {
                         // Keep controls visible for the whole scrub, including a stationary hold.
@@ -162,6 +172,51 @@ internal fun DockedPlayerFrame(
                             Icon(if (videoSelected) Icons.Rounded.FormatQuote else Icons.Rounded.Videocam,
                                 if (videoSelected) "Show lyrics" else "Show music video",
                                 tint = ink, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (onEnterFullscreen != null && videoSelected && switchMode != null) {
+                        IconButton(onClick = { haptics.click(); onEnterFullscreen() }, modifier = Modifier.weight(1f).size(34.dp)) {
+                            Icon(Icons.Rounded.Fullscreen, "Fullscreen video", tint = ink, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    if (onSelectVideoQuality != null && videoSelected && switchMode != null) {
+                        val tokens = LocalMooziacTokens.current
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { haptics.click(); showQualityMenu = true },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) {
+                                Text(
+                                    text = videoQuality.shortLabel,
+                                    color = ink,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showQualityMenu,
+                                onDismissRequest = { showQualityMenu = false },
+                                containerColor = tokens.dialogSurface,
+                            ) {
+                                HomeVideoQuality.entries.forEach { q ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (q == videoQuality) "✓ ${q.label}" else q.label,
+                                                color = if (q == videoQuality) tokens.accent else tokens.textPrimary,
+                                                fontWeight = if (q == videoQuality) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                        },
+                                        onClick = {
+                                            showQualityMenu = false
+                                            onSelectVideoQuality(q)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }

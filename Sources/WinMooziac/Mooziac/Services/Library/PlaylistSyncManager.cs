@@ -36,7 +36,11 @@ public sealed class PlaylistSyncManager
         _session.Dispose();
         _session = new();
         _removedThisSession.Clear();
-        if (signedIn) Schedule();
+        if (signedIn)
+        {
+            SettingsService.Shared.Update(d => d.AutoLibrarySync = true);
+            Schedule();
+        }
         else SettingsService.Shared.Update(d => d.AutoLibrarySync = false);
     }
 
@@ -285,6 +289,8 @@ public sealed class PlaylistSyncManager
                     track.ArtworkUrl, track.Duration, false, now), fromAccount: true);
             }
         }
+        if (summaries.Count > 0)
+            PlaylistManager.Shared.RefreshViews();
 
         var likedTracks = await YtmClient.Shared.FetchTracksAsync("FEmusic_liked_songs", ct);
         ct.ThrowIfCancellationRequested();

@@ -126,6 +126,8 @@ internal fun VideoPlayerStage(
     var hudClearTick by remember { mutableIntStateOf(0) }
     var isSpeedBoost by remember { mutableStateOf(false) }
     var savedSpeedBeforeBoost by remember { mutableFloatStateOf(1f) }
+    var localScrubbing by remember { mutableStateOf(false) }
+    var localScrubFraction by remember { mutableFloatStateOf(0f) }
 
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestPositionMs by rememberUpdatedState(positionMs)
@@ -157,8 +159,8 @@ internal fun VideoPlayerStage(
         }
     }
 
-    LaunchedEffect(showControls, isPlaying) {
-        if (showControls && isPlaying) {
+    LaunchedEffect(showControls, isPlaying, localScrubbing) {
+        if (showControls && isPlaying && !localScrubbing) {
             delay(3200L)
             showControls = false
         }
@@ -401,8 +403,6 @@ internal fun VideoPlayerStage(
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
-            var localScrubbing by remember { mutableStateOf(false) }
-            var localScrubFraction by remember { mutableFloatStateOf(0f) }
             val frac = if (localScrubbing) localScrubFraction else (positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
 
             Box(
@@ -543,34 +543,38 @@ internal fun VideoPlayerStage(
                         }
                     }
                     val latestDur by rememberUpdatedState(dur)
+                    // Single unified gesture handler on a generous 38dp hit target:
+                    // consumes down/move immediately so Gesture Layer 3 can never steal the drag,
+                    // never restarts mid-drag when duration updates, and commits seek once on release.
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(18.dp)
-                            .pointerInput(dur) {
-                                detectTapGestures { offset ->
-                                    val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                    latestSeekTo((ratio * latestDur).toLong())
-                                }
-                            }
-                            .pointerInput(dur) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { start ->
-                                        localScrubbing = true
-                                        localScrubFraction = (start.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                    },
-                                    onDragEnd = {
-                                        latestSeekTo((localScrubFraction * latestDur).toLong())
+                            .height(38.dp)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    val width = size.width.toFloat().coerceAtLeast(1f)
+                                    localScrubbing = true
+                                    localScrubFraction = (down.position.x / width).coerceIn(0f, 1f)
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            change.consume()
+                                            localScrubFraction = (change.position.x / width).coerceIn(0f, 1f)
+                                            if (!change.pressed) {
+                                                latestSeekTo((localScrubFraction * latestDur).toLong())
+                                                break
+                                            }
+                                        }
+                                    } finally {
                                         localScrubbing = false
-                                    },
-                                    onDragCancel = { localScrubbing = false },
-                                ) { change, _ ->
-                                    change.consume()
-                                    localScrubFraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    }
                                 }
                             },
                     ) {
-                        val trackH = (if (localScrubbing) 4.dp else 2.5.dp).toPx()
+                        val trackH = (if (localScrubbing) 4.5.dp else 2.8.dp).toPx()
                         val topY = (size.height - trackH) / 2f
                         val r = CornerRadius(trackH / 2f)
                         drawRoundRect(
@@ -585,10 +589,10 @@ internal fun VideoPlayerStage(
                             size = Size(size.width * frac, trackH),
                             cornerRadius = r,
                         )
-                        val thumbX = (size.width * frac).coerceIn(4.dp.toPx(), size.width - 4.dp.toPx())
+                        val thumbX = (size.width * frac).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
                         drawCircle(
                             color = STAGE_YT_CRIMSON,
-                            radius = (if (localScrubbing) 8.dp else 5.5.dp).toPx(),
+                            radius = (if (localScrubbing) 9.dp else 6.dp).toPx(),
                             center = Offset(thumbX, size.height / 2f),
                         )
                     }

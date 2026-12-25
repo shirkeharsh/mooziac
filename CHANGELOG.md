@@ -4,6 +4,52 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Android 1.0.4] - 2026-12-25
+
+Merry Christmas! 🎄
+
+### Added
+- **Mooziac Connect (LAN Remote Control)**: Pair your Android phone with macOS and Windows desktops over local Wi-Fi using a 6-digit PIN and AES-256-GCM encryption, featuring a sleek dark remote sheet with album art, seek bar, circular transport controls, and one-tap song hand-off.
+- **App Language & Lyrics**: Merged into a single clean settings page with 12 bundled app UI languages (English, Hindi, Spanish, Portuguese, French, German, Japanese, Korean, Arabic, Chinese, Russian, Indonesian) and an independent **Lyrics Language** picker with timestamp-preserving translation and instant reload — plus a **Translate** icon right beside the Now Playing lyrics close arrow.
+- **4K 60fps Video & Smooth Caching**: Expanded **For You** music videos up to `1080p` / `1440p` / `4K (2160p)` with inline quality selection, manual **Fullscreen** button (works even with Auto-Rotate off), swipe-down exit, fullscreen seek bar, `8 MiB` native HTTP range chunks, and disk-cached playback.
+- **SoundCloud Playlist Import**: Import public SoundCloud playlists straight into your library.
+- **Unified Search with Video Button**: Deduplicated matching Song/Video rows and replaced the inline download icon with a **Video** button that opens the music video directly inside **For You** without altering **Mooziac Spaces**.
+- **YouTube Enhancements**: Collapsing search bar on scroll, floating Scroll-to-Top (`↑`) button, native YouTube-style fullscreen/rotation handling, Auto video quality, and hardware-probed VP9/AV1 1440p–4K/HDR toggle.
+
+### Improved & Fixed
+- **Bluetooth Playback Stability**: Fixed Bluetooth fast-slow-fast audio wobble by restoring native float output defaults on `DefaultAudioSink`.
+- **Gapless Audio & Micro-Fades**: True queue-ahead gapless preload, instant Skip Next fast-path, and smooth play/pause edge fades.
+- **Sharper Now Playing Artwork**: Upgraded cover fetching to `l100` CDN quality (`1200px` / `1440px`) and pushed **Full Artwork** fade/blur lower so more of the cover stays crisp.
+- **AirPods Output Icon**: Upgraded Bluetooth output indicator to a refined dual-earbud silhouette.
+- **Home Load Fix on Per-App Locales**: Pinned YouTube Music API `gl`/`hl` to device system locale so language-only per-app locales never cause HTTP 400 errors.
+- **Lyrics Matching**: Added metadata sanitization (strips play counts, `Remix`, `feat.`, multi-artist clutter) with automatic clean-query fallback.
+- **Glitch-Free Video Scrubbing**: Rebuilt YouTube video scrubber with a single unified `awaitEachGesture` handler on a larger `38dp` hit target.
+- **Settings Cleanup**: Reorganized **Controls & Devices**, **App Language & Lyrics**, and kept **Updates & About** strictly focused on updates and version info (no Credits dialog in Settings).
+
+## [Windows 1.0.3] - 2026-12-25
+
+Merry Christmas! 🎄
+
+### Added
+- **Festive Update Screen & Live Progress**: Added gentle snowfall, a Santa cap on the Mooziac icon, and a live download/SHA-256 verification/install progress bar so updating never appears frozen.
+- **Mooziac Connect Server**: LAN remote control server in the system tray menu (`Remote Control (Connect)…`) with 6-digit PIN and AES-256-GCM encryption.
+- **SoundCloud Playlist Import & Extra Lyrics Fallbacks**: Added public SoundCloud import and `SimpMusic` / `NetEase` / `KuGou` lyrics fallbacks.
+- **Localized Resource Packs**: Added 12 language `Resources.resw` string packs.
+
+### Improved & Fixed
+- **Clean Popups & Resizable Windows**: Redesigned `RatingPromptWindow` as a dark 2×2 bento dialog, fixed `DiscordPromptWindow` sizing, enabled resizing on YouTube/Shorts windows, and added a bottom-right resize grip on detached `TrayFlyoutWindow`.
+- **Playlist & Lounge Fixes**: Fixed logged-in playlist sync (`__Secure-3PAPISID`, auto-sync trigger, `FEmusic_library_landing` fallback) and fixed the first-time blank Lounge panel crash.
+
+## [1.3.3] - 2026-12-25
+
+Merry Christmas! 🎄
+
+### Added
+- **Festive Update Screen**: Added gentle snowfall and a Santa cap perched on the Mooziac icon inside the update window.
+- **Mooziac Connect Server**: Added right-click menu bar **Remote Control (Connect)…** with 6-digit PIN, Bonjour/UDP discovery, and AES-256-GCM encryption; the pairing dialog auto-closes once your phone connects.
+- **SoundCloud Playlist Import & Extra Lyrics Fallbacks**: Added public SoundCloud import and `SimpMusic` / `NetEase` / `KuGou` synced LRC fallback providers.
+- **Localized String Catalog**: Added `Localizable.xcstrings` covering 12 languages.
+
 ## [Android 1.0.3] - 2026-12-22
 
 ### Added

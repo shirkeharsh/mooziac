@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="nav_home" xml:space="preserve"><value>ホーム</value></data>
+  <data name="nav_browse" xml:space="preserve"><value>見つける</value></data>
+  <data name="nav_library" xml:space="preserve"><value>ライブラリ</value></data>
+  <data name="nav_settings" xml:space="preserve"><value>設定</value></data>
+  <data name="search_hint" xml:space="preserve"><value>曲・アーティスト・アルバムを検索</value></data>
+  <data name="play" xml:space="preserve"><value>再生</value></data>
+  <data name="pause" xml:space="preserve"><value>一時停止</value></data>
+  <data name="next" xml:space="preserve"><value>次へ</value></data>
+  <data name="previous" xml:space="preserve"><value>前へ</value></data>
+  <data name="playlists" xml:space="preserve"><value>プレイリスト</value></data>
+  <data name="liked_songs" xml:space="preserve"><value>お気に入り</value></data>
+  <data name="history" xml:space="preserve"><value>履歴</value></data>
+  <data name="downloads" xml:space="preserve"><value>ダウンロード</value></data>
+  <data name="lyrics" xml:space="preserve"><value>歌詞</value></data>
+  <data name="equalizer" xml:space="preserve"><value>イコライザー</value></data>
+  <data name="language" xml:space="preserve"><value>言語</value></data>
+  <data name="remote_control" xml:space="preserve"><value>リモコン (Connect)</value></data>
+  <data name="credits" xml:space="preserve"><value>クレジット・OSS</value></data>
+  <data name="about" xml:space="preserve"><value>情報</value></data>
+  <data name="cancel" xml:space="preserve"><value>キャンセル</value></data>
+  <data name="close" xml:space="preserve"><value>閉じる</value></data>
+  <data name="save" xml:space="preserve"><value>保存</value></data>
+  <data name="import_soundcloud" xml:space="preserve"><value>SoundCloudからインポート</value></data>
+</root>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="nav_home" xml:space="preserve"><value>Beranda</value></data>
+  <data name="nav_browse" xml:space="preserve"><value>Jelajahi</value></data>
+  <data name="nav_library" xml:space="preserve"><value>Koleksi</value></data>
+  <data name="nav_settings" xml:space="preserve"><value>Pengaturan</value></data>
+  <data name="search_hint" xml:space="preserve"><value>Cari lagu, artis, album</value></data>
+  <data name="play" xml:space="preserve"><value>Putar</value></data>
+  <data name="pause" xml:space="preserve"><value>Jeda</value></data>
+  <data name="next" xml:space="preserve"><value>Berikutnya</value></data>
+  <data name="previous" xml:space="preserve"><value>Sebelumnya</value></data>
+  <data name="playlists" xml:space="preserve"><value>Playlist</value></data>
+  <data name="liked_songs" xml:space="preserve"><value>Lagu Disukai</value></data>
+  <data name="history" xml:space="preserve"><value>Riwayat</value></data>
+  <data name="downloads" xml:space="preserve"><value>Unduhan</value></data>
+  <data name="lyrics" xml:space="preserve"><value>Lirik</value></data>
+  <data name="equalizer" xml:space="preserve"><value>Equalizer</value></data>
+  <data name="language" xml:space="preserve"><value>Bahasa</value></data>
+  <data name="remote_control" xml:space="preserve"><value>Kontrol Jarak Jauh (Connect)</value></data>
+  <data name="credits" xml:space="preserve"><value>Kredit &amp; Open Source</value></data>
+  <data name="about" xml:space="preserve"><value>Tentang</value></data>
+  <data name="cancel" xml:space="preserve"><value>Batal</value></data>
+  <data name="close" xml:space="preserve"><value>Tutup</value></data>
+  <data name="save" xml:space="preserve"><value>Simpan</value></data>
+  <data name="import_soundcloud" xml:space="preserve"><value>Impor dari SoundCloud</value></data>
+</root>

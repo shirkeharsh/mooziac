@@ -395,7 +395,9 @@ public sealed class OfflineLibraryView : Grid
         const double corner = 22.0;
         _container.CornerRadius = new CornerRadius(corner);
         UiClipHelper.ApplyRoundedClip(_container, (float)corner, (float)corner);
-        _container.Background = new SolidColorBrush(p.BackgroundColor);
+        _container.BorderThickness = new Thickness(1);
+        var opaqueBg = Color.FromArgb(Math.Max((byte)238, p.BackgroundColor.A), p.BackgroundColor.R, p.BackgroundColor.G, p.BackgroundColor.B);
+        _container.Background = new SolidColorBrush(opaqueBg);
         _container.BorderBrush = new SolidColorBrush(p.BorderColor);
         _headerTitle.Foreground = new SolidColorBrush(p.PrimaryTextColor);
         _downloadBar.Background = new SolidColorBrush(Color.FromArgb(40, p.AccentColor.R, p.AccentColor.G, p.AccentColor.B));

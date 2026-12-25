@@ -258,6 +258,75 @@ public sealed class PlaylistManager
         return newId;
     }
 
+    public async Task<(string? PlaylistId, string Title, int AddedCount, int TotalCount, bool Truncated)> ImportSoundCloudPlaylistAsync(
+        string soundCloudUrl,
+        CancellationToken ct = default)
+    {
+        var meta = await SoundCloudPlaylistImporter.FetchPlaylistAsync(soundCloudUrl, ct).ConfigureAwait(false);
+        using var gate = new SemaphoreSlim(4);
+        var matched = new YtmTrackRef?[meta.Tracks.Count];
+
+        var tasks = meta.Tracks.Select(async (item, idx) =>
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                string query = $"{item.Title} {item.Artist}".Trim();
+                var candidates = await Network.YtmClient.Shared
+                    .SearchTracksAsync(query, Network.YtmSearchFilter.Songs, 5, ct)
+                    .ConfigureAwait(false);
+                if (candidates.Count > 0)
+                    matched[idx] = candidates[0];
+            }
+            catch
+            {
+                // Skip individual search failures so the rest of the playlist still imports.
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var ordered = new List<YtmTrackRef>();
+        foreach (var t in matched)
+        {
+            if (t is not null && !string.IsNullOrEmpty(t.VideoId) && seen.Add(t.VideoId))
+                ordered.Add(t);
+        }
+
+        if (ordered.Count == 0)
+            return (null, meta.Title, 0, meta.Tracks.Count, meta.Truncated);
+
+        string title = string.IsNullOrWhiteSpace(meta.Title) ? "SoundCloud Playlist" : meta.Title;
+        string? newId = _db.CreatePlaylist(title);
+        if (newId is null)
+            return (null, title, 0, meta.Tracks.Count, meta.Truncated);
+
+        double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var records = ordered.Select((track, i) => new PlaylistItemRecord(
+            Guid.NewGuid().ToString(),
+            newId,
+            i,
+            "yt",
+            track.VideoId,
+            track.VideoId,
+            null,
+            track.Title,
+            track.Artist,
+            track.ArtworkUrl,
+            track.Duration,
+            false,
+            now)).ToList();
+
+        _db.ReplacePlaylistItems(newId, records);
+        PlaylistsUpdated?.Invoke();
+        return (newId, title, ordered.Count, meta.Tracks.Count, meta.Truncated);
+    }
+
     public void RenamePlaylist(string id, string name)
     {
         _db.RenamePlaylist(id, name);
