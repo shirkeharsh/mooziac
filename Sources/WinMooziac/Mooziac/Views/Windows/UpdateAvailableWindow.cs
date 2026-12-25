@@ -183,7 +183,7 @@ public sealed class UpdateAvailableWindow : WindowEx
         starBtn.Click += (_, _) => OpenUrl("https://github.com/shirkeharsh/mooziac");
         Grid.SetColumn(starBtn, 0);
 
-        var coffeeBtn = new Button { Content = "Buy Me a Coffee" };
+        var coffeeBtn = new Button { Content = "Send a Gift" };
         coffeeBtn.Click += (_, _) => OpenUrl("https://buymeacoffee.com/shirkeharsh");
         Grid.SetColumn(coffeeBtn, 1);
 

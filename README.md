@@ -371,17 +371,18 @@ Mooziac is licensed under the **GNU General Public License v3.0 (GPL-3.0)** and 
 
 ### macOS
 - **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** (Unlicense) — Media downloading and metadata extraction
-- **[SponsorBlock](https://github.com/ajayyy/SponsorBlock)** & **[LRCLIB](https://github.com/tranxuanthang/lrclib)** — Community-powered segment skipping and synchronized lyrics
+- **[SponsorBlock](https://github.com/ajayyy/SponsorBlock)**, **[LRCLIB](https://github.com/tranxuanthang/lrclib)**, **SimpMusic**, **NetEase**, **KuGou**, **lyrics.ovh**, & **SoundCloud oEmbed** — Community-powered segment skipping, synced lyrics, and playlist metadata
 
 ### Windows
 - **[uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home)** (GPL-3.0) — Embedded ad-blocking extension
 - **[FFmpeg](https://github.com/FFmpeg/FFmpeg)** (LGPL / GPL) — Audio/video trimming and fade export
 - **[TagLibSharp](https://github.com/mono/taglib-sharp)** (LGPL-2.1) — Audio metadata tagging
 - **[NAudio](https://github.com/naudio/NAudio)** (MIT), **[WinUIEx](https://github.com/dotMorten/WinUIEx)** (Apache-2.0), **[H.NotifyIcon](https://github.com/HavenDV/H.NotifyIcon)** (MIT), **Microsoft.Data.Sqlite** (MIT), **Windows App SDK**, **WebView2**, & **[Win2D](https://github.com/microsoft/Win2D)**
+- **[LRCLIB](https://github.com/tranxuanthang/lrclib)**, **[SimpMusic](https://github.com/maxrave-dev/SimpMusic)**, **NetEase**, **KuGou**, **lyrics.ovh**, & **SoundCloud oEmbed** — Synchronized lyrics fallbacks and playlist metadata
 
 ### Android
 - **[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)** (`TeamNewPipe/NewPipeExtractor`, GPL-3.0) — Stream extraction
-- **InnerTube & Multi-Provider Lyrics Ecosystems** (GPL-3.0) — `core-innertube` and `core-lyrics` adapted from open-source YouTube Music clients including **[Metrolist](https://github.com/mostafaalagamy/Metrolist)**, **[InnerTune](https://github.com/z-huang/InnerTune)**, **[SimpMusic](https://github.com/maxrave-dev/SimpMusic)**, **Akai / Echo**, **BetterLyrics**, **LyricsPlus**, **[LRCLIB](https://github.com/tranxuanthang/lrclib)**, and **KuGou**
+- **InnerTube & Multi-Provider Lyrics Ecosystems** (GPL-3.0) — `core-innertube` and `core-lyrics` adapted from open-source YouTube Music clients including **[Metrolist](https://github.com/mostafaalagamy/Metrolist)**, **[InnerTune](https://github.com/z-huang/InnerTune)**, **[SimpMusic](https://github.com/maxrave-dev/SimpMusic)**, **Akai / Echo**, **BetterLyrics**, **LyricsPlus**, **[LRCLIB](https://github.com/tranxuanthang/lrclib)**, **NetEase**, **KuGou**, **lyrics.ovh**, and **SoundCloud oEmbed**
 - **AndroidX Media3** (`ExoPlayer`, `MediaSession`, `Transformer`), **Jetpack Compose**, **Material 3**, **Palette**, **DataStore**, **Security-Crypto** (Apache-2.0)
 - **[Haze](https://github.com/chrisbanes/haze)** (`chrisbanes/haze`), **[Coil 3](https://github.com/coil-kt/coil)**, **[OkHttp](https://github.com/square/okhttp)**, **[Ktor](https://github.com/ktorio/ktor)**, **[Timber](https://github.com/JakeWharton/timber)**, **Kotlinx Serialization / Coroutines** (Apache-2.0)
 - **ComposeMeshGradient** (MIT / Apache-2.0)

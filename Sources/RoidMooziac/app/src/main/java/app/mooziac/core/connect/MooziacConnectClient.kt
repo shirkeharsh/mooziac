@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -35,8 +36,18 @@ data class ConnectDevice(
     val lastSeenMs: Long = System.currentTimeMillis(),
 )
 
+data class SavedConnectDevice(
+    val host: String,
+    val port: Int,
+    val name: String,
+    val os: String,
+    val pin: String = "",
+)
+
 data class RemotePlaybackState(
     val connected: Boolean = false,
+    val host: String = "",
+    val port: Int = MooziacConnectClient.DEFAULT_PORT,
     val deviceName: String = "",
     val os: String = "",
     val title: String = "",
@@ -67,8 +78,15 @@ object MooziacConnectClient {
     private val _discovered = MutableStateFlow<List<ConnectDevice>>(emptyList())
     val discovered: StateFlow<List<ConnectDevice>> = _discovered.asStateFlow()
 
+    private val _savedDevices = MutableStateFlow<List<SavedConnectDevice>>(emptyList())
+    val savedDevices: StateFlow<List<SavedConnectDevice>> = _savedDevices.asStateFlow()
+
     private val _state = MutableStateFlow(RemotePlaybackState())
     val state: StateFlow<RemotePlaybackState> = _state.asStateFlow()
+
+    @Volatile var activePin: String = ""
+        private set
+    @Volatile private var lastVolumeSentMs: Long = 0L
 
     private var discoveryJob: Job? = null
     private var connectionJob: Job? = null
@@ -104,6 +122,7 @@ object MooziacConnectClient {
                                 val now = System.currentTimeMillis()
                                 val updated = (_discovered.value.filterNot { it.host == dev.host && it.port == dev.port } + dev)
                                     .filter { now - it.lastSeenMs < 15_000L }
+                                    .sortedWith(compareBy<ConnectDevice>({ it.name.lowercase() }, { it.host }, { it.port }))
                                 _discovered.value = updated
                             }
                         }
@@ -138,6 +157,7 @@ object MooziacConnectClient {
 
         val key = deriveKey(cleanPin)
         currentKey = key
+        activePin = cleanPin
         connectionJob = scope.launch {
             try {
                 val s = Socket()
@@ -149,7 +169,12 @@ object MooziacConnectClient {
 
                 // Handshake frame verifies the PIN immediately via AES-GCM tag.
                 sendJsonInternal(JSONObject().put("type", "cmd").put("action", "hello").put("device", Build.MODEL))
-                _state.value = RemotePlaybackState(connected = true, deviceName = cleanHost)
+                _state.value = RemotePlaybackState(
+                    connected = true,
+                    host = cleanHost,
+                    port = resolvedPort,
+                    deviceName = cleanHost,
+                )
 
                 while (isActive) {
                     val frameLen = input.readInt()
@@ -159,8 +184,16 @@ object MooziacConnectClient {
                     val plain = decrypt(key, payload) ?: error("Wrong PIN or decryption failed")
                     val obj = JSONObject(plain)
                     if (obj.optString("type") == "state") {
+                        val incomingVol = obj.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
+                        val effectiveVol = if (System.currentTimeMillis() - lastVolumeSentMs < 1200L) {
+                            _state.value.volume
+                        } else {
+                            incomingVol
+                        }
                         _state.value = RemotePlaybackState(
                             connected = true,
+                            host = cleanHost,
+                            port = resolvedPort,
                             deviceName = obj.optString("name", cleanHost),
                             os = obj.optString("os", ""),
                             title = obj.optString("title", ""),
@@ -170,7 +203,7 @@ object MooziacConnectClient {
                             isPlaying = obj.optBoolean("isPlaying", false),
                             positionMs = obj.optLong("positionMs", 0L),
                             durationMs = obj.optLong("durationMs", 0L),
-                            volume = obj.optDouble("volume", 1.0).toFloat(),
+                            volume = effectiveVol,
                         )
                     }
                 }
@@ -194,9 +227,14 @@ object MooziacConnectClient {
         socket = null
         out = null
         currentKey = null
+        activePin = ""
     }
 
     fun sendCommand(action: String, value: Double? = null, videoId: String? = null, title: String? = null, artist: String? = null) {
+        if (action == "volume" && value != null) {
+            lastVolumeSentMs = System.currentTimeMillis()
+            _state.value = _state.value.copy(volume = value.toFloat().coerceIn(0f, 1f))
+        }
         scope.launch {
             val obj = JSONObject().put("type", "cmd").put("action", action)
             if (value != null) obj.put("value", value)
@@ -245,5 +283,65 @@ object MooziacConnectClient {
     fun lastHost(context: Context): Pair<String, Int> {
         val p = context.applicationContext.getSharedPreferences("mooziac_connect", Context.MODE_PRIVATE)
         return p.getString("last_host", "").orEmpty() to p.getInt("last_port", DEFAULT_PORT)
+    }
+
+    fun loadSavedDevices(context: Context): List<SavedConnectDevice> {
+        val raw = context.applicationContext
+            .getSharedPreferences("mooziac_connect", Context.MODE_PRIVATE)
+            .getString("saved_devices_json", "[]")
+            .orEmpty()
+        val list = runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val host = o.optString("host").trim()
+                    if (host.isEmpty()) continue
+                    add(
+                        SavedConnectDevice(
+                            host = host,
+                            port = o.optInt("port", DEFAULT_PORT),
+                            name = o.optString("name", host),
+                            os = o.optString("os", "Desktop"),
+                            pin = o.optString("pin", ""),
+                        ),
+                    )
+                }
+            }.sortedWith(compareBy<SavedConnectDevice>({ it.name.lowercase() }, { it.host }, { it.port }))
+        }.getOrDefault(emptyList())
+        _savedDevices.value = list
+        return list
+    }
+
+    fun saveDevice(context: Context, device: SavedConnectDevice) {
+        val current = loadSavedDevices(context)
+        val updated = (current.filterNot { it.host == device.host && it.port == device.port } + device)
+            .sortedWith(compareBy<SavedConnectDevice>({ it.name.lowercase() }, { it.host }, { it.port }))
+        persistSavedDevices(context, updated)
+    }
+
+    fun removeSavedDevice(context: Context, host: String, port: Int) {
+        val updated = loadSavedDevices(context).filterNot { it.host == host && it.port == port }
+        persistSavedDevices(context, updated)
+    }
+
+    private fun persistSavedDevices(context: Context, list: List<SavedConnectDevice>) {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(
+                JSONObject()
+                    .put("host", d.host)
+                    .put("port", d.port)
+                    .put("name", d.name)
+                    .put("os", d.os)
+                    .put("pin", d.pin),
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences("mooziac_connect", Context.MODE_PRIVATE)
+            .edit()
+            .putString("saved_devices_json", arr.toString())
+            .apply()
+        _savedDevices.value = list
     }
 }

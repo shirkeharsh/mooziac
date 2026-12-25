@@ -361,6 +361,17 @@ extension StatusItemManager {
         }
         quickMenu.addItem(connectItem)
 
+        let castItem = NSMenuItem(
+            title: "Cast to Device…",
+            action: #selector(openCastWindow),
+            keyEquivalent: ""
+        )
+        castItem.target = self
+        if let img = NSImage(systemSymbolName: "tv", accessibilityDescription: "Cast to Device") {
+            castItem.image = img
+        }
+        quickMenu.addItem(castItem)
+
         let launchRes = makeCapsuleToggleMenuItem(
             title: "Launch at Login",
             isOn: LaunchAtLoginManager.isEnabled,
@@ -857,6 +868,10 @@ extension StatusItemManager {
         ytConnectItem.target = self
         menu.addItem(ytConnectItem)
 
+        let ytCastItem = NSMenuItem(title: "Cast to Device…", action: #selector(openCastWindow), keyEquivalent: "")
+        ytCastItem.target = self
+        menu.addItem(ytCastItem)
+
         menu.addItem(NSMenuItem.separator())
 
         // Video Quality Submenu
@@ -980,5 +995,9 @@ extension StatusItemManager {
 
     @objc private func openConnectWindow() {
         MooziacConnectWindowController.shared.showWindow()
+    }
+
+    @objc private func openCastWindow() {
+        MooziacCastWindowController.shared.showWindow()
     }
 }

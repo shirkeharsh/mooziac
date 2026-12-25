@@ -19,6 +19,7 @@
         <ToggleMenuFlyoutItem x:Name="AutoPauseItem" Text="Auto-Pause on Disconnect" Click="OnAutoPauseClick" />
         <ToggleMenuFlyoutItem x:Name="ShortcutsItem" Text="Global Media Hotkeys" Click="OnShortcutsClick" />
         <MenuFlyoutItem x:Name="ConnectItem" Text="Remote Control (Connect)…" Click="OnConnectClick" />
+        <MenuFlyoutItem x:Name="CastItem" Text="Cast to Device…" Click="OnCastClick" />
         <ToggleMenuFlyoutItem x:Name="PreventWakeItem" Text="Prevent Wake Auto-Play" Click="OnPreventWakeClick" />
         <ToggleMenuFlyoutItem x:Name="EdgeScrollItem" Text="Edge Scroll Volume" Click="OnEdgeScrollClick" />
         <ToggleMenuFlyoutItem x:Name="LaunchAtLoginItem" Text="Launch at Login" Click="OnLaunchAtLoginClick" />

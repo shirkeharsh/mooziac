@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Check
@@ -62,6 +64,9 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -862,7 +867,12 @@ internal fun SettingsScreen(
                 SettingsSection(stringResource(R.string.remote_control)) {
                     val connectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
                     val discovered by app.mooziac.core.connect.MooziacConnectClient.discovered.collectAsState()
+                    val savedDevices by app.mooziac.core.connect.MooziacConnectClient.savedDevices.collectAsState()
                     var showConnectDialog by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(Unit) {
+                        app.mooziac.core.connect.MooziacConnectClient.loadSavedDevices(context)
+                    }
 
                     SettingsRow(
                         icon = Icons.Rounded.Headphones,
@@ -871,6 +881,8 @@ internal fun SettingsScreen(
                             "Connected · ${connectState.deviceName} (${connectState.os})"
                         } else if (discovered.isNotEmpty()) {
                             "${discovered.size} desktop(s) nearby on Wi-Fi"
+                        } else if (savedDevices.isNotEmpty()) {
+                            "${savedDevices.size} saved device(s)"
                         } else {
                             stringResource(R.string.pair_desktop_hint)
                         },
@@ -878,7 +890,10 @@ internal fun SettingsScreen(
                     ) { SettingsChevron() }
 
                     if (showConnectDialog) {
-                        LaunchedEffect(Unit) { app.mooziac.core.connect.MooziacConnectClient.startDiscovery() }
+                        LaunchedEffect(Unit) {
+                            app.mooziac.core.connect.MooziacConnectClient.loadSavedDevices(context)
+                            app.mooziac.core.connect.MooziacConnectClient.startDiscovery()
+                        }
                         DisposableEffect(Unit) {
                             onDispose { app.mooziac.core.connect.MooziacConnectClient.stopDiscovery() }
                         }
@@ -886,6 +901,8 @@ internal fun SettingsScreen(
                         var hostInput by remember { mutableStateOf(savedHost) }
                         var pinInput by remember { mutableStateOf("") }
                         var dragSeekMs by remember { mutableStateOf<Float?>(null) }
+                        var dragVolume by remember { mutableStateOf<Float?>(null) }
+                        var preMuteVolume by remember { mutableStateOf(0.5f) }
                         val playerSt by graph.player.displayState.collectAsState()
                         val haptics = rememberMooziacHaptics()
 
@@ -905,29 +922,80 @@ internal fun SettingsScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 if (connectState.connected) {
-                                    // Live connection badge
+                                    val isCurrentSaved = savedDevices.any { it.host == connectState.host && it.port == connectState.port }
+                                    // Live connection badge + Save button
                                     Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF35C87A).copy(alpha = 0.14f))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
-                                        Box(
-                                            Modifier
-                                                .size(7.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF35C87A)),
-                                        )
-                                        Text(
-                                            text = "${connectState.deviceName} · ${connectState.os}",
-                                            color = tokens.textPrimary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                                .background(Color(0xFF35C87A).copy(alpha = 0.14f))
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF35C87A)),
+                                            )
+                                            Text(
+                                                text = "${connectState.deviceName} · ${connectState.os}",
+                                                color = tokens.textPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(tokens.glassFill)
+                                                .clickable {
+                                                    haptics.click()
+                                                    if (isCurrentSaved) {
+                                                        app.mooziac.core.connect.MooziacConnectClient.removeSavedDevice(
+                                                            context,
+                                                            connectState.host,
+                                                            connectState.port,
+                                                        )
+                                                    } else if (connectState.host.isNotBlank()) {
+                                                        app.mooziac.core.connect.MooziacConnectClient.saveDevice(
+                                                            context,
+                                                            app.mooziac.core.connect.SavedConnectDevice(
+                                                                host = connectState.host,
+                                                                port = connectState.port,
+                                                                name = connectState.deviceName.ifBlank { connectState.host },
+                                                                os = connectState.os.ifBlank { "Desktop" },
+                                                                pin = app.mooziac.core.connect.MooziacConnectClient.activePin,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isCurrentSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                contentDescription = if (isCurrentSaved) "Saved" else "Save device",
+                                                tint = if (isCurrentSaved) tokens.accent else tokens.textSecondary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = if (isCurrentSaved) "Saved" else "Save",
+                                                color = if (isCurrentSaved) tokens.accent else tokens.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
                                     }
 
                                     // Desktop Now Playing artwork
@@ -1068,6 +1136,77 @@ internal fun SettingsScreen(
                                         }
                                     }
 
+                                    // Volume slider
+                                    val shownVolume = (dragVolume ?: connectState.volume).coerceIn(0f, 1f)
+                                    val volIcon = when {
+                                        shownVolume <= 0.01f -> Icons.Rounded.VolumeOff
+                                        shownVolume < 0.5f -> Icons.Rounded.VolumeDown
+                                        else -> Icons.Rounded.VolumeUp
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(tokens.glassFill)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    haptics.click()
+                                                    val target = if (shownVolume > 0.01f) {
+                                                        preMuteVolume = shownVolume
+                                                        0f
+                                                    } else {
+                                                        preMuteVolume.coerceIn(0.15f, 1f)
+                                                    }
+                                                    dragVolume = null
+                                                    app.mooziac.core.connect.MooziacConnectClient.sendCommand(
+                                                        action = "volume",
+                                                        value = target.toDouble(),
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = volIcon,
+                                                contentDescription = "Volume",
+                                                tint = tokens.textPrimary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Slider(
+                                            value = shownVolume,
+                                            onValueChange = { v ->
+                                                val clamped = v.coerceIn(0f, 1f)
+                                                dragVolume = clamped
+                                                app.mooziac.core.connect.MooziacConnectClient.sendCommand(
+                                                    action = "volume",
+                                                    value = clamped.toDouble(),
+                                                )
+                                            },
+                                            onValueChangeFinished = { dragVolume = null },
+                                            valueRange = 0f..1f,
+                                            modifier = Modifier.weight(1f),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = tokens.accent,
+                                                activeTrackColor = tokens.accent,
+                                                inactiveTrackColor = tokens.glassStrongFill,
+                                            ),
+                                        )
+                                        Text(
+                                            text = "${(shownVolume * 100f).toInt()}%",
+                                            color = tokens.textSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.width(34.dp),
+                                        )
+                                    }
+
                                     // Hand-off current song button
                                     playerSt.currentTrack?.takeIf { !it.isLocal }?.let { cur ->
                                         Button(
@@ -1120,6 +1259,67 @@ internal fun SettingsScreen(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
+                                    if (savedDevices.isNotEmpty()) {
+                                        Text(
+                                            text = "Saved Devices",
+                                            color = tokens.textSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        savedDevices.forEach { dev ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(tokens.glassFill)
+                                                    .clickable {
+                                                        hostInput = dev.host
+                                                        pinInput = dev.pin
+                                                        if (dev.pin.length == 6) {
+                                                            haptics.confirm()
+                                                            app.mooziac.core.connect.MooziacConnectClient.connect(context, dev.host, dev.port, dev.pin)
+                                                        }
+                                                    }
+                                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        "${dev.name} (${dev.os})",
+                                                        color = tokens.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        if (dev.pin.length == 6) "${dev.host} · Tap to connect" else "${dev.host} · Enter PIN",
+                                                        color = tokens.textSecondary,
+                                                        fontSize = 11.5.sp,
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            haptics.click()
+                                                            app.mooziac.core.connect.MooziacConnectClient.removeSavedDevice(context, dev.host, dev.port)
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Remove saved device",
+                                                        tint = SettingsDestructive,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (discovered.isNotEmpty()) {
                                         Text(
                                             text = "Nearby Desktops",
@@ -1129,18 +1329,64 @@ internal fun SettingsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         discovered.forEach { dev ->
+                                            val isSaved = savedDevices.any { it.host == dev.host && it.port == dev.port }
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(tokens.glassFill)
-                                                    .clickable { hostInput = dev.host }
-                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                    .clickable {
+                                                        hostInput = dev.host
+                                                        val savedMatch = savedDevices.firstOrNull { it.host == dev.host && it.port == dev.port }
+                                                        if (savedMatch != null && savedMatch.pin.length == 6) {
+                                                            pinInput = savedMatch.pin
+                                                        }
+                                                    }
+                                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text("${dev.name} (${dev.os})", color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                                Text(dev.host, color = tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        "${dev.name} (${dev.os})",
+                                                        color = tokens.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(dev.host, color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            haptics.click()
+                                                            if (isSaved) {
+                                                                app.mooziac.core.connect.MooziacConnectClient.removeSavedDevice(context, dev.host, dev.port)
+                                                            } else {
+                                                                app.mooziac.core.connect.MooziacConnectClient.saveDevice(
+                                                                    context,
+                                                                    app.mooziac.core.connect.SavedConnectDevice(
+                                                                        host = dev.host,
+                                                                        port = dev.port,
+                                                                        name = dev.name,
+                                                                        os = dev.os,
+                                                                        pin = if (hostInput == dev.host && pinInput.length == 6) pinInput else "",
+                                                                    ),
+                                                                )
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                                        contentDescription = if (isSaved) "Remove saved" else "Save device",
+                                                        tint = if (isSaved) tokens.accent else tokens.textSecondary,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1192,6 +1438,118 @@ internal fun SettingsScreen(
                     }
                 }
 
+            }
+
+            if (section == SettingsPage.CONTROLS) item {
+                val castState by app.mooziac.core.cast.CastDeviceClient.state.collectAsState()
+                val castDevices by app.mooziac.core.cast.CastDeviceClient.devices.collectAsState()
+                var showCastSheet by remember { mutableStateOf(false) }
+
+                SettingsSection("Chromecast") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Headphones,
+                        title = "Cast to TV / Speaker",
+                        subtitle = if (castState.connected) {
+                            "Casting to ${castState.device?.name.orEmpty()} · ${castState.status}"
+                        } else if (castDevices.isNotEmpty()) {
+                            "${castDevices.size} Cast device(s) on Wi-Fi"
+                        } else {
+                            "Stream current song over local Wi-Fi"
+                        },
+                        onClick = { showCastSheet = true },
+                    ) { SettingsChevron() }
+                }
+
+                if (showCastSheet) {
+                    LaunchedEffect(Unit) { app.mooziac.core.cast.CastDeviceClient.startDiscovery(context) }
+                    DisposableEffect(Unit) {
+                        onDispose { app.mooziac.core.cast.CastDeviceClient.stopDiscovery() }
+                    }
+                    val playerSt by graph.player.displayState.collectAsState()
+                    ModalBottomSheet(
+                        onDismissRequest = { showCastSheet = false },
+                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                        containerColor = tokens.dialogSurface,
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("Chromecast", color = tokens.textPrimary, fontFamily = AppDisplayFontFamily, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                            if (castState.connected) {
+                                Text("Connected to ${castState.device?.name.orEmpty()}", color = Color(0xFF35C87A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(castState.title.ifBlank { "Idle" }, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { app.mooziac.core.cast.CastDeviceClient.togglePlayPause() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.onAccent),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).height(44.dp),
+                                    ) { Text(if (castState.isPlaying) "Pause" else "Play", fontWeight = FontWeight.Bold) }
+                                    OutlinedButton(
+                                        onClick = { app.mooziac.core.cast.CastDeviceClient.stopAndDisconnect() },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f).height(44.dp),
+                                    ) { Text("Stop Cast", color = SettingsDestructive) }
+                                }
+                            } else {
+                                if (castDevices.isEmpty()) {
+                                    Text("Searching for Chromecast devices on Wi-Fi…", color = tokens.textSecondary, fontSize = 13.sp)
+                                } else {
+                                    castDevices.forEach { dev ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(tokens.glassFill)
+                                                .clickable {
+                                                    val cur = playerSt.currentTrack
+                                                    if (cur != null) {
+                                                        scope.launch(Dispatchers.IO) {
+                                                            val proxied = if (cur.isLocal) {
+                                                                val f = java.io.File(cur.artworkUrl.takeIf { it.startsWith("/") }.orEmpty())
+                                                                if (f.exists()) app.mooziac.core.cast.CastStreamProxy.hostFile(f, "audio/mpeg") else null
+                                                            } else {
+                                                                val resolved = graph.streamResolver.resolve(cur.id, preferVideo = false)
+                                                                resolved?.let { r ->
+                                                                    app.mooziac.core.cast.CastStreamProxy.hostUrl(r.url, r.headers, r.mimeType)
+                                                                }
+                                                            }
+                                                            if (proxied != null) {
+                                                                app.mooziac.core.cast.CastDeviceClient.castMedia(
+                                                                    device = dev,
+                                                                    mediaUrl = proxied,
+                                                                    mimeType = "audio/mp4",
+                                                                    title = cur.title,
+                                                                    artist = cur.artist,
+                                                                    artworkUrl = cur.artworkUrl,
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Toast.makeText(context, "Play a song first to cast", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column {
+                                                Text(dev.name, color = tokens.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                                Text(dev.host, color = tokens.textSecondary, fontSize = 12.sp)
+                                            }
+                                            Text("Cast", color = tokens.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                                castState.error?.let { err ->
+                                    Text(err, color = SettingsDestructive, fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (section == SettingsPage.SOCIAL) item {

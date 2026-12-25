@@ -35,7 +35,7 @@ internal enum class SettingsPage(@StringRes val titleRes: Int, val title: String
         "Download quality", "Audio quality", "Default format", "Download format", "Automatic", "Saved downloads", "Wi-Fi only", "Original", "M4A", "Opus", "MP3", "Stream cache", "Cache limit", "Clear cache"),
     PERFORMANCE(R.string.settings_page_performance, "Performance", "Low Power Mode", "Keep Screen On", "Battery Optimization", "Data Saver"),
     PRIVACY(R.string.settings_page_privacy, "Library & Privacy", "Default Launch Tab", "Private Session", "Explicit Content Filter"),
-    CONTROLS(R.string.settings_page_controls, "Controls & Devices", "MooziTouch", "Remote Control", "Connect", "Mac", "Windows", "Pause on Disconnect", "Resume on Bluetooth", "Offline Mode"),
+    CONTROLS(R.string.settings_page_controls, "Controls & Devices", "MooziTouch", "Remote Control", "Connect", "Chromecast", "Cast", "TV", "Mac", "Windows", "Pause on Disconnect", "Resume on Bluetooth", "Offline Mode"),
     SOCIAL(R.string.settings_page_social, "Social & Integrations",
         "Listen together", "Display Name", "Start a Lounge", "Join a Lounge", "Lounge code", "Scrobbling", "Last.fm", "ListenBrainz", "Discord Rich Presence"),
     UPDATES(R.string.settings_page_updates, "Updates & About", "Auto Updates", "Check for Updates", "Version"),

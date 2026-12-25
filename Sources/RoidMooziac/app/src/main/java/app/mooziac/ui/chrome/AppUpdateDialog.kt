@@ -7,6 +7,12 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,15 +21,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,7 +103,7 @@ fun AppUpdateDialog(graph: AppGraph) {
                 containerColor = tokens.dialogSurface,
                 titleContentColor = tokens.textPrimary,
                 textContentColor = tokens.textSecondary,
-                title = { Text("New Update Available (${state.release.versionName})") },
+                title = { UpdateDialogHeader(versionLabel = state.release.versionName) },
                 text = {
                     UpdateNotesBody(
                         subtitle = "You are currently running Mooziac ${BuildConfig.VERSION_NAME}.",
@@ -158,6 +172,114 @@ fun AppUpdateDialog(graph: AppGraph) {
         }
 
         else -> Unit
+    }
+}
+
+@Composable
+fun PreviewUpdateDialog(onDismiss: () -> Unit) {
+    val tokens = LocalMooziacTokens.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.dialogSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = { UpdateDialogHeader(versionLabel = "v1.0.4") },
+        text = {
+            UpdateNotesBody(
+                subtitle = "You are currently running Mooziac ${BuildConfig.VERSION_NAME}.",
+                rawNotes = """
+                    ### Android (v1.0.4)
+                    - **Mooziac Connect**: LAN remote control with Mac and Windows.
+                    - **Lossless Addons**: External lossless audio addon support with API key auth.
+                    - **SoundCloud Import**: Import public SoundCloud playlists.
+                    - **Bug Fixes**: Smoother playback, sharper artwork, and YouTube fixes.
+                """.trimIndent(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Download & Install", color = tokens.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Later", color = tokens.textSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun UpdateDialogHeader(versionLabel: String) {
+    val context = LocalContext.current
+    val tokens = LocalMooziacTokens.current
+    val infinite = rememberInfiniteTransition(label = "updateHeaderAnim")
+    val starScale by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "starPulse",
+    )
+    val giftTilt by infinite.animateFloat(
+        initialValue = -10f,
+        targetValue = 10f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "giftWobble",
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "New Update ($versionLabel)",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            IconButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shirkeharsh/mooziac")))
+                    }
+                },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Star,
+                    contentDescription = "Star on GitHub",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(18.dp).graphicsLayer {
+                        scaleX = starScale
+                        scaleY = starScale
+                    },
+                )
+            }
+            IconButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/shirkeharsh")))
+                    }
+                },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.CardGiftcard,
+                    contentDescription = "Send a Gift",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp).graphicsLayer {
+                        rotationZ = giftTilt
+                    },
+                )
+            }
+        }
     }
 }
 

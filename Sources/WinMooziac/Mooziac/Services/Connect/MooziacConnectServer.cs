@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Mooziac.Core.Settings;
+using Mooziac.Services.Audio;
 using Mooziac.Services.Playback;
 
 namespace Mooziac.Services.Connect;
@@ -27,6 +28,7 @@ public sealed class MooziacConnectServer
 
     private readonly object _lock = new();
     private readonly List<TcpClient> _clients = [];
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
     private TcpListener? _listener;
     private UdpClient? _beacon;
     private CancellationTokenSource? _cts;
@@ -224,37 +226,46 @@ public sealed class MooziacConnectServer
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             string action = root.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
-            var np = NowPlayingManager.Shared;
+            double? numericValue = root.TryGetProperty("value", out var v) && v.TryGetDouble(out double d) ? d : null;
+            string vid = root.TryGetProperty("videoId", out var vp) ? vp.GetString() ?? "" : "";
+            string title = root.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "";
+            string artist = root.TryGetProperty("artist", out var ap) ? ap.GetString() ?? "" : "";
 
-            switch (action)
+            // Always marshal onto the WinUI UI thread so CoreWebView2, SMTC, and UI observers never hit RPC_E_WRONG_THREAD.
+            NowPlayingManager.Shared.Enqueue(() =>
             {
-                case "play":
-                    if (!np.CurrentState.IsPlaying) np.TogglePlayPause();
-                    break;
-                case "pause":
-                    if (np.CurrentState.IsPlaying) np.TogglePlayPause();
-                    break;
-                case "toggle":
-                    np.TogglePlayPause();
-                    break;
-                case "next":
-                    np.NextTrack();
-                    break;
-                case "prev":
-                    np.PreviousTrack();
-                    break;
-                case "seek":
-                    if (root.TryGetProperty("value", out var v) && v.TryGetDouble(out double sec))
-                        np.Seek(Math.Max(0, sec));
-                    break;
-                case "play_video":
-                    string vid = root.TryGetProperty("videoId", out var vp) ? vp.GetString() ?? "" : "";
-                    string title = root.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "";
-                    string artist = root.TryGetProperty("artist", out var ap) ? ap.GetString() ?? "" : "";
-                    if (!string.IsNullOrEmpty(vid))
-                        _ = np.PlayOnlineVideoIdAsync(vid, title, artist, "", autoplay: true);
-                    break;
-            }
+                var np = NowPlayingManager.Shared;
+                switch (action)
+                {
+                    case "play":
+                        np.Play();
+                        break;
+                    case "pause":
+                        np.Pause();
+                        break;
+                    case "toggle":
+                        np.TogglePlayPause();
+                        break;
+                    case "next":
+                        np.NextTrack();
+                        break;
+                    case "prev":
+                        np.PreviousTrack();
+                        break;
+                    case "seek":
+                        if (numericValue is double sec)
+                            np.Seek(Math.Max(0, sec));
+                        break;
+                    case "volume":
+                        if (numericValue is double vol)
+                            AppVolumeManager.Shared.SetEffectiveVolume((float)Math.Clamp(vol, 0.0, 1.0));
+                        break;
+                    case "play_video":
+                        if (!string.IsNullOrEmpty(vid))
+                            _ = np.PlayOnlineVideoIdAsync(vid, title, artist, "", autoplay: true);
+                        break;
+                }
+            });
         }
         catch { }
     }
@@ -291,14 +302,22 @@ public sealed class MooziacConnectServer
             if (snapshot.Length > 0)
             {
                 byte[] frame = EncryptFrame(BuildStateJson());
-                foreach (var c in snapshot)
+                await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+                try
                 {
-                    try
+                    foreach (var c in snapshot)
                     {
-                        if (c.Connected)
-                            await c.GetStream().WriteAsync(frame, ct).ConfigureAwait(false);
+                        try
+                        {
+                            if (c.Connected)
+                                await c.GetStream().WriteAsync(frame, ct).ConfigureAwait(false);
+                        }
+                        catch { }
                     }
-                    catch { }
+                }
+                finally
+                {
+                    _writeLock.Release();
                 }
             }
             try { await Task.Delay(1000, ct).ConfigureAwait(false); } catch { break; }
@@ -308,12 +327,22 @@ public sealed class MooziacConnectServer
     private async Task SendStateToAsync(NetworkStream stream, CancellationToken ct)
     {
         byte[] frame = EncryptFrame(BuildStateJson());
-        await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private string BuildStateJson()
     {
         var st = NowPlayingManager.Shared.CurrentState;
+        float vol = 1.0f;
+        try { vol = Math.Clamp(AppVolumeManager.Shared.GetEffectiveVolume(), 0.0f, 1.0f); } catch { }
         return JsonSerializer.Serialize(new
         {
             type = "state",
@@ -326,7 +355,7 @@ public sealed class MooziacConnectServer
             isPlaying = st.IsPlaying,
             positionMs = (long)Math.Max(0, st.CurrentTime * 1000),
             durationMs = (long)Math.Max(0, st.Duration * 1000),
-            volume = 1.0
+            volume = Math.Round(vol, 3)
         });
     }
 }

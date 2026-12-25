@@ -301,7 +301,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
         alert.icon = NSImage(size: NSSize(width: 0.1, height: 0.1))
 
         _ = alert.addButton(withTitle: "Update Now (In-App)")
-        let coffeeButton = alert.addButton(withTitle: "Buy Me a Coffee ☕️")
+        let coffeeButton = alert.addButton(withTitle: "Send a Gift")
         let starButton = alert.addButton(withTitle: "Star on GitHub ⭐")
         _ = alert.addButton(withTitle: "Later")
         self.pendingWebURL = webURL

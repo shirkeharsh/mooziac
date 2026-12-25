@@ -5,7 +5,13 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.TextureView
 import android.view.WindowManager
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
@@ -304,21 +310,59 @@ internal fun DockedMusicCard(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(fsFmt(fsPos), color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp)
-                                Slider(
-                                    value = fsPos.toFloat(),
-                                    onValueChange = { fsScrub = it },
-                                    onValueChangeFinished = {
-                                        fsScrub?.let { graph.player.seekTo(it.toLong()) }
-                                        fsScrub = null
-                                    },
-                                    valueRange = 0f..fsDuration.toFloat(),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = tokens.accent,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
+                                val fsFrac = (fsPos.toFloat() / fsDuration.toFloat()).coerceIn(0f, 1f)
+                                val isScrubbing = fsScrub != null
+                                Canvas(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .pointerInput(Unit) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                                var ratio = (down.position.x / w).coerceIn(0f, 1f)
+                                                fsScrub = ratio * fsDuration
+                                                try {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                        change.consume()
+                                                        ratio = (change.position.x / w).coerceIn(0f, 1f)
+                                                        fsScrub = ratio * fsDuration
+                                                        if (!change.pressed) {
+                                                            graph.player.seekTo((ratio * fsDuration).toLong())
+                                                            break
+                                                        }
+                                                    }
+                                                } finally {
+                                                    fsScrub = null
+                                                }
+                                            }
+                                        },
+                                ) {
+                                    val trackH = (if (isScrubbing) 4.dp else 2.5.dp).toPx()
+                                    val topY = (size.height - trackH) / 2f
+                                    val r = CornerRadius(trackH / 2f)
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = 0.28f),
+                                        topLeft = Offset(0f, topY),
+                                        size = Size(size.width, trackH),
+                                        cornerRadius = r,
+                                    )
+                                    drawRoundRect(
+                                        color = tokens.accent,
+                                        topLeft = Offset(0f, topY),
+                                        size = Size(size.width * fsFrac, trackH),
+                                        cornerRadius = r,
+                                    )
+                                    val thumbX = (size.width * fsFrac).coerceIn(5.dp.toPx(), size.width - 5.dp.toPx())
+                                    drawCircle(
+                                        color = Color.White,
+                                        radius = (if (isScrubbing) 7.dp else 4.5.dp).toPx(),
+                                        center = Offset(thumbX, size.height / 2f),
+                                    )
+                                }
                                 Text(fsFmt(state.durationMs), color = Color.White.copy(alpha = 0.85f), fontSize = 11.5.sp)
                             }
                         }

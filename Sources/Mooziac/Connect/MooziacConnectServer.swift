@@ -263,6 +263,10 @@ public final class MooziacConnectServer {
                 if let sec = (obj["value"] as? NSNumber)?.doubleValue {
                     np.seek(to: max(0, sec))
                 }
+            case "volume":
+                if let vol = (obj["value"] as? NSNumber)?.doubleValue {
+                    AppVolumeManager.shared.setEffectiveVolume(Float(max(0.0, min(1.0, vol))))
+                }
             case "play_video":
                 if let vid = obj["videoId"] as? String, !vid.isEmpty {
                     let title = obj["title"] as? String ?? ""
@@ -313,7 +317,7 @@ public final class MooziacConnectServer {
             "isPlaying": st.isPlaying,
             "positionMs": Int64(max(0, st.currentTime * 1000)),
             "durationMs": Int64(max(0, st.duration * 1000)),
-            "volume": 1.0
+            "volume": Double(max(0.0, min(1.0, AppVolumeManager.shared.getEffectiveVolume())))
         ]
     }
 
