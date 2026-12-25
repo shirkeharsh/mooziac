@@ -17,6 +17,7 @@ Merry Christmas!
 - **Video & YouTube Enhancements**: Expanded **For You** music videos with inline quality selection, manual fullscreen with slim seek bar, swipe-down exit, collapsing YouTube search bar on scroll, floating Scroll-to-Top button, and native YouTube-style fullscreen/rotation handling.
 - **Lyrics & Translation**: Combined language and lyrics settings, added a **Translate** button next to the Now Playing lyrics close arrow, timestamp-preserving translation, and improved lyrics query matching.
 - **Festive Update Screen**: Added animated **Star** and **Send a Gift** buttons on the update dialog.
+- **Equalizer & Spatial Audio**: Unified 10-band/System EQ with **Studio Clarity** and **Spatial Audio** support.
 
 ### Improved & Fixed
 - **Bluetooth Playback Stability**: Fixed Bluetooth fast-slow-fast audio wobble by restoring native float output defaults on `DefaultAudioSink`.
@@ -41,6 +42,7 @@ Merry Christmas!
 ### Improved & Fixed
 - **Clean Popups & Resizable Windows**: Redesigned `RatingPromptWindow` as a dark 2x2 dialog, fixed `DiscordPromptWindow` sizing, enabled resizing on YouTube/Shorts windows, and removed the bottom-right player resize-grip arrow.
 - **Playlist & Lounge Fixes**: Fixed logged-in playlist sync (`__Secure-3PAPISID`, auto-sync trigger, `FEmusic_library_landing` fallback) and fixed the first-time blank Lounge panel crash.
+- **Discord RPC & Tray Scroll Volume**: Fixed Discord Rich Presence progress sync and added tray icon scroll-wheel volume control.
 
 ## [1.3.3] - 2026-12-25
 
@@ -52,6 +54,9 @@ Merry Christmas!
 - **Festive Update Screen**: Added gentle snowfall, a Santa cap perched on the Mooziac icon, and **Send a Gift** inside the update window.
 - **SoundCloud Playlist Import & Extra Lyrics Fallbacks**: Added public SoundCloud import and `SimpMusic` / `NetEase` / `KuGou` / `lyrics.ovh` synced LRC fallback providers.
 - **Localized String Catalog**: Added `Localizable.xcstrings` covering 12 languages.
+
+### Fixed
+- **Global Keyboard Shortcuts (#10)**: Removed conflicting `⌘⇧` default shortcuts so standard macOS text-selection shortcuts are never interrupted (defaults are now strictly `⌃⌥`), and added **Customize Shortcuts…** in the menu bar to toggle, remap with conflict warnings, or reset shortcuts.
 
 ## [Android 1.0.3] - 2026-12-22
 
