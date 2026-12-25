@@ -191,6 +191,7 @@ public sealed class TrayIconManager : IDisposable
         _ = RatingPromptManager.Shared;
         if (Core.Services.UpdatesAndRatings.DiscordInviteService.Shared.TryConsumeFirstLaunchPopup())
             new DiscordPromptWindow().Activate();
+        ChristmasGiftWindow.ShowIfNeeded();
     }
 
     private void OnTrayLeftClick()
