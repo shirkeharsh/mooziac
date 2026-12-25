@@ -721,7 +721,7 @@ public sealed class NowPlayingManager
         });
     }
 
-    private void Enqueue(Action action)
+    public void Enqueue(Action action)
     {
         if (_dispatcher is not null && !_dispatcher.HasThreadAccess)
             _dispatcher.TryEnqueue(() => action());
