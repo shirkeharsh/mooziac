@@ -19,6 +19,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     private var pendingNewVersion: String = ""
     private var pendingFallbackURL: URL?
     private var pendingWebURL: URL?
+    private var updatePromptWindowController: UpdatePromptWindowController?
 
     public override init() {
         super.init()
@@ -291,197 +292,29 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     }
 
     private func showUpdateAvailableAlert(newVersion: String, releaseNotes: String, zipURL: URL?, dmgURL: URL?, webURL: URL?) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Merry Christmas! 🎄 New Update Available (\(newVersion))"
-
-        let formattedNotes = formatCompactReleaseNotes(releaseNotes)
-        alert.informativeText = "You are currently running Mooziac \(currentVersion).\n\nHighlights:\n\(formattedNotes)"
-        alert.alertStyle = .informational
-        alert.icon = NSImage(size: NSSize(width: 0.1, height: 0.1))
-
-        _ = alert.addButton(withTitle: "Update Now (In-App)")
-        let coffeeButton = alert.addButton(withTitle: "Send a Gift")
-        let starButton = alert.addButton(withTitle: "Star on GitHub ⭐")
-        _ = alert.addButton(withTitle: "Later")
         self.pendingWebURL = webURL
-
-        coffeeButton.target = self
-        coffeeButton.action = #selector(coffeeButtonClicked(_:))
-
-        starButton.target = self
-        starButton.action = #selector(starOnGitHubClicked(_:))
-
-        alert.layout()
-
-        let win = alert.window
-        if let cv = win.contentView {
-            var iconView: NSView?
-            var titleField: NSTextField?
-            var infoField: NSTextField?
-
-            func findViews(_ v: NSView) {
-                for sub in v.subviews {
-                    if sub is NSImageView {
-                        iconView = sub
-                    } else if let tf = sub as? NSTextField {
-                        if tf.stringValue.contains("New Update Available") {
-                            titleField = tf
-                        } else if tf.stringValue.contains("Highlights") || tf.stringValue.contains("currently running") {
-                            infoField = tf
-                        }
-                    }
-                    findViews(sub)
+        let formattedNotes = formatCompactReleaseNotes(releaseNotes)
+        let controller = UpdatePromptWindowController(
+            currentVersion: currentVersion,
+            newVersion: newVersion,
+            formattedNotes: formattedNotes,
+            onUpdate: { [weak self] in
+                guard let self = self else { return }
+                if let zipURL = zipURL {
+                    self.startInAppDownloadAndInstall(newVersion: newVersion, zipURL: zipURL, fallbackURL: dmgURL ?? webURL)
+                } else if let downloadURL = dmgURL {
+                    NSWorkspace.shared.open(downloadURL)
                 }
+            },
+            onStar: { [weak self] in
+                self?.starOnGitHubClicked(self as Any)
             }
-            findViews(cv)
-
-            iconView?.isHidden = true
-            iconView?.frame = .zero
-
-            let margin: CGFloat = 28.0
-
-            // Measure button intrinsic sizes to guarantee ample spacing with zero overlap
-            var btnStarWidth: CGFloat = 135.0
-            var btnCoffeeWidth: CGFloat = 160.0
-            var btnLaterWidth: CGFloat = 75.0
-            var btnUpdateWidth: CGFloat = 160.0
-
-            if alert.buttons.count >= 4 {
-                let btnUpdate = alert.buttons[0]
-                let btnCoffee = alert.buttons[1]
-                let btnStar = alert.buttons[2]
-                let btnLater = alert.buttons[3]
-
-                btnStar.sizeToFit()
-                btnCoffee.sizeToFit()
-                btnLater.sizeToFit()
-                btnUpdate.sizeToFit()
-
-                btnStarWidth = btnStar.frame.width
-                btnCoffeeWidth = btnCoffee.frame.width
-                btnLaterWidth = btnLater.frame.width
-                btnUpdateWidth = max(btnUpdate.frame.width, 150.0)
-            }
-
-            let minGapBetweenGroups: CGFloat = 40.0
-            let totalButtonsWidth = margin + btnStarWidth + 10.0 + btnCoffeeWidth + minGapBetweenGroups + btnLaterWidth + 12.0 + btnUpdateWidth + margin
-            let customWidth: CGFloat = max(660.0, ceil(totalButtonsWidth))
-            let targetWidth = customWidth - (margin * 2)
-
-            var winFrame = win.frame
-            winFrame.size.width = customWidth
-
-            let pStyle = NSMutableParagraphStyle()
-            pStyle.lineSpacing = 5.0
-            let attrStr = NSMutableAttributedString(
-                string: infoField?.stringValue ?? alert.informativeText,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 14.0, weight: .regular),
-                    .foregroundColor: NSColor.labelColor,
-                    .paragraphStyle: pStyle
-                ]
-            )
-            infoField?.attributedStringValue = attrStr
-
-            let neededTextSize = attrStr.boundingRect(
-                with: NSSize(width: targetWidth, height: 2000),
-                options: [.usesLineFragmentOrigin, .usesFontLeading]
-            ).size
-            let maxInfoHeight: CGFloat = 260.0
-            let neededInfoHeight = min(ceil(neededTextSize.height) + 12, maxInfoHeight)
-            let titleHeight: CGFloat = 26.0
-
-            let neededTotalHeight: CGFloat = 28 + titleHeight + 14 + neededInfoHeight + 24 + 32 + 20
-
-            let heightDelta = neededTotalHeight - winFrame.size.height
-            winFrame.size.height = neededTotalHeight
-            winFrame.origin.y -= heightDelta
-            win.setFrame(winFrame, display: true)
-
-            if ceil(neededTextSize.height) + 12 > maxInfoHeight, let tf = infoField {
-                let scrollView = NSScrollView(frame: NSRect(x: margin, y: 68, width: targetWidth, height: maxInfoHeight))
-                scrollView.hasVerticalScroller = true
-                scrollView.drawsBackground = false
-                scrollView.borderType = .noBorder
-
-                let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: targetWidth - 14, height: ceil(neededTextSize.height) + 8))
-                textView.isEditable = false
-                textView.isSelectable = true
-                textView.drawsBackground = false
-                textView.textContainer?.lineFragmentPadding = 0
-                textView.textStorage?.setAttributedString(attrStr)
-
-                scrollView.documentView = textView
-                tf.isHidden = true
-                cv.addSubview(scrollView)
-            }
-
-            // Layout 4 buttons neatly across customWidth:
-            // Left side: Support actions [⭐ Star on GitHub] [☕️ Buy Me a Coffee]
-            // Right side: Decision actions [Later] [Update Now (In-App)]
-            if alert.buttons.count >= 4 {
-                let btnUpdate = alert.buttons[0]
-                let btnCoffee = alert.buttons[1]
-                let btnStar = alert.buttons[2]
-                let btnLater = alert.buttons[3]
-
-                var starFrame = btnStar.frame
-                starFrame.origin.x = margin
-                starFrame.origin.y = 18.0
-                btnStar.frame = starFrame
-
-                var coffeeFrame = btnCoffee.frame
-                coffeeFrame.origin.x = starFrame.maxX + 10.0
-                coffeeFrame.origin.y = 18.0
-                btnCoffee.frame = coffeeFrame
-
-                var updateFrame = btnUpdate.frame
-                updateFrame.size.width = btnUpdateWidth
-                updateFrame.origin.x = customWidth - margin - updateFrame.size.width
-                updateFrame.origin.y = 18.0
-                btnUpdate.frame = updateFrame
-
-                var laterFrame = btnLater.frame
-                laterFrame.origin.x = updateFrame.minX - 12.0 - laterFrame.size.width
-                laterFrame.origin.y = 18.0
-                btnLater.frame = laterFrame
-            }
-
-            let totalH = cv.bounds.height
-            let festiveIconSize: CGFloat = 34.0
-            let festiveIconView = NSImageView(frame: NSRect(x: margin, y: totalH - 28 - titleHeight - 4, width: festiveIconSize, height: festiveIconSize))
-            festiveIconView.image = Self.makeFestiveUpdateIcon(size: festiveIconSize)
-            cv.addSubview(festiveIconView)
-
-            if let title = titleField {
-                title.font = NSFont.systemFont(ofSize: 18, weight: .bold)
-                title.textColor = .labelColor
-                let iconOffset = festiveIconSize + 10.0
-                title.frame = NSRect(x: margin + iconOffset, y: totalH - 28 - titleHeight, width: targetWidth - iconOffset, height: titleHeight)
-            }
-
-            if let info = infoField {
-                let titleMinY = titleField?.frame.minY ?? (totalH - 28 - titleHeight)
-                info.frame = NSRect(x: margin, y: titleMinY - 14 - neededInfoHeight, width: targetWidth, height: neededInfoHeight)
-            }
-
-            // Gentle, subtle snowfall layer drifting softly behind text & controls
-            Self.attachSnowfallLayer(to: cv)
-        }
-
-        win.center()
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            if let zipURL = zipURL {
-                self.startInAppDownloadAndInstall(newVersion: newVersion, zipURL: zipURL, fallbackURL: dmgURL ?? webURL)
-            } else if let downloadURL = dmgURL {
-                NSWorkspace.shared.open(downloadURL)
-            }
-        }
+        )
+        self.updatePromptWindowController = controller
+        controller.showPrompt()
     }
 
-    private static func makeFestiveUpdateIcon(size: CGFloat) -> NSImage {
+    static func makeFestiveUpdateIcon(size: CGFloat) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
             let appIcon = NSApp.applicationIconImage ?? Bundle.main.image(forResource: "MenuBarIcon")
             appIcon?.draw(in: NSRect(x: 2, y: 1, width: size - 8, height: size - 8))
@@ -490,47 +323,6 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
         }
         img.isTemplate = false
         return img
-    }
-
-    private static func attachSnowfallLayer(to view: NSView) {
-        view.wantsLayer = true
-        guard let rootLayer = view.layer else { return }
-        let emitter = CAEmitterLayer()
-        emitter.frame = view.bounds
-        emitter.emitterPosition = CGPoint(x: view.bounds.midX, y: view.bounds.height + 10)
-        emitter.emitterSize = CGSize(width: view.bounds.width, height: 1)
-        emitter.emitterShape = .line
-        emitter.masksToBounds = true
-        emitter.zPosition = -1
-
-        let flakeImg = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { _ in
-            NSColor.white.withAlphaComponent(0.75).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 6, height: 6)).fill()
-            return true
-        }
-        var rect = CGRect(x: 0, y: 0, width: 8, height: 8)
-        let cgFlake = flakeImg.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-
-        let cell = CAEmitterCell()
-        cell.contents = cgFlake
-        cell.birthRate = 7.0
-        cell.lifetime = 9.0
-        cell.velocity = -26.0
-        cell.velocityRange = 12.0
-        cell.xAcceleration = 4.0
-        cell.emissionLongitude = .pi
-        cell.emissionRange = 0.25
-        cell.scale = 0.45
-        cell.scaleRange = 0.28
-        cell.alphaSpeed = -0.06
-        emitter.emitterCells = [cell]
-        rootLayer.insertSublayer(emitter, at: 0)
-    }
-
-    @objc private func coffeeButtonClicked(_ sender: Any) {
-        if let coffeeURL = URL(string: "https://buymeacoffee.com/shirkeharsh") {
-            NSWorkspace.shared.open(coffeeURL)
-        }
     }
 
     @objc private func starOnGitHubClicked(_ sender: Any) {
@@ -761,5 +553,160 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
         alert.alertStyle = style
         alert.addButton(withTitle: "OK")
         alert.runModal()
+    }
+}
+
+/// Lightweight, zero-lag native update prompt window (replaces NSAlert frame-hacking + CAEmitterLayer).
+private final class UpdatePromptWindowController: NSWindowController {
+    private let onUpdate: () -> Void
+    private let onStar: () -> Void
+
+    init(currentVersion: String, newVersion: String, formattedNotes: String, onUpdate: @escaping () -> Void, onStar: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        self.onStar = onStar
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Mooziac Update"
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.center()
+        super.init(window: window)
+
+        buildUI(currentVersion: currentVersion, newVersion: newVersion, formattedNotes: formattedNotes)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func buildUI(currentVersion: String, newVersion: String, formattedNotes: String) {
+        guard let cv = window?.contentView else { return }
+
+        let root = NSStackView()
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.spacing = 12
+        root.edgeInsets = NSEdgeInsets(top: 22, left: 24, bottom: 20, right: 24)
+        root.translatesAutoresizingMaskIntoConstraints = false
+
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 10
+
+        let iconView = NSImageView()
+        iconView.image = UpdateManager.makeFestiveUpdateIcon(size: 36)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 36),
+            iconView.heightAnchor.constraint(equalToConstant: 36)
+        ])
+
+        let title = NSTextField(labelWithString: "New Update Available (\(newVersion))")
+        title.font = NSFont.systemFont(ofSize: 18, weight: .bold)
+        title.textColor = .labelColor
+
+        header.addArrangedSubview(iconView)
+        header.addArrangedSubview(title)
+
+        let subtitle = NSTextField(labelWithString: "You are currently running Mooziac \(currentVersion).")
+        subtitle.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        subtitle.textColor = .secondaryLabelColor
+
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.55)
+        scrollView.wantsLayer = true
+        scrollView.layer?.cornerRadius = 10
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        let pStyle = NSMutableParagraphStyle()
+        pStyle.lineSpacing = 4.0
+        let attr = NSAttributedString(
+            string: formattedNotes,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: pStyle
+            ]
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 492, height: 220))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 12, height: 10)
+        textView.textStorage?.setAttributedString(attr)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        scrollView.documentView = textView
+
+        let footer = NSStackView()
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 10
+        footer.translatesAutoresizingMaskIntoConstraints = false
+
+        let starBtn = NSButton(title: "Star on GitHub", target: self, action: #selector(handleStar))
+        starBtn.bezelStyle = .rounded
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let laterBtn = NSButton(title: "Later", target: self, action: #selector(handleLater))
+        laterBtn.bezelStyle = .rounded
+
+        let updateBtn = NSButton(title: "Update Now (In-App)", target: self, action: #selector(handleUpdate))
+        updateBtn.bezelStyle = .rounded
+        updateBtn.keyEquivalent = "\r"
+
+        footer.addArrangedSubview(starBtn)
+        footer.addArrangedSubview(spacer)
+        footer.addArrangedSubview(laterBtn)
+        footer.addArrangedSubview(updateBtn)
+
+        root.addArrangedSubview(header)
+        root.addArrangedSubview(subtitle)
+        root.addArrangedSubview(scrollView)
+        root.addArrangedSubview(footer)
+
+        cv.addSubview(root)
+        NSLayoutConstraint.activate([
+            root.topAnchor.constraint(equalTo: cv.topAnchor),
+            root.bottomAnchor.constraint(equalTo: cv.bottomAnchor),
+            root.leadingAnchor.constraint(equalTo: cv.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: cv.trailingAnchor),
+            scrollView.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48),
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 210),
+            footer.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48)
+        ])
+    }
+
+    func showPrompt() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.center()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func handleStar() {
+        onStar()
+    }
+
+    @objc private func handleLater() {
+        close()
+    }
+
+    @objc private func handleUpdate() {
+        close()
+        onUpdate()
     }
 }

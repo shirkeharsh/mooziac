@@ -223,15 +223,6 @@ private fun UpdateDialogHeader(versionLabel: String) {
         ),
         label = "starPulse",
     )
-    val giftTilt by infinite.animateFloat(
-        initialValue = -10f,
-        targetValue = 10f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "giftWobble",
-    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -243,44 +234,94 @@ private fun UpdateDialogHeader(versionLabel: String) {
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IconButton(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shirkeharsh/mooziac")))
-                    }
+        IconButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shirkeharsh/mooziac")))
+                }
+            },
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Star,
+                contentDescription = "Star on GitHub",
+                tint = tokens.accent,
+                modifier = Modifier.size(18.dp).graphicsLayer {
+                    scaleX = starScale
+                    scaleY = starScale
                 },
-                modifier = Modifier.size(32.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.Star,
-                    contentDescription = "Star on GitHub",
-                    tint = tokens.accent,
-                    modifier = Modifier.size(18.dp).graphicsLayer {
-                        scaleX = starScale
-                        scaleY = starScale
-                    },
-                )
-            }
-            IconButton(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/shirkeharsh")))
-                    }
-                },
-                modifier = Modifier.size(32.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun ChristmasGiftDialog() {
+    val context = LocalContext.current
+    val tokens = LocalMooziacTokens.current
+    val prefs = remember { context.applicationContext.getSharedPreferences("mooziac_prefs", android.content.Context.MODE_PRIVATE) }
+    val key = "shown_christmas_gift_1_0_4"
+    var visible by remember { mutableStateOf(!prefs.getBoolean(key, false)) }
+    if (!visible) return
+
+    val infinite = rememberInfiniteTransition(label = "xmasGiftAnim")
+    val giftTilt by infinite.animateFloat(
+        initialValue = -10f,
+        targetValue = 10f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "giftWobble",
+    )
+
+    fun dismiss() {
+        prefs.edit().putBoolean(key, true).apply()
+        visible = false
+    }
+
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        containerColor = tokens.dialogSurface,
+        titleContentColor = tokens.textPrimary,
+        textContentColor = tokens.textSecondary,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     Icons.Rounded.CardGiftcard,
-                    contentDescription = "Send a Gift",
-                    tint = tokens.textSecondary,
-                    modifier = Modifier.size(18.dp).graphicsLayer {
-                        rotationZ = giftTilt
-                    },
+                    contentDescription = "Gift",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = giftTilt },
                 )
+                Text("Merry Christmas!", fontSize = 19.sp, fontWeight = FontWeight.Bold)
             }
-        }
-    }
+        },
+        text = {
+            Text(
+                text = "Thanks for updating to Mooziac ${BuildConfig.VERSION_NAME}! Wishing you a cozy holiday full of great music. If you enjoy Mooziac, feel free to send a holiday gift.",
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                dismiss()
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/shirkeharsh")))
+                }
+            }) {
+                Text("Send a Gift", color = tokens.accent, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = ::dismiss) {
+                Text("Maybe Later", color = tokens.textSecondary)
+            }
+        },
+    )
 }
 
 private sealed interface ChangelogLine {

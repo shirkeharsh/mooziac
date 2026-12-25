@@ -174,7 +174,6 @@ public sealed class UpdateAvailableWindow : WindowEx
 
         var actions = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -182,10 +181,6 @@ public sealed class UpdateAvailableWindow : WindowEx
         var starBtn = new Button { Content = "Star on GitHub" };
         starBtn.Click += (_, _) => OpenUrl("https://github.com/shirkeharsh/mooziac");
         Grid.SetColumn(starBtn, 0);
-
-        var coffeeBtn = new Button { Content = "Send a Gift" };
-        coffeeBtn.Click += (_, _) => OpenUrl("https://buymeacoffee.com/shirkeharsh");
-        Grid.SetColumn(coffeeBtn, 1);
 
         _laterBtn = new Button { Content = "Later" };
         _laterBtn.Click += (_, _) =>
@@ -195,7 +190,7 @@ public sealed class UpdateAvailableWindow : WindowEx
             else
                 Complete(false);
         };
-        Grid.SetColumn(_laterBtn, 3);
+        Grid.SetColumn(_laterBtn, 2);
 
         _updateBtn = new Button
         {
@@ -203,10 +198,9 @@ public sealed class UpdateAvailableWindow : WindowEx
             Style = Application.Current.Resources.TryGetValue("AccentButtonStyle", out var styleObj) && styleObj is Style s ? s : null
         };
         _updateBtn.Click += (_, _) => StartUpdate();
-        Grid.SetColumn(_updateBtn, 4);
+        Grid.SetColumn(_updateBtn, 3);
 
         actions.Children.Add(starBtn);
-        actions.Children.Add(coffeeBtn);
         actions.Children.Add(_laterBtn);
         actions.Children.Add(_updateBtn);
 

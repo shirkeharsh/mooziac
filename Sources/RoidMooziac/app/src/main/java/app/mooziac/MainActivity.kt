@@ -79,6 +79,7 @@ import app.mooziac.core.permissions.AppPermissions
 import app.mooziac.core.update.REVIEW_UPDATE
 import app.mooziac.ui.chrome.rememberJamActions
 import app.mooziac.ui.chrome.AppUpdateDialog
+import app.mooziac.ui.chrome.ChristmasGiftDialog
 import app.mooziac.ui.chrome.FloatingGlassNavBar
 import app.mooziac.ui.chrome.FloatingMiniPlayer
 import app.mooziac.ui.chrome.MiniPlayerDock
@@ -786,6 +787,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AppUpdateDialog(graph = graph)
+                ChristmasGiftDialog()
                 app.mooziac.ui.onboarding.WelcomeTourHost(graph) { page ->
                     settingsStart = page
                     showSettings = true

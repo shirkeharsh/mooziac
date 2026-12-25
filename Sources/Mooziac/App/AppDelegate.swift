@@ -99,6 +99,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DiscordInviteManager.shared.presentFirstLaunchPopupIfNeeded()
         }
 
+        // Show one-time post-update Merry Christmas gift prompt (fires once per version)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) {
+            ChristmasGiftPrompt.shared.presentIfNeeded()
+        }
+
         // Check for updates in background (throttled to once every 24h)
         DispatchQueue.global().asyncAfter(deadline: .now() + 6.0) {
             UpdateManager.shared.checkForUpdates(userInitiated: false)
