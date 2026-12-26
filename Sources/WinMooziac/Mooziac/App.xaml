@@ -7,6 +7,9 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="InlinePlaylistTrackTemplate">
+                <Border />
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

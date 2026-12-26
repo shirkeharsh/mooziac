@@ -43,6 +43,7 @@ public sealed class MainShellView : Grid
     }
 
     public ShellMode CurrentMode => _mode;
+    internal FrameworkElement BrowserCaptionRegion => _headerView.CaptionRegion;
     public DynamicIslandPlayerView PlayerView => _playerView;
     public YTMWebView WebView => _ytmWebView;
     public bool IsTextEditing => _playerView.IsTextEditing || _playlistLibrary.IsTextEditing;

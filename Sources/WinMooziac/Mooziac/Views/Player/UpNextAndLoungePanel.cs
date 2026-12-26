@@ -46,12 +46,7 @@ public sealed class UpNextAndLoungePanel : Grid
 {
     private enum LoungeRenderMode { None, UpNext, Privacy, Lobby, ActiveRoom }
 
-    private readonly StackPanel _rootStack = new()
-    {
-        Spacing = 8,
-        Padding = new Thickness(2),
-        HorizontalAlignment = HorizontalAlignment.Stretch
-    };
+    private readonly StackPanel _rootStack = CreateScrollContent();
     private readonly ScrollViewer _scroll = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -61,8 +56,9 @@ public sealed class UpNextAndLoungePanel : Grid
     private readonly StackPanel _listStack = new() { Spacing = 4 };
     private readonly TextBlock _emptyLabel = new();
 
-    private readonly StackPanel _loungeHeaderStack = new() { Spacing = 8 };
-    private readonly StackPanel _loungeQueueStack = new() { Spacing = 6 };
+    private readonly StackPanel _activeLoungeContent = CreateScrollContent();
+    private readonly Border _loungeHeaderHost = new();
+    private readonly Border _loungeQueueHost = new();
     private readonly TextBlock _loungeSearchStatus = new()
     {
         FontSize = 10.5,
@@ -72,8 +68,9 @@ public sealed class UpNextAndLoungePanel : Grid
     };
     private readonly GlassSearchField _loungeSearchField = new();
     private readonly StackPanel _loungeSearchResultsStack = new() { Spacing = 4, Visibility = Visibility.Collapsed };
-    private readonly TextBox _nameBox = new();
-    private readonly TextBox _codeBox = new();
+    private TextBox? _nameBox;
+    private TextBox? _codeBox;
+    private FrameworkElement? _lastLoungeContent;
     private readonly global::Microsoft.UI.Dispatching.DispatcherQueue? _uiDispatcher;
     private readonly DispatcherTimer _upNextPollTimer = new();
     private CancellationTokenSource? _loungeSearchCts;
@@ -85,8 +82,8 @@ public sealed class UpNextAndLoungePanel : Grid
     public UpNextSectionKind ActiveSection { get; set; } = UpNextSectionKind.UpNext;
     public bool IsTextEditing =>
         _loungeSearchField.HasFocus ||
-        _nameBox.FocusState != FocusState.Unfocused ||
-        _codeBox.FocusState != FocusState.Unfocused;
+        _nameBox is { FocusState: not FocusState.Unfocused } ||
+        _codeBox is { FocusState: not FocusState.Unfocused };
     public event Action<string>? ToastRequested;
     public event Action? OpenRatingPromptRequested;
 
@@ -112,14 +109,11 @@ public sealed class UpNextAndLoungePanel : Grid
         _loungeSearchField.TextChanged += q => TriggerLoungeSearch(q, immediate: false);
         _loungeSearchField.Submitted += q => TriggerLoungeSearch(q, immediate: true);
 
-        _nameBox.PlaceholderText = "Display name";
-        _nameBox.FontSize = 11.5;
-        _nameBox.CornerRadius = new CornerRadius(10);
-        _nameBox.Text = ListenTogetherManager.Shared.DisplayName;
-
-        _codeBox.PlaceholderText = "Room code or invite link";
-        _codeBox.FontSize = 11.5;
-        _codeBox.CornerRadius = new CornerRadius(10);
+        _activeLoungeContent.Children.Add(_loungeHeaderHost);
+        _activeLoungeContent.Children.Add(_loungeSearchField);
+        _activeLoungeContent.Children.Add(_loungeSearchStatus);
+        _activeLoungeContent.Children.Add(_loungeSearchResultsStack);
+        _activeLoungeContent.Children.Add(_loungeQueueHost);
 
         Loaded += (_, _) =>
         {
@@ -137,7 +131,6 @@ public sealed class UpNextAndLoungePanel : Grid
         ArtworkThemeManager.Shared.ThemeChanged += _palette => EnqueueUi(() =>
         {
             _lastUpNextSignature = string.Empty;
-            _loungeSearchField.ApplyTheme();
             if (Visibility == Visibility.Visible)
                 _ = ReloadAsync();
         });
@@ -168,17 +161,22 @@ public sealed class UpNextAndLoungePanel : Grid
     public async Task ReloadAsync(bool fromPoll = false)
     {
         int seq = ++_reloadSeq;
-        var p = ArtworkThemeManager.Shared.GetCurrentPalette();
-
         if (ActiveSection == UpNextSectionKind.Lounge)
         {
             _lastUpNextSignature = string.Empty;
-            RenderLoungeSection(p);
+            try
+            {
+                RenderLoungeSection(ArtworkThemeManager.Shared.GetCurrentPalette());
+            }
+            catch (Exception ex)
+            {
+                Program.LogStartup($"Lounge render failed: {ex}");
+                ShowLoungeRenderFallback();
+            }
             return;
         }
 
-        _renderMode = LoungeRenderMode.UpNext;
-        await RenderUpNextSectionAsync(p, seq, fromPoll);
+        await RenderUpNextSectionAsync(ArtworkThemeManager.Shared.GetCurrentPalette(), seq, fromPoll);
     }
 
     private async Task RenderUpNextSectionAsync(ResolvedThemePalette p, int seq, bool fromPoll)
@@ -393,40 +391,82 @@ public sealed class UpNextAndLoungePanel : Grid
                 _listStack.Children.Add(card);
             }
         }
+
+        if (!ReferenceEquals(_scroll.Content, _rootStack))
+        {
+            _scroll.Content = _rootStack;
+            _scroll.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        _renderMode = LoungeRenderMode.UpNext;
     }
+
+    private static StackPanel CreateScrollContent() => new()
+    {
+        Spacing = 8,
+        Padding = new Thickness(2),
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
 
     private void RenderLoungeSection(ResolvedThemePalette p)
     {
         var jam = ListenTogetherManager.Shared;
         if (!jam.HasAcceptedPrivacyNotice)
         {
-            _renderMode = LoungeRenderMode.Privacy;
-            _rootStack.Children.Clear();
-            RenderPrivacyGate(p);
+            var content = CreateScrollContent();
+            content.Children.Add(BuildPrivacyGate(p));
+            ShowLoungeContent(content, LoungeRenderMode.Privacy);
         }
         else if (jam.IsInRoom && jam.RoomState is { } room)
         {
             RenderActiveRoom(room, p);
+            ShowLoungeContent(_activeLoungeContent, LoungeRenderMode.ActiveRoom);
         }
-        else if (!(_renderMode == LoungeRenderMode.Lobby && IsTextEditing))
+        else if (_renderMode != LoungeRenderMode.Lobby ||
+            !ReferenceEquals(_scroll.Content, _lastLoungeContent) || !IsTextEditing)
         {
-            _renderMode = LoungeRenderMode.Lobby;
-            _rootStack.Children.Clear();
-            RenderCreateJoinLobby(p);
+            var (content, nameBox, codeBox) = BuildCreateJoinLobby(p);
+            ShowLoungeContent(content, LoungeRenderMode.Lobby);
+            _nameBox = nameBox;
+            _codeBox = codeBox;
         }
-
-        _rootStack.InvalidateMeasure();
-        _scroll.InvalidateMeasure();
-        InvalidateMeasure();
-        EnqueueUi(() =>
-        {
-            _rootStack.InvalidateMeasure();
-            _scroll.InvalidateMeasure();
-            UpdateLayout();
-        });
     }
 
-    private void RenderPrivacyGate(ResolvedThemePalette p)
+    private void ShowLoungeContent(FrameworkElement content, LoungeRenderMode mode)
+    {
+        if (!ReferenceEquals(_scroll.Content, content))
+            _scroll.Content = content;
+        if (_renderMode != mode)
+            _scroll.ChangeView(null, 0, null, disableAnimation: true);
+        _lastLoungeContent = content;
+        _renderMode = mode;
+    }
+
+    private void ShowLoungeRenderFallback()
+    {
+        if (_lastLoungeContent is { } previous)
+        {
+            if (!ReferenceEquals(_scroll.Content, previous))
+            {
+                _scroll.Content = previous;
+                _scroll.ChangeView(null, 0, null, disableAnimation: true);
+            }
+            return;
+        }
+
+        var fallback = CreateScrollContent();
+        fallback.Children.Add(new TextBlock
+        {
+            Text = "Lounge couldn’t load. Try again.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var retry = new Button { Content = "Retry" };
+        retry.Click += (_, _) => _ = ReloadAsync();
+        fallback.Children.Add(retry);
+        _scroll.Content = fallback;
+        _scroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private Border BuildPrivacyGate(ResolvedThemePalette p)
     {
         var card = new Border
         {
@@ -457,20 +497,28 @@ public sealed class UpNextAndLoungePanel : Grid
         });
         st.Children.Add(btn);
         card.Child = st;
-        _rootStack.Children.Add(card);
+        return card;
     }
 
-    private static void DetachFromParent(FrameworkElement element)
-    {
-        if (element.Parent is Panel parent)
-            parent.Children.Remove(element);
-    }
-
-    private void RenderCreateJoinLobby(ResolvedThemePalette p)
+    private (StackPanel Content, TextBox NameBox, TextBox CodeBox) BuildCreateJoinLobby(ResolvedThemePalette p)
     {
         var jam = ListenTogetherManager.Shared;
-        if (string.IsNullOrWhiteSpace(_nameBox.Text))
-            _nameBox.Text = jam.DisplayName;
+        var content = CreateScrollContent();
+        var currentName = _nameBox?.Text;
+        var nameBox = new TextBox
+        {
+            PlaceholderText = "Display name",
+            FontSize = 11.5,
+            CornerRadius = new CornerRadius(10),
+            Text = string.IsNullOrWhiteSpace(currentName) ? jam.DisplayName : currentName
+        };
+        var codeBox = new TextBox
+        {
+            PlaceholderText = "Room code or invite link",
+            FontSize = 11.5,
+            CornerRadius = new CornerRadius(10),
+            Text = _codeBox?.Text ?? string.Empty
+        };
 
         var statusText = "";
         if (jam.PendingApproval) statusText = $"Waiting for host to admit you to {jam.ActiveCode}...";
@@ -480,7 +528,7 @@ public sealed class UpNextAndLoungePanel : Grid
             statusText = jam.Connection.ErrorMessage!;
 
         if (!string.IsNullOrEmpty(statusText))
-            _rootStack.Children.Add(MakeInfoBanner("Lounge Status", statusText, p));
+            content.Children.Add(MakeInfoBanner("Lounge Status", statusText, p));
 
         var card = new Border
         {
@@ -497,12 +545,11 @@ public sealed class UpNextAndLoungePanel : Grid
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             Foreground = new SolidColorBrush(p.TertiaryTextColor)
         });
-        DetachFromParent(_nameBox);
-        stack.Children.Add(_nameBox);
+        stack.Children.Add(nameBox);
 
         var createBtn = MakePillButton("🎧 Start a Listen Together Lounge", true, p, () =>
         {
-            _ = jam.CreateRoomAsync(_nameBox.Text);
+            _ = jam.CreateRoomAsync(nameBox.Text);
         });
         createBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
         stack.Children.Add(createBtn);
@@ -521,19 +568,18 @@ public sealed class UpNextAndLoungePanel : Grid
         joinGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         joinGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        DetachFromParent(_codeBox);
-        Grid.SetColumn(_codeBox, 0);
-        joinGrid.Children.Add(_codeBox);
+        Grid.SetColumn(codeBox, 0);
+        joinGrid.Children.Add(codeBox);
 
         var pasteBtn = MakeIconButton("\uE77F", "Paste Invite Link", p, async () =>
         {
             try
             {
-                var content = Clipboard.GetContent();
-                if (content.Contains(StandardDataFormats.Text))
+                var clipboard = Clipboard.GetContent();
+                if (clipboard.Contains(StandardDataFormats.Text))
                 {
-                    string txt = await content.GetTextAsync();
-                    _codeBox.Text = txt.Trim();
+                    string txt = await clipboard.GetTextAsync();
+                    (_codeBox ?? codeBox).Text = txt.Trim();
                 }
             }
             catch { }
@@ -543,12 +589,12 @@ public sealed class UpNextAndLoungePanel : Grid
 
         var joinBtn = MakePillButton("Join", false, p, () =>
         {
-            if (string.IsNullOrWhiteSpace(_codeBox.Text))
+            if (string.IsNullOrWhiteSpace(codeBox.Text))
             {
                 ToastRequested?.Invoke("Enter a room code or invite link");
                 return;
             }
-            _ = jam.JoinRoomAsync(_codeBox.Text, _nameBox.Text);
+            _ = jam.JoinRoomAsync(codeBox.Text, nameBox.Text);
         });
         Grid.SetColumn(joinBtn, 2);
         joinGrid.Children.Add(joinBtn);
@@ -562,7 +608,7 @@ public sealed class UpNextAndLoungePanel : Grid
         }
 
         card.Child = stack;
-        _rootStack.Children.Add(card);
+        content.Children.Add(card);
 
         var (utilityBar, gitStarBtn, versionLabel, supportBtn) =
             SettingsPanel.CreateUtilityLinksBar(() => OpenRatingPromptRequested?.Invoke());
@@ -572,30 +618,17 @@ public sealed class UpNextAndLoungePanel : Grid
         versionLabel.Foreground = linkFg;
         supportBtn.Foreground = linkFg;
         if (supportBtn.Content is TextBlock st) st.Foreground = linkFg;
-        _rootStack.Children.Add(utilityBar);
+        content.Children.Add(utilityBar);
+        return (content, nameBox, codeBox);
     }
 
     private void RenderActiveRoom(JamRoomState room, ResolvedThemePalette p)
     {
         var jam = ListenTogetherManager.Shared;
 
-        // Mount persistent layout once so live roomState updates never steal search focus or detach search results
-        if (_renderMode != LoungeRenderMode.ActiveRoom)
-        {
-            _renderMode = LoungeRenderMode.ActiveRoom;
-            _rootStack.Children.Clear();
-            _rootStack.Children.Add(_loungeHeaderStack);
-            DetachFromParent(_loungeSearchField);
-            _rootStack.Children.Add(_loungeSearchField);
-            _rootStack.Children.Add(_loungeSearchStatus);
-            _rootStack.Children.Add(_loungeSearchResultsStack);
-            _rootStack.Children.Add(_loungeQueueStack);
-        }
-
-        _loungeSearchField.ApplyTheme();
-        _loungeSearchStatus.Foreground = new SolidColorBrush(p.SecondaryTextColor);
-        _loungeHeaderStack.Children.Clear();
-        _loungeQueueStack.Children.Clear();
+        // Build replacements off-screen while keeping the search field mounted across room updates.
+        var headerStack = new StackPanel { Spacing = 8 };
+        var queueStack = new StackPanel { Spacing = 6 };
 
         // 1. Top Room Banner (Code Copy, Sync, Share, Leave)
         var banner = new Border
@@ -643,7 +676,7 @@ public sealed class UpNextAndLoungePanel : Grid
         Grid.SetColumn(topActions, 1);
         bannerGrid.Children.Add(topActions);
         banner.Child = bannerGrid;
-        _loungeHeaderStack.Children.Add(banner);
+        headerStack.Children.Add(banner);
 
         // 2. Host Controls + Pending Approvals
         if (jam.IsHost)
@@ -653,7 +686,7 @@ public sealed class UpNextAndLoungePanel : Grid
             bool queueOnly = room.QueueOnly == true;
             hostRow.Children.Add(MakePillButton(locked ? "🔒 Locked" : "🔓 Open", locked, p, () => jam.SetRoomLocked(!locked)));
             hostRow.Children.Add(MakePillButton(queueOnly ? "Queue-Only On" : "Guest Controls On", queueOnly, p, () => jam.SetQueueOnly(!queueOnly)));
-            _loungeHeaderStack.Children.Add(hostRow);
+            headerStack.Children.Add(hostRow);
 
             if (room.PendingRequests is { Count: > 0 } pending)
             {
@@ -686,13 +719,13 @@ public sealed class UpNextAndLoungePanel : Grid
                     Grid.SetColumn(btns, 1);
                     rg.Children.Add(btns);
                     reqRow.Child = rg;
-                    _loungeHeaderStack.Children.Add(reqRow);
+                    headerStack.Children.Add(reqRow);
                 }
             }
         }
         else if (jam.IsGuestControlLocked)
         {
-            _loungeHeaderStack.Children.Add(MakeInfoBanner("Host Lock", "Host enabled Queue-Only mode — you can add songs & vote skip", p));
+            headerStack.Children.Add(MakeInfoBanner("Host Lock", "Host enabled Queue-Only mode — you can add songs & vote skip", p));
         }
 
         // 3. Listeners Chips
@@ -726,7 +759,7 @@ public sealed class UpNextAndLoungePanel : Grid
                 chip.Child = cs;
                 pRow.Children.Add(chip);
             }
-            _loungeHeaderStack.Children.Add(new ScrollViewer
+            headerStack.Children.Add(new ScrollViewer
             {
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -760,11 +793,11 @@ public sealed class UpNextAndLoungePanel : Grid
             p,
             () => jam.ToggleVoteSkip());
         reactRow.Children.Add(voteBtn);
-        _loungeHeaderStack.Children.Add(reactRow);
+        headerStack.Children.Add(reactRow);
 
         // 6. Shared Lounge Queue
         var queue = room.Queue ?? Array.Empty<JamTrackInfo>();
-        _loungeQueueStack.Children.Add(new TextBlock
+        queueStack.Children.Add(new TextBlock
         {
             Text = queue.Count > 0 ? $"SHARED QUEUE ({queue.Count})" : "SHARED QUEUE (EMPTY)",
             FontSize = 9.5,
@@ -787,8 +820,13 @@ public sealed class UpNextAndLoungePanel : Grid
                     jam.PlayQueuedTrack(idx);
             };
             swipe.DeleteRequested += () => jam.RemoveQueuedTrack(idx, tr.VideoId);
-            _loungeQueueStack.Children.Add(swipe);
+            queueStack.Children.Add(swipe);
         }
+
+        _loungeSearchField.ApplyTheme();
+        _loungeSearchStatus.Foreground = new SolidColorBrush(p.SecondaryTextColor);
+        _loungeHeaderHost.Child = headerStack;
+        _loungeQueueHost.Child = queueStack;
     }
 
     private void TriggerLoungeSearch(string query, bool immediate)
