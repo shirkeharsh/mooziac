@@ -19,8 +19,10 @@
             <custom:ReactiveIconButton x:Name="AccountButton" Width="24" Height="24" Glyph="&#xE77B;" IconFontSize="13" ToolTipService.ToolTip="Sign In / Switch Account" Click="OnAccountClick" />
         </StackPanel>
 
-        <TextBlock Grid.Column="1" Text="Mooziac" FontSize="12" FontWeight="Bold" Foreground="White"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Grid x:Name="CaptionDragRegion" Grid.Column="1" Background="Transparent">
+            <TextBlock Text="Mooziac" FontSize="12" FontWeight="Bold" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <custom:ReactiveIconButton x:Name="PlayerOnlyButton" Width="24" Height="24" Glyph="&#xE73F;" IconFontSize="12" ToolTipService.ToolTip="Switch to Player View" Click="OnPlayerOnlyClick" />

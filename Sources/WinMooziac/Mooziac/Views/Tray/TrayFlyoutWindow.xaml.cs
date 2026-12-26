@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,9 +26,12 @@ namespace Mooziac.Views.Tray;
 
 public sealed partial class TrayFlyoutWindow : WindowEx
 {
+    private const int DragThresholdPx = 6;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
     private readonly DisplayManager _displayManager;
-    private readonly DispatcherQueueTimer _dragDebounceTimer;
-    private readonly DispatcherQueueTimer _dragPollTimer;
     private readonly DispatcherQueueTimer _fadeTimer;
     private readonly DispatcherQueueTimer _deactivateTimer;
     private readonly MainShellView ShellView;
@@ -50,13 +54,22 @@ public sealed partial class TrayFlyoutWindow : WindowEx
     private PointInt32? _lastTrayAnchorPx;
 
     private bool _isDraggingWindow;
-    private bool _dragMovedBeyondDeadzone;
-    private int _dragPollTicks;
+    private bool _positionWindowAfterDrag;
+    private (UIElement Element, Pointer Pointer)? _dragCapture;
     private POINT _dragStartCursorPx;
     private PointInt32 _dragStartWindowPx;
+    private PointInt32 _lastDragWindowPx;
 
     private double _currentWidthDip = DisplayGeometry.DefaultCompactWidthDip;
     private double _currentHeightDip = DisplayGeometry.DefaultCompactHeightDip;
+    private SizeD? _browserSizeDip;
+    private (PointInt32 Position, SizeInt32 Size)? _browserFrameBeforeSizeMove;
+    private InputNonClientPointerSource? _browserNonClientInput;
+    private RectInt32 _browserCaptionRect;
+
+    private bool IsBrowserMode => ShellView.CurrentMode == MainShellView.ShellMode.Browser;
+    private bool IsBrowserMaximized => IsBrowserMode &&
+        AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
 
     private double _fadeElapsedMs;
     private double _fadeDurationMs;
@@ -94,16 +107,6 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         _resizeAnimTimer.Interval = TimeSpan.FromMilliseconds(16);
         _resizeAnimTimer.IsRepeating = true;
         _resizeAnimTimer.Tick += OnResizeAnimTick;
-
-        _dragDebounceTimer = DispatcherQueue.CreateTimer();
-        _dragDebounceTimer.Interval = TimeSpan.FromMilliseconds(120);
-        _dragDebounceTimer.IsRepeating = false;
-        _dragDebounceTimer.Tick += OnDragDebounceTick;
-
-        _dragPollTimer = DispatcherQueue.CreateTimer();
-        _dragPollTimer.Interval = TimeSpan.FromMilliseconds(16);
-        _dragPollTimer.IsRepeating = true;
-        _dragPollTimer.Tick += OnDragPollTick;
 
         _fadeTimer = DispatcherQueue.CreateTimer();
         _fadeTimer.Interval = TimeSpan.FromMilliseconds(16);
@@ -159,6 +162,11 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         ShellView.WindowSizeRequested += (w, h) =>
         {
             NotifyFocusGrace(700);
+            bool isBrowser = IsBrowserMode;
+            UpdateBrowserWindowChrome(isBrowser);
+            if (isBrowser && _browserSizeDip is { } browserSize)
+                (w, h) = (browserSize.Width, browserSize.Height);
+
             if (_isVisible && !ShellView.IsWebViewDisplayed && !_isDraggingWindow &&
                 (Math.Abs(_currentWidthDip - w) < 0.5 && Math.Abs(_currentHeightDip - h) > 2.0))
             {
@@ -172,8 +180,12 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         };
         ShellView.QuitRequested += () => QuitRequested?.Invoke();
         ShellView.WebViewVisibilityChanged += SyncWebViewChildClipping;
+        RootPill.PreviewKeyDown += OnRootPillPreviewKeyDown;
         RootPill.KeyDown += OnRootPillKeyDown;
         RootPill.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPillPointerPressed), handledEventsToo: true);
+        RootPill.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(OnPillPointerMoved), handledEventsToo: true);
+        RootPill.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnPillPointerReleased), handledEventsToo: true);
+        RootPill.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnPillPointerCanceled), handledEventsToo: true);
     }
 
     public void NotifyFocusGrace(int milliseconds = 900)
@@ -204,6 +216,13 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     public MainShellView Shell => ShellView;
     public event Action? QuitRequested;
+
+    private void OnRootPillPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape || !_isDraggingWindow) return;
+        EndWindowDrag(commit: false, releasePointer: true);
+        e.Handled = true;
+    }
 
     private void OnRootPillKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -240,6 +259,80 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
         double scale = _displayManager.GetScaleFactor(hwnd);
         ApplyWindowRounding(hwnd, (int)Math.Round(_currentWidthDip * scale), (int)Math.Round(_currentHeightDip * scale), scale);
+    }
+
+    private void UpdateBrowserWindowChrome(bool enabled)
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter || presenter.IsResizable == enabled) return;
+
+        var hwnd = WindowNative.GetWindowHandle(this);
+        if (enabled)
+        {
+            this.ToggleExtendedWindowStyle(false, ExtendedWindowStyle.ToolWindow);
+            IsShownInSwitchers = true;
+            ApplyDwmCornerAttributes(hwnd, useSystemFrame: true);
+            MinWidth = 320;
+            MinHeight = 120;
+            presenter.SetBorderAndTitleBar(true, true);
+            presenter.IsResizable = true;
+            presenter.IsMaximizable = true;
+            _ = SetWindowRgn(hwnd, IntPtr.Zero, true);
+
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var titleBar = AppWindow.TitleBar;
+                titleBar.ExtendsContentIntoTitleBar = true;
+                titleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
+                _browserNonClientInput = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+                ShellView.BrowserCaptionRegion.LayoutUpdated += OnBrowserCaptionLayoutUpdated;
+            }
+        }
+        else
+        {
+            if (presenter.State == OverlappedPresenterState.Maximized)
+                presenter.Restore();
+
+            if (_browserNonClientInput is not null)
+            {
+                ShellView.BrowserCaptionRegion.LayoutUpdated -= OnBrowserCaptionLayoutUpdated;
+                _browserNonClientInput.ClearRegionRects(NonClientRegionKind.Caption);
+                _browserNonClientInput = null;
+                _browserCaptionRect = default;
+                AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
+                AppWindow.TitleBar.ExtendsContentIntoTitleBar = false;
+            }
+
+            presenter.IsMaximizable = false;
+            presenter.IsResizable = false;
+            presenter.SetBorderAndTitleBar(false, false);
+            IsShownInSwitchers = false;
+            this.ToggleExtendedWindowStyle(true, ExtendedWindowStyle.ToolWindow);
+            ApplyDwmCornerAttributes(hwnd);
+            MinWidth = 0;
+            MinHeight = 0;
+            StripNonClientWindowStyles(hwnd);
+        }
+        UpdateAlwaysOnTop();
+    }
+
+    private void OnBrowserCaptionLayoutUpdated(object? sender, object args)
+    {
+        var element = ShellView.BrowserCaptionRegion;
+        if (_browserNonClientInput is not { } input || element.XamlRoot is not { } root ||
+            element.ActualWidth <= 0 || element.ActualHeight <= 0)
+            return;
+
+        double scale = root.RasterizationScale;
+        var origin = element.TransformToVisual(RootPill).TransformPoint(default);
+        int left = (int)Math.Round(origin.X * scale);
+        int top = (int)Math.Round(origin.Y * scale);
+        int right = (int)Math.Round((origin.X + element.ActualWidth) * scale);
+        int bottom = (int)Math.Round((origin.Y + element.ActualHeight) * scale);
+        var caption = new RectInt32(left, top, right - left, bottom - top);
+        if (caption.Equals(_browserCaptionRect)) return;
+
+        input.SetRegionRects(NonClientRegionKind.Caption, [caption]);
+        _browserCaptionRect = caption;
     }
 
     private void SyncBackdropForPalette(ResolvedThemePalette p, bool initialConfigure)
@@ -279,15 +372,15 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         }
     }
 
-    private void ApplyDwmCornerAttributes(IntPtr hwnd)
+    private void ApplyDwmCornerAttributes(IntPtr hwnd, bool useSystemFrame = false)
     {
         if (hwnd == IntPtr.Zero) return;
-        int ncPolicy = 1 /* DWMNCRP_DISABLED */;
+        int ncPolicy = useSystemFrame ? 0 /* DWMNCRP_USEWINDOWSTYLE */ : 1 /* DWMNCRP_DISABLED */;
         DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, ref ncPolicy, sizeof(int));
 
         if (AppFonts.IsWindows11OrGreater)
         {
-            int cornerPref = 1 /* DWMWCP_DONOTROUND */;
+            int cornerPref = useSystemFrame ? 0 /* DWMWCP_DEFAULT */ : 1 /* DWMWCP_DONOTROUND */;
             DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref cornerPref, sizeof(int));
             int borderNone = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
             DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, ref borderNone, sizeof(int));
@@ -338,6 +431,8 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         }, "isDraggedFromDock");
 
         UpdateAlwaysOnTop();
+        if (IsBrowserMaximized && AppWindow.Presenter is OverlappedPresenter presenter)
+            presenter.Restore();
         PositionWindow(_currentWidthDip, _currentHeightDip, _lastTrayAnchorPx);
     }
 
@@ -375,10 +470,12 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     public void HideAnimated(Action? onComplete = null)
     {
-        _resizeAnimTimer.Stop();
-        _dragPollTimer.Stop();
-        _isDraggingWindow = false;
-        _dragMovedBeyondDeadzone = false;
+        if (_resizeAnimTimer.IsRunning)
+        {
+            _resizeAnimTimer.Stop();
+            // Keep the drawer's final dimensions for the next show without resizing during the fade.
+            (_currentWidthDip, _currentHeightDip) = (_animToW, _animToH);
+        }
         _deactivateTimer.Stop();
         if (!_isVisible)
         {
@@ -387,6 +484,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         }
 
         _isVisible = false;
+        EndWindowDrag(commit: false, releasePointer: true);
         Mooziac.Services.UI.UiActivity.SetPlayerHidden(true);
         StartOpacityFade(from: 255, to: 0, durationMs: 100, onComplete: () =>
         {
@@ -408,7 +506,9 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     private void OnResizeAnimTick(DispatcherQueueTimer sender, object args)
     {
-        if (ShellView.IsWebViewDisplayed || _isDraggingWindow)
+        if (!_resizeAnimTimer.IsRunning) return;
+
+        if (ShellView.IsWebViewDisplayed)
         {
             _resizeAnimTimer.Stop();
             PositionWindow(_animToW, _animToH, _lastTrayAnchorPx);
@@ -432,6 +532,12 @@ public sealed partial class TrayFlyoutWindow : WindowEx
     {
         _currentWidthDip = widthDip;
         _currentHeightDip = heightDip;
+        if (IsBrowserMaximized) return;
+        if (_isDraggingWindow)
+        {
+            _positionWindowAfterDrag = true;
+            return;
+        }
 
         var hwnd = WindowNative.GetWindowHandle(this);
         double scale = _displayManager.GetScaleFactor(hwnd);
@@ -506,7 +612,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     private void UpdateAlwaysOnTop()
     {
-        if (_isTextEditing || IsPinnedOnTop || !IsDraggedFromDock)
+        if (_isTextEditing || IsPinnedOnTop || (!IsDraggedFromDock && !IsBrowserMode))
         {
             this.IsAlwaysOnTop = true;
         }
@@ -518,109 +624,143 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     private void OnPillPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        Mooziac.Services.UI.WindowDrag.Moved = false;
-        if (_isProgrammaticallyPositioning) return;
-        bool blocked = e.OriginalSource is DependencyObject dep && IsInteractiveChild(dep, RootPill);
-        if (blocked) return;
-        if (!e.GetCurrentPoint(RootPill).Properties.IsLeftButtonPressed) return;
-        if (!GetCursorPos(out var pt)) return;
+        if (!_isVisible || IsBrowserMode || _dragCapture is not null) return;
+        WindowDrag.Moved = false;
+        if (_isProgrammaticallyPositioning ||
+            e.OriginalSource is not UIElement source || IsInteractiveChild(source) ||
+            !e.GetCurrentPoint(RootPill).Properties.IsLeftButtonPressed ||
+            !GetCursorPos(out _dragStartCursorPx) || !source.CapturePointer(e.Pointer))
+            return;
 
         _deactivateTimer.Stop();
-        _isDraggingWindow = true;
-        _dragMovedBeyondDeadzone = false;
-        _dragPollTicks = 0;
-        _dragStartCursorPx = pt;
-        _dragStartWindowPx = AppWindow.Position;
-        _dragPollTimer.Start();
+        _dragCapture = (source, e.Pointer);
+        source.PointerCaptureLost += OnPillPointerCanceled;
     }
 
-    private void OnDragPollTick(DispatcherQueueTimer sender, object args)
+    private void OnPillPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_dragCapture?.Pointer.PointerId != e.Pointer.PointerId ||
+            !e.GetCurrentPoint(RootPill).Properties.IsLeftButtonPressed || !GetCursorPos(out var cursor))
+            return;
+
+        int dx = cursor.X - _dragStartCursorPx.X;
+        int dy = cursor.Y - _dragStartCursorPx.Y;
         if (!_isDraggingWindow)
         {
-            _dragPollTimer.Stop();
-            return;
-        }
+            if (Math.Abs(dx) < DragThresholdPx && Math.Abs(dy) < DragThresholdPx) return;
 
-        _dragPollTicks++;
-        // Allow 2 initial frames before checking physical mouse-up, and check both primary/async key states
-        bool leftDown = (GetAsyncKeyState(0x01 /* VK_LBUTTON */) & 0x8000) != 0 ||
-                        (GetKeyState(0x01 /* VK_LBUTTON */) & 0x8000) != 0;
-        if (_dragPollTicks > 2 && !leftDown)
-        {
-            _dragPollTimer.Stop();
-            FinishWindowDrag();
-            return;
-        }
-
-        if (!GetCursorPos(out var pt)) return;
-
-        int dx = pt.X - _dragStartCursorPx.X;
-        int dy = pt.Y - _dragStartCursorPx.Y;
-        if (!_dragMovedBeyondDeadzone && Math.Abs(dx) < 6 && Math.Abs(dy) < 6)
-            return;
-
-        if (!_dragMovedBeyondDeadzone)
-        {
-            _dragMovedBeyondDeadzone = true;
-            Mooziac.Services.UI.WindowDrag.Moved = true;
-            // Lock detached state immediately so any PositionWindow() call during drag cannot snap back to tray
-            if (!IsDraggedFromDock)
+            _dragStartWindowPx = _lastDragWindowPx = AppWindow.Position;
+            _isDraggingWindow = true;
+            WindowDrag.Moved = true;
+            if (_resizeAnimTimer.IsRunning)
             {
-                IsDraggedFromDock = true;
-                UpdateAlwaysOnTop();
+                _resizeAnimTimer.Stop();
+                PositionWindow(_animToW, _animToH, _lastTrayAnchorPx);
             }
         }
 
-        int newX = _dragStartWindowPx.X + dx;
-        int newY = _dragStartWindowPx.Y + dy;
-        _savedFrameX = newX;
-        _savedFrameY = newY;
-        _savedTopY = newY;
-        _savedMidX = newX + (AppWindow.Size.Width / 2.0);
-
-        IntPtr hwnd = WindowNative.GetWindowHandle(this);
-        _isProgrammaticallyPositioning = true;
-        try
+        // Apply the threshold-crossing move here, using screen coordinates as the window follows the pointer.
+        int x = _dragStartWindowPx.X + dx;
+        int y = _dragStartWindowPx.Y + dy;
+        if ((x != _lastDragWindowPx.X || y != _lastDragWindowPx.Y) &&
+            SetWindowPos(WindowNative.GetWindowHandle(this), IntPtr.Zero, x, y, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
         {
-            if (hwnd != IntPtr.Zero)
-            {
-                const uint SWP_NOSIZE = 0x0001;
-                const uint SWP_NOZORDER = 0x0004;
-                const uint SWP_NOACTIVATE = 0x0010;
-                _ = SetWindowPos(hwnd, IntPtr.Zero, newX, newY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-            else
-            {
-                AppWindow.Move(new PointInt32(newX, newY));
-            }
+            _lastDragWindowPx = new PointInt32(x, y);
         }
-        finally
-        {
-            _isProgrammaticallyPositioning = false;
-        }
+        e.Handled = true;
     }
 
-    private void FinishWindowDrag()
+    private void OnPillPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        bool moved = _dragMovedBeyondDeadzone;
+        if (_dragCapture?.Pointer.PointerId != e.Pointer.PointerId) return;
+        if (_isDraggingWindow)
+            e.Handled = true;
+        EndWindowDrag(commit: true, releasePointer: false);
+    }
+
+    private void OnPillPointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (_dragCapture?.Pointer.PointerId == e.Pointer.PointerId)
+            EndWindowDrag(commit: false, releasePointer: false);
+    }
+
+    private void EndWindowDrag(bool commit, bool releasePointer)
+    {
+        if (_dragCapture is not { } drag) return;
+        _dragCapture = null;
+        drag.Element.PointerCaptureLost -= OnPillPointerCanceled;
+        if (releasePointer)
+            drag.Element.ReleasePointerCapture(drag.Pointer);
+        if (!_isDraggingWindow) return;
+
         _isDraggingWindow = false;
-        _dragMovedBeyondDeadzone = false;
-        if (moved)
-            OnWindowMoveOrSizeEnded(userDragged: true);
+        bool positionWindow = _positionWindowAfterDrag;
+        _positionWindowAfterDrag = false;
+        if (!_isVisible || _allowClose) return;
+
+        var endPosition = AppWindow.Position;
+        if (endPosition.X != _dragStartWindowPx.X || endPosition.Y != _dragStartWindowPx.Y)
+        {
+            if (commit)
+                OnWindowMoveOrSizeEnded(userDragged: true);
+            else
+                AppWindow.Move(_dragStartWindowPx);
+        }
+
+        if (positionWindow)
+            PositionWindow(_currentWidthDip, _currentHeightDip, _lastTrayAnchorPx);
     }
 
-    public void OnWindowMoveOrSizeEnded(bool userDragged = false)
+    public void OnWindowMoveOrSizeStarted()
     {
-        if (_isProgrammaticallyPositioning) return;
+        if (!IsBrowserMode) return;
 
+        _browserFrameBeforeSizeMove = (AppWindow.Position, AppWindow.Size);
+        _deactivateTimer.Stop();
+    }
+
+    public void OnWindowMoveOrSizeEnded(bool userDragged = false, bool userResized = false)
+    {
+        if (_isProgrammaticallyPositioning || _isDraggingWindow) return;
+
+        var startFrame = _browserFrameBeforeSizeMove;
+        _browserFrameBeforeSizeMove = null;
         IntPtr hwnd = WindowNative.GetWindowHandle(this);
         double scale = _displayManager.GetScaleFactor(hwnd);
         double thresholdPx = DisplayGeometry.DefaultDetachThresholdDip * scale;
         var pos = AppWindow.Position;
 
-        // A real drag always stays where it was dropped, however short.
-        bool detached = userDragged || DisplayGeometry.IsDraggedPastThreshold(
+        bool nativeBrowserMove = startFrame.HasValue && IsBrowserMode;
+        if (startFrame is { } start && IsBrowserMode)
+        {
+            NotifyFocusGrace();
+            if (IsBrowserMaximized) return;
+
+            var size = AppWindow.Size;
+            bool sizeChanged = size.Width != start.Size.Width || size.Height != start.Size.Height;
+            if (sizeChanged)
+            {
+                _currentWidthDip = size.Width / scale;
+                _currentHeightDip = size.Height / scale;
+            }
+
+            if (userResized && sizeChanged)
+            {
+                _browserSizeDip = new SizeD(_currentWidthDip, _currentHeightDip);
+                // Resizing from the top or left changes the origin without undocking the player.
+                if (IsDraggedFromDock)
+                    SaveDetachedWindowPosition(clampToWorkArea: false);
+                else
+                    _dockedOriginPx = new PointD(pos.X, pos.Y);
+                return;
+            }
+
+            if (!sizeChanged && pos.X == start.Position.X && pos.Y == start.Position.Y) return;
+        }
+
+        // A completed mouse drag detaches even if the drop was close to the tray.
+        bool detached = userDragged || nativeBrowserMove || DisplayGeometry.IsDraggedPastThreshold(
             new PointD(pos.X, pos.Y),
             _dockedOriginPx,
             thresholdPx);
@@ -633,7 +773,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
         if (detached)
         {
-            OnDragDebounceTick(_dragDebounceTimer, null!);
+            SaveDetachedWindowPosition(clampToWorkArea: !nativeBrowserMove);
         }
         else
         {
@@ -641,10 +781,8 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         }
     }
 
-    private void OnDragDebounceTick(DispatcherQueueTimer sender, object args)
+    private void SaveDetachedWindowPosition(bool clampToWorkArea)
     {
-        if (!IsDraggedFromDock) return;
-
         var hwnd = WindowNative.GetWindowHandle(this);
         double scale = _displayManager.GetScaleFactor(hwnd);
         int marginPx = (int)Math.Round(DisplayGeometry.DefaultEdgeMarginDip * scale);
@@ -653,14 +791,14 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         var size = AppWindow.Size;
         var display = _displayManager.GetDisplayForWindow(AppWindow);
         var currentPx = new RectInt32(pos.X, pos.Y, size.Width, size.Height);
-        var clampedPx = _displayManager.ClampPixelFrameToWorkArea(currentPx, display, marginPx);
+        var savedPx = clampToWorkArea ? _displayManager.ClampPixelFrameToWorkArea(currentPx, display, marginPx) : currentPx;
 
-        if (clampedPx.X != currentPx.X || clampedPx.Y != currentPx.Y)
+        if (savedPx.X != currentPx.X || savedPx.Y != currentPx.Y)
         {
             _isProgrammaticallyPositioning = true;
             try
             {
-                AppWindow.Move(new PointInt32(clampedPx.X, clampedPx.Y));
+                AppWindow.Move(new PointInt32(savedPx.X, savedPx.Y));
             }
             finally
             {
@@ -668,10 +806,10 @@ public sealed partial class TrayFlyoutWindow : WindowEx
             }
         }
 
-        _savedFrameX = clampedPx.X;
-        _savedFrameY = clampedPx.Y;
-        _savedTopY = clampedPx.Y;
-        _savedMidX = clampedPx.X + (clampedPx.Width / 2.0);
+        _savedFrameX = savedPx.X;
+        _savedFrameY = savedPx.Y;
+        _savedTopY = savedPx.Y;
+        _savedMidX = savedPx.X + (savedPx.Width / 2.0);
         _savedDisplayId = _displayManager.GetDisplayId(display);
 
         SettingsService.Shared.Update(d =>
@@ -710,7 +848,8 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     private void OnDeactivateTimerTick(DispatcherQueueTimer sender, object args)
     {
-        if (!_isVisible || IsDraggedFromDock || IsPinnedOnTop || IsModalOpen)
+        if (!_isVisible || _isDraggingWindow || _browserFrameBeforeSizeMove.HasValue || IsBrowserMaximized ||
+            IsDraggedFromDock || IsPinnedOnTop || IsModalOpen)
             return;
 
         if (DateTime.UtcNow < _focusGraceUntilUtc)
@@ -776,9 +915,9 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         }
     }
 
-    private static bool IsInteractiveChild(DependencyObject? current, DependencyObject root)
+    private bool IsInteractiveChild(DependencyObject? current)
     {
-        while (current is not null && !ReferenceEquals(current, root))
+        while (current is not null && !ReferenceEquals(current, RootPill))
         {
             if (current is ButtonBase or Slider or TextBox or ScrollViewer or
                 WaveformProgressView or NativeCapsuleToggle or NativeCapsuleStepToggle or
@@ -802,12 +941,6 @@ public sealed partial class TrayFlyoutWindow : WindowEx
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
     {
@@ -817,12 +950,6 @@ public sealed partial class TrayFlyoutWindow : WindowEx
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
-    [DllImport("user32.dll")]
-    private static extern short GetKeyState(int vKey);
 
     private static void StripNonClientWindowStyles(IntPtr hwnd)
     {
@@ -834,10 +961,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         const int WS_DLGFRAME = 0x00400000;
         const int WS_EX_WINDOWEDGE = 0x00000100;
         const int WS_EX_CLIENTEDGE = 0x00000200;
-        const uint SWP_NOSIZE = 0x0001;
         const uint SWP_NOMOVE = 0x0002;
-        const uint SWP_NOZORDER = 0x0004;
-        const uint SWP_NOACTIVATE = 0x0010;
         const uint SWP_FRAMECHANGED = 0x0020;
 
         int style = GetWindowLong(hwnd, GWL_STYLE);
@@ -871,7 +995,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
             _ = SetWindowRgn(hwnd, IntPtr.Zero, true);
             UiClipHelper.ClipWebViewChildHwnds(hwnd, scale, ShellView.IsWebViewDisplayed, 22);
         }
-        else
+        else if (ShellView.CurrentMode != MainShellView.ShellMode.Browser)
         {
             ApplyRoundedRegion(hwnd, widthPx, heightPx, scale, 22.0);
         }

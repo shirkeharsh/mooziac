@@ -8,6 +8,8 @@ namespace Mooziac.Views.Components;
 
 public sealed partial class HeaderView : UserControl
 {
+    internal FrameworkElement CaptionRegion => CaptionDragRegion;
+
     public event Action? BackRequested;
     public event Action? ForwardRequested;
     public event Action? ReloadRequested;

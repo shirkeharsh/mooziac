@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
@@ -124,6 +125,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly InlinePlaylistCreateBar _inlineCreatePlaylistBar = new();
     private readonly ScrollViewer _inlineScroll = new();
     private readonly StackPanel _inlineListStack = new() { Spacing = 4 };
+    private readonly ItemsRepeater _inlinePlaylistTracks = new() { Layout = new StackLayout { Spacing = 4 } };
     private readonly UpNextAndLoungePanel _upNextPanel = new();
     private readonly List<Border> _navCardBorders = [];
     private readonly List<PathShape> _navCardIcons = [];
@@ -131,6 +133,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private int _selectedNavIndex = 3; // 0=Playlists, 1=Liked, 2=History(+Downloads), 3=UpNext, 4=Lounge
     private int _historySubTabIndex;   // 0=History, 1=Downloads
     private PlaylistRecord? _inlineDetailPlaylist;
+    private ResolvedThemePalette? _inlinePlaylistPalette;
 
     // Overlays: Floating Toast Banner + Floating Emoji Reactions
     private readonly Border _toastBanner = new();
@@ -619,6 +622,9 @@ public sealed class DynamicIslandPlayerView : Grid
         _inlineScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _inlineScroll.ViewChanging += (_, _) => SwipeActionCoordinator.Shared.CloseAll();
         _inlineScroll.Content = _inlineListStack;
+        _inlinePlaylistTracks.ItemTemplate = (DataTemplate)Application.Current.Resources["InlinePlaylistTrackTemplate"];
+        _inlinePlaylistTracks.ElementPrepared += OnInlinePlaylistTrackPrepared;
+        _inlinePlaylistTracks.ElementClearing += (_, e) => ((Border)e.Element).Child = null;
         Grid.SetRow(_inlineScroll, 3);
         _libraryHubHost.Children.Add(_inlineScroll);
 
@@ -644,6 +650,8 @@ public sealed class DynamicIslandPlayerView : Grid
         var p = ArtworkThemeManager.Shared.GetCurrentPalette();
         _inlineHeaderBar.Children.Clear();
         _inlineListStack.Children.Clear();
+        if (_selectedNavIndex != 0 || _inlineDetailPlaylist is null)
+            ShowInlineListStack();
 
         bool isPanelTab = _selectedNavIndex is 3 or 4;
         _inlineScroll.Visibility = isPanelTab ? Visibility.Collapsed : Visibility.Visible;
@@ -855,21 +863,48 @@ public sealed class DynamicIslandPlayerView : Grid
         var items = PlaylistManager.Shared.FetchPlaylistItems(pl.Id);
         if (items.Count == 0)
         {
+            ShowInlineListStack();
             _inlineListStack.Children.Add(MakeEmptyNote("Playlist is empty", p));
             return;
         }
-        foreach (var item in items)
+
+        if (_inlinePlaylistPalette == p && _inlinePlaylistTracks.ItemsSource is ObservableCollection<PlaylistItemRecord> current &&
+            current.SequenceEqual(items))
+            return;
+
+        _inlinePlaylistPalette = p;
+        _inlinePlaylistTracks.ItemsSource = new ObservableCollection<PlaylistItemRecord>(items);
+        if (!ReferenceEquals(_inlineScroll.Content, _inlinePlaylistTracks))
         {
-            var card = MakeCompactRow(item.Title, $"{item.Artist} {item.Duration}".Trim(), p);
-            var swipe = new SwipeToDeleteContainer { RowContent = card };
-            swipe.RowClicked += () => PlaylistPlaybackController.Shared.StartPlaylist(pl.Id, item.Id);
-            swipe.DeleteRequested += () =>
-            {
-                PlaylistManager.Shared.RemoveTrack(item.Id, pl.Id);
-                RefreshLibraryHubContent();
-            };
-            _inlineListStack.Children.Add(swipe);
+            _inlineScroll.ChangeView(null, 0, null, disableAnimation: true);
+            _inlineScroll.Content = _inlinePlaylistTracks;
         }
+    }
+
+    private void ShowInlineListStack()
+    {
+        if (ReferenceEquals(_inlineScroll.Content, _inlineListStack)) return;
+
+        _inlinePlaylistTracks.ItemsSource = null;
+        _inlineScroll.Content = _inlineListStack;
+    }
+
+    private void OnInlinePlaylistTrackPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs e)
+    {
+        var items = (ObservableCollection<PlaylistItemRecord>)sender.ItemsSource;
+        var item = items[e.Index];
+        var p = _inlinePlaylistPalette ?? ArtworkThemeManager.Shared.GetCurrentPalette();
+        var card = MakeCompactRow(item.Title, $"{item.Artist} {item.Duration}".Trim(), p);
+        var swipe = new SwipeToDeleteContainer { RowContent = card };
+        swipe.RowClicked += () => PlaylistPlaybackController.Shared.StartPlaylist(item.PlaylistId, item.Id);
+        swipe.DeleteRequested += () =>
+        {
+            PlaylistManager.Shared.RemoveTrack(item.Id, item.PlaylistId);
+            // A single-item notification keeps the current scroll position after deleting a track.
+            if (_inlineDetailPlaylist is { IsSmart: false } && ReferenceEquals(sender.ItemsSource, items))
+                items.Remove(item);
+        };
+        ((Border)e.Element).Child = swipe;
     }
 
     private void RenderInlineLiked(ResolvedThemePalette p)

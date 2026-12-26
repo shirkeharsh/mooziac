@@ -150,10 +150,11 @@ public sealed class TrayIconManager : IDisposable
         IntPtr flyoutHwnd = WindowNative.GetWindowHandle(_flyoutWindow);
         if (flyoutHwnd != IntPtr.Zero)
         {
-            _messageSink = new WindowMessageSink(flyoutHwnd);
+            _messageSink = new WindowMessageSink(flyoutHwnd, keepMaximizedClientInWorkArea: true);
             _messageSink.MouseWheelScrolled += delta =>
                 EdgeWheelController.Shared.HandleWheelDelta(delta, fromTrayOrFlyout: true);
-            _messageSink.SizeMoveExited += () => _flyoutWindow.OnWindowMoveOrSizeEnded();
+            _messageSink.SizeMoveEntered += _flyoutWindow.OnWindowMoveOrSizeStarted;
+            _messageSink.SizeMoveExited += resized => _flyoutWindow.OnWindowMoveOrSizeEnded(userResized: resized);
 
             NowPlayingManager.Shared.Initialize(flyoutHwnd, _flyoutWindow.DispatcherQueue, _messageSink);
             GlobalHotKeyManager.Shared.AttachSink(flyoutHwnd, _messageSink);
