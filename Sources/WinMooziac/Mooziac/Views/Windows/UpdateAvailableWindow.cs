@@ -28,7 +28,7 @@ public sealed class UpdateAvailableWindow : WindowEx
     private TextBlock? _headerText;
     private TextBlock? _subText;
     private ScrollViewer? _notesScroller;
-    private StackPanel? _progressPanel;
+    private Border? _progressPanel;
     private ProgressRing? _progressRing;
     private ProgressBar? _progressBar;
     private TextBlock? _progressLabel;
@@ -46,12 +46,36 @@ public sealed class UpdateAvailableWindow : WindowEx
         Title = "Mooziac Update";
         IsResizable = false;
         IsMaximizable = false;
+        IsMinimizable = false;
+        ExtendsContentIntoTitleBar = true;
         SystemBackdrop = new DesktopAcrylicBackdrop();
 
         if (AppWindow.Presenter is OverlappedPresenter p)
+        {
             p.IsAlwaysOnTop = true;
+            p.IsMinimizable = false;
+            p.IsMaximizable = false;
+            p.IsResizable = false;
+            p.SetBorderAndTitleBar(true, true);
+        }
 
-        AppWindow.Resize(new SizeInt32(560, 440));
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var titleBar = AppWindow.TitleBar;
+            titleBar.ExtendsContentIntoTitleBar = true;
+            titleBar.ButtonBackgroundColor = Colors.Transparent;
+            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        }
+
+        try
+        {
+            string iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (File.Exists(iconPath))
+                AppWindow.SetIcon(iconPath);
+        }
+        catch { }
+
+        this.SetWindowSize(600, 460);
         this.CenterOnScreen();
 
         Closed += (_, _) =>
@@ -82,13 +106,31 @@ public sealed class UpdateAvailableWindow : WindowEx
         var outer = new Grid();
 
         // Subtle, click-through snowfall canvas drifting gently behind content
-        var snowCanvas = new Canvas { IsHitTestVisible = false, Opacity = 0.72 };
+        var snowCanvas = new Canvas { IsHitTestVisible = false, Opacity = 0.55 };
         outer.Children.Add(snowCanvas);
         StartSnowfall(snowCanvas);
 
+        // Draggable transparent title-bar region across the top
+        var titleDragBar = new Grid
+        {
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new SolidColorBrush(Colors.Transparent)
+        };
+        titleDragBar.Children.Add(new TextBlock
+        {
+            Text = "Mooziac Update",
+            FontSize = 12,
+            Opacity = 0.72,
+            Margin = new Thickness(16, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        outer.Children.Add(titleDragBar);
+        SetTitleBar(titleDragBar);
+
         var root = new Grid
         {
-            Padding = new Thickness(24),
+            Padding = new Thickness(24, 40, 24, 20),
             RowSpacing = 12
         };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -96,23 +138,25 @@ public sealed class UpdateAvailableWindow : WindowEx
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // Header row with Santa-capped Mooziac icon + Merry Christmas greeting
-        var headerRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 12,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        headerRow.Children.Add(BuildFestiveIcon());
+        // Header row with Santa-capped Mooziac icon + greeting/status
+        var headerRow = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var icon = BuildFestiveIcon();
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(icon, 0);
+        headerRow.Children.Add(icon);
 
         _headerText = new TextBlock
         {
             Text = $"Merry Christmas! New Update ({newVersion})",
-            FontSize = 18,
+            FontSize = 19,
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Grid.SetColumn(_headerText, 1);
         headerRow.Children.Add(_headerText);
         Grid.SetRow(headerRow, 0);
         root.Children.Add(headerRow);
@@ -121,6 +165,7 @@ public sealed class UpdateAvailableWindow : WindowEx
         {
             Text = $"You are currently running Mooziac {currentVersion}.\n\nHighlights:",
             FontSize = 13,
+            LineHeight = 19,
             Opacity = 0.85,
             TextWrapping = TextWrapping.Wrap
         };
@@ -145,20 +190,30 @@ public sealed class UpdateAvailableWindow : WindowEx
         Grid.SetRow(_notesScroller, 2);
         root.Children.Add(_notesScroller);
 
-        _progressPanel = new StackPanel
-        {
-            Spacing = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
+        var progressContent = new StackPanel { Spacing = 12 };
         var statusRow = new Grid { ColumnSpacing = 10 };
         statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _progressRing = new ProgressRing { IsActive = false, Width = 20, Height = 20 };
-        _progressLabel = new TextBlock { Text = "Preparing download...", FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        _progressPct = new TextBlock { Text = "0%", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center };
+        _progressRing = new ProgressRing { IsActive = false, Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+        _progressLabel = new TextBlock
+        {
+            Text = "Preparing download...",
+            FontSize = 13.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        };
+        _progressPct = new TextBlock
+        {
+            Text = "0%",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            MinWidth = 42,
+            TextAlignment = TextAlignment.Right,
+            Opacity = 0.88,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         Grid.SetColumn(_progressRing, 0);
         Grid.SetColumn(_progressLabel, 1);
         Grid.SetColumn(_progressPct, 2);
@@ -166,23 +221,43 @@ public sealed class UpdateAvailableWindow : WindowEx
         statusRow.Children.Add(_progressLabel);
         statusRow.Children.Add(_progressPct);
 
-        _progressBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 8, CornerRadius = new CornerRadius(4) };
-        _progressPanel.Children.Add(statusRow);
-        _progressPanel.Children.Add(_progressBar);
+        _progressBar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = 0,
+            Height = 8,
+            CornerRadius = new CornerRadius(4),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        progressContent.Children.Add(statusRow);
+        progressContent.Children.Add(_progressBar);
+
+        _progressPanel = new Border
+        {
+            Child = progressContent,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(16, 14, 16, 14),
+            Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
         Grid.SetRow(_progressPanel, 2);
         root.Children.Add(_progressPanel);
 
         var actions = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 12 });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var starBtn = new Button { Content = "Star on GitHub" };
+        var starBtn = new Button { Content = "Star on GitHub", Padding = new Thickness(12, 6, 12, 6), VerticalAlignment = VerticalAlignment.Center };
         starBtn.Click += (_, _) => OpenUrl("https://github.com/shirkeharsh/mooziac");
         Grid.SetColumn(starBtn, 0);
 
-        _laterBtn = new Button { Content = "Later" };
+        _laterBtn = new Button { Content = "Later", MinWidth = 68, Padding = new Thickness(14, 6, 14, 6), VerticalAlignment = VerticalAlignment.Center };
         _laterBtn.Click += (_, _) =>
         {
             if (_updating)
@@ -195,6 +270,9 @@ public sealed class UpdateAvailableWindow : WindowEx
         _updateBtn = new Button
         {
             Content = "Update Now",
+            MinWidth = 96,
+            Padding = new Thickness(14, 6, 14, 6),
+            VerticalAlignment = VerticalAlignment.Center,
             Style = Application.Current.Resources.TryGetValue("AccentButtonStyle", out var styleObj) && styleObj is Style s ? s : null
         };
         _updateBtn.Click += (_, _) => StartUpdate();
@@ -211,66 +289,13 @@ public sealed class UpdateAvailableWindow : WindowEx
         return outer;
     }
 
-    private static FrameworkElement BuildFestiveIcon()
+    private static FrameworkElement BuildFestiveIcon() => new Image
     {
-        var box = new Canvas { Width = 40, Height = 40 };
-        var appImg = new Image
-        {
-            Width = 30,
-            Height = 30,
-            Source = new BitmapImage(new Uri("ms-appx:///Assets/MOOZIAC_transparent.png"))
-        };
-        Canvas.SetLeft(appImg, 2);
-        Canvas.SetTop(appImg, 9);
-        box.Children.Add(appImg);
-
-        // Festive red Santa cap perched atop the Mooziac icon
-        var hat = new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Fill = new SolidColorBrush(Color.FromArgb(255, 229, 36, 51)),
-            Data = new PathGeometry
-            {
-                Figures =
-                {
-                    new PathFigure
-                    {
-                        StartPoint = new Point(16, 12),
-                        IsClosed = true,
-                        Segments =
-                        {
-                            new QuadraticBezierSegment { Point1 = new Point(22, 1), Point2 = new Point(31, 4) },
-                            new QuadraticBezierSegment { Point1 = new Point(36, 6), Point2 = new Point(35, 11) },
-                            new LineSegment { Point = new Point(29, 13) }
-                        }
-                    }
-                }
-            }
-        };
-        box.Children.Add(hat);
-
-        var brim = new Border
-        {
-            Width = 17,
-            Height = 4.5,
-            CornerRadius = new CornerRadius(2.5),
-            Background = new SolidColorBrush(Colors.White)
-        };
-        Canvas.SetLeft(brim, 14);
-        Canvas.SetTop(brim, 10.5);
-        box.Children.Add(brim);
-
-        var pom = new Ellipse
-        {
-            Width = 6,
-            Height = 6,
-            Fill = new SolidColorBrush(Colors.White)
-        };
-        Canvas.SetLeft(pom, 32);
-        Canvas.SetTop(pom, 8.5);
-        box.Children.Add(pom);
-
-        return box;
-    }
+        Width = 42,
+        Height = 42,
+        Stretch = Stretch.Uniform,
+        Source = new BitmapImage(new Uri("ms-appx:///Assets/MOOZIAC_transparent.png"))
+    };
 
     private void StartSnowfall(Canvas canvas)
     {
@@ -285,8 +310,8 @@ public sealed class UpdateAvailableWindow : WindowEx
                 Height = size,
                 Fill = new SolidColorBrush(Color.FromArgb((byte)(70 + rng.Next(90)), 255, 255, 255))
             };
-            double x = rng.NextDouble() * 560;
-            double y = rng.NextDouble() * 440;
+            double x = rng.NextDouble() * 600;
+            double y = rng.NextDouble() * 460;
             Canvas.SetLeft(el, x);
             Canvas.SetTop(el, y);
             canvas.Children.Add(el);
@@ -328,7 +353,7 @@ public sealed class UpdateAvailableWindow : WindowEx
         if (_updateBtn is not null) { _updateBtn.IsEnabled = false; _updateBtn.Content = "Updating..."; }
         if (_laterBtn is not null) _laterBtn.Content = "Hide";
 
-        AppWindow.Resize(new SizeInt32(520, 260));
+        this.SetWindowSize(580, 310);
         this.CenterOnScreen();
 
         DecisionMade?.Invoke(true);

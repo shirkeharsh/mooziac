@@ -229,6 +229,7 @@ public sealed class MainShellView : Grid
         if (isBrowser)
         {
             Canvas.SetZIndex(_browserContainer, 5);
+            _browserContainer.CornerRadius = new CornerRadius(0);
             _browserContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
             _browserContainer.VerticalAlignment = VerticalAlignment.Stretch;
             _browserContainer.Width = double.NaN;
@@ -241,6 +242,7 @@ public sealed class MainShellView : Grid
         {
             // Keep full 640x360 desktop viewport off-screen so YTM renders complete queue DOM
             Canvas.SetZIndex(_browserContainer, -1);
+            _browserContainer.CornerRadius = new CornerRadius(22);
             _browserContainer.HorizontalAlignment = HorizontalAlignment.Left;
             _browserContainer.VerticalAlignment = VerticalAlignment.Top;
             _browserContainer.Width = 640;

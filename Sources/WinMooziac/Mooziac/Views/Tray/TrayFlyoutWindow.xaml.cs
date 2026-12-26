@@ -270,22 +270,18 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         {
             this.ToggleExtendedWindowStyle(false, ExtendedWindowStyle.ToolWindow);
             IsShownInSwitchers = true;
+            RootPill.CornerRadius = new CornerRadius(0);
             ApplyDwmCornerAttributes(hwnd, useSystemFrame: true);
             MinWidth = 320;
             MinHeight = 120;
-            presenter.SetBorderAndTitleBar(true, true);
+            // hasTitleBar: false removes the light native top caption strip while keeping resize borders & snap.
+            presenter.SetBorderAndTitleBar(true, false);
             presenter.IsResizable = true;
             presenter.IsMaximizable = true;
             _ = SetWindowRgn(hwnd, IntPtr.Zero, true);
 
-            if (AppWindowTitleBar.IsCustomizationSupported())
-            {
-                var titleBar = AppWindow.TitleBar;
-                titleBar.ExtendsContentIntoTitleBar = true;
-                titleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
-                _browserNonClientInput = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-                ShellView.BrowserCaptionRegion.LayoutUpdated += OnBrowserCaptionLayoutUpdated;
-            }
+            _browserNonClientInput = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            ShellView.BrowserCaptionRegion.LayoutUpdated += OnBrowserCaptionLayoutUpdated;
         }
         else
         {
@@ -298,8 +294,6 @@ public sealed partial class TrayFlyoutWindow : WindowEx
                 _browserNonClientInput.ClearRegionRects(NonClientRegionKind.Caption);
                 _browserNonClientInput = null;
                 _browserCaptionRect = default;
-                AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
-                AppWindow.TitleBar.ExtendsContentIntoTitleBar = false;
             }
 
             presenter.IsMaximizable = false;
@@ -307,6 +301,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
             presenter.SetBorderAndTitleBar(false, false);
             IsShownInSwitchers = false;
             this.ToggleExtendedWindowStyle(true, ExtendedWindowStyle.ToolWindow);
+            RootPill.CornerRadius = new CornerRadius(_hasTransparentBackdrop ? 22 : 0);
             ApplyDwmCornerAttributes(hwnd);
             MinWidth = 0;
             MinHeight = 0;
@@ -378,12 +373,20 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         int ncPolicy = useSystemFrame ? 0 /* DWMNCRP_USEWINDOWSTYLE */ : 1 /* DWMNCRP_DISABLED */;
         DwmSetWindowAttribute(hwnd, 2 /* DWMWA_NCRENDERING_POLICY */, ref ncPolicy, sizeof(int));
 
+        int darkMode = useSystemFrame ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref darkMode, sizeof(int));
+
         if (AppFonts.IsWindows11OrGreater)
         {
             int cornerPref = useSystemFrame ? 0 /* DWMWCP_DEFAULT */ : 1 /* DWMWCP_DONOTROUND */;
             DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref cornerPref, sizeof(int));
             int borderNone = unchecked((int)0xFFFFFFFE); // DWMWA_COLOR_NONE
             DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, ref borderNone, sizeof(int));
+            if (useSystemFrame)
+            {
+                int captionColor = 0x00211C1C; // BGR for HeaderView (#1C1C21)
+                DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, ref captionColor, sizeof(int));
+            }
         }
     }
 
@@ -983,7 +986,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         IntPtr hwnd = WindowNative.GetWindowHandle(this);
         if (hwnd == IntPtr.Zero) return;
         double scale = _displayManager.GetScaleFactor(hwnd);
-        UiClipHelper.ClipWebViewChildHwnds(hwnd, scale, ShellView.IsWebViewDisplayed);
+        UiClipHelper.ClipWebViewChildHwnds(hwnd, scale, ShellView.IsWebViewDisplayed, IsBrowserMode ? 0 : 22);
     }
 
     private void ApplyWindowRounding(IntPtr hwnd, int widthPx, int heightPx, double scale)
@@ -993,7 +996,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         {
             // Keep top-level window free of 1-bit GDI SetWindowRgn so DirectComposition CornerRadius renders anti-aliased
             _ = SetWindowRgn(hwnd, IntPtr.Zero, true);
-            UiClipHelper.ClipWebViewChildHwnds(hwnd, scale, ShellView.IsWebViewDisplayed, 22);
+            UiClipHelper.ClipWebViewChildHwnds(hwnd, scale, ShellView.IsWebViewDisplayed, IsBrowserMode ? 0 : 22);
         }
         else if (ShellView.CurrentMode != MainShellView.ShellMode.Browser)
         {

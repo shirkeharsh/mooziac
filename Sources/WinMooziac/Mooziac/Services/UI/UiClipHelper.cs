@@ -77,7 +77,7 @@ public static class UiClipHelper
             string cls = sb.ToString();
             if (cls.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal))
             {
-                if (!enable)
+                if (!enable || cornerRadiusDip <= 0)
                 {
                     SetWindowRgn(childHwnd, IntPtr.Zero, true);
                 }
