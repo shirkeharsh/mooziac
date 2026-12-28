@@ -23,7 +23,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -39,4 +39,12 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Mooziac Connect (TCP)"""; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Mooziac Connect (UDP Beacon)"""; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Mooziac Connect (TCP)"" dir=in action=allow protocol=TCP localport=47828 profile=private program=""{app}\{#MyAppExeName}"""; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Mooziac Connect (UDP Beacon)"" dir=in action=allow protocol=UDP localport=47829 profile=private program=""{app}\{#MyAppExeName}"""; Flags: runhidden
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Mooziac Connect (TCP)"""; Flags: runhidden; RunOnceId: "DelMooziacConnectTCP"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Mooziac Connect (UDP Beacon)"""; Flags: runhidden; RunOnceId: "DelMooziacConnectUDP"

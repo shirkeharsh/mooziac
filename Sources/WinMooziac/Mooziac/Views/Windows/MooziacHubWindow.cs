@@ -1075,7 +1075,7 @@ public sealed class MooziacHubWindow : WindowEx
             moodRow.Children.Add(chip);
         }
         moodScroll.Content = moodRow;
-        _mainContent.Children.Add(moodScroll);
+        _mainContent.Children.Add(WrapHorizontalShelf(moodScroll, showArrows: false));
 
         // Search Results Mode (cached + debounced)
         string q = _searchQuery.Trim();
@@ -1245,7 +1245,7 @@ public sealed class MooziacHubWindow : WindowEx
         return card;
     }
 
-    private ScrollViewer MakeSquareShelf(List<SpeedDialItem> items, double tileWidth)
+    private FrameworkElement MakeSquareShelf(List<SpeedDialItem> items, double tileWidth)
     {
         var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -1262,10 +1262,10 @@ public sealed class MooziacHubWindow : WindowEx
             row.Children.Add(card);
         }
         scroller.Content = row;
-        return scroller;
+        return WrapHorizontalShelf(scroller, showArrows: true);
     }
 
-    private ScrollViewer MakeVideoShelf(List<YtmTrackRef> videos)
+    private FrameworkElement MakeVideoShelf(List<YtmTrackRef> videos)
     {
         var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -1282,7 +1282,106 @@ public sealed class MooziacHubWindow : WindowEx
             row.Children.Add(card);
         }
         scroller.Content = row;
-        return scroller;
+        return WrapHorizontalShelf(scroller, showArrows: true);
+    }
+
+    /// <summary>
+    /// macOS-style horizontal shelf wrapper:
+    /// - Forwards normal vertical mouse wheel to _mainScroll so shelves never trap vertical scrolling
+    /// - Supports Shift+Wheel and horizontal tilt wheel for smooth horizontal scrolling
+    /// - Shows fading left/right arrow pills on hover when more items exist off-screen
+    /// </summary>
+    private Grid WrapHorizontalShelf(ScrollViewer scroller, bool showArrows)
+    {
+        var host = new Grid();
+        host.Children.Add(scroller);
+
+        scroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            var pt = e.GetCurrentPoint(scroller);
+            var props = pt.Properties;
+            double delta = props.MouseWheelDelta;
+            bool shiftDown = (e.KeyModifiers & global::Windows.System.VirtualKeyModifiers.Shift) != 0;
+
+            if (props.IsHorizontalMouseWheel)
+            {
+                double nextX = Math.Clamp(scroller.HorizontalOffset + delta * 1.4, 0, Math.Max(0, scroller.ScrollableWidth));
+                scroller.ChangeView(nextX, null, null, disableAnimation: false);
+                e.Handled = true;
+            }
+            else if (shiftDown)
+            {
+                double nextX = Math.Clamp(scroller.HorizontalOffset - delta * 1.6, 0, Math.Max(0, scroller.ScrollableWidth));
+                scroller.ChangeView(nextX, null, null, disableAnimation: false);
+                e.Handled = true;
+            }
+            else
+            {
+                double nextY = Math.Clamp(_mainScroll.VerticalOffset - delta * 1.2, 0, Math.Max(0, _mainScroll.ScrollableHeight));
+                _mainScroll.ChangeView(null, nextY, null, disableAnimation: true);
+                e.Handled = true;
+            }
+        }), handledEventsToo: true);
+
+        if (!showArrows)
+            return host;
+
+        bool hovering = false;
+
+        Button MakeArrow(string glyph, HorizontalAlignment align)
+        {
+            var btn = new Button
+            {
+                Width = 30,
+                Height = 30,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(15),
+                HorizontalAlignment = align,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = align == HorizontalAlignment.Left ? new Thickness(6, 0, 0, 0) : new Thickness(0, 0, 6, 0),
+                Opacity = 0,
+                IsHitTestVisible = false,
+                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(_tokens.IsLight ? Color.FromArgb(230, 245, 247, 246) : Color.FromArgb(220, 20, 20, 26)),
+                BorderBrush = new SolidColorBrush(_tokens.Divider),
+                Content = new FontIcon { Glyph = glyph, FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextPrimary) }
+            };
+            btn.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+            return btn;
+        }
+
+        var leftBtn = MakeArrow("\uE76B", HorizontalAlignment.Left);
+        var rightBtn = MakeArrow("\uE76C", HorizontalAlignment.Right);
+
+        void UpdateArrows()
+        {
+            bool canLeft = hovering && scroller.HorizontalOffset > 2;
+            bool canRight = hovering && scroller.ScrollableWidth > 2 && scroller.HorizontalOffset < scroller.ScrollableWidth - 2;
+            leftBtn.Opacity = canLeft ? 1 : 0;
+            leftBtn.IsHitTestVisible = canLeft;
+            rightBtn.Opacity = canRight ? 1 : 0;
+            rightBtn.IsHitTestVisible = canRight;
+        }
+
+        leftBtn.Click += (_, _) =>
+        {
+            double step = Math.Max(260, scroller.ViewportWidth * 0.78);
+            scroller.ChangeView(Math.Max(0, scroller.HorizontalOffset - step), null, null, disableAnimation: false);
+        };
+        rightBtn.Click += (_, _) =>
+        {
+            double step = Math.Max(260, scroller.ViewportWidth * 0.78);
+            scroller.ChangeView(Math.Min(scroller.ScrollableWidth, scroller.HorizontalOffset + step), null, null, disableAnimation: false);
+        };
+
+        host.PointerEntered += (_, _) => { hovering = true; UpdateArrows(); };
+        host.PointerExited += (_, _) => { hovering = false; UpdateArrows(); };
+        scroller.ViewChanged += (_, _) => UpdateArrows();
+        scroller.SizeChanged += (_, _) => UpdateArrows();
+
+        host.Children.Add(leftBtn);
+        host.Children.Add(rightBtn);
+        return host;
     }
 
     private Border CreateCompactTrackRow(int index, string videoId, string title, string artist, string artworkUrl, string duration, bool compact = false)
