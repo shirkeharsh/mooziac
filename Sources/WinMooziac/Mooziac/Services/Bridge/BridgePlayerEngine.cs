@@ -21,9 +21,11 @@ public sealed class BridgePlayerEngine
 
     public ResolvedStream? ActiveStream { get; private set; }
     public string ActiveBadgeText { get; private set; } = "";
+    public string ActiveDetailText { get; private set; } = "";
     public bool IsActive { get; private set; }
 
     public event Action<string, StreamProviderKind?>? SourceBadgeChanged;
+    public event Action<string, string, StreamProviderKind?>? SourceDetailChanged;
 
     private BridgePlayerEngine() { }
 
@@ -111,9 +113,14 @@ public sealed class BridgePlayerEngine
         _pendingFallbacks = [];
         _activeQuery = null;
         ActiveBadgeText = "";
+        ActiveDetailText = "";
         IsActive = false;
         if (notify)
-            NowPlayingManager.Shared.Enqueue(() => SourceBadgeChanged?.Invoke("", null));
+            NowPlayingManager.Shared.Enqueue(() =>
+            {
+                SourceBadgeChanged?.Invoke("", null);
+                SourceDetailChanged?.Invoke("", "", null);
+            });
     }
 
     private Task<bool> TryStartStreamOnUiThreadAsync(ResolvedStream stream, StreamQuery query, string artworkUrl, bool autoplay)
@@ -154,10 +161,13 @@ public sealed class BridgePlayerEngine
 
         ActiveStream = stream;
         IsActive = true;
+        bool isCached = stream.Url.IsFile || stream.Detail.Contains("cache", StringComparison.OrdinalIgnoreCase);
         ActiveBadgeText = stream.IsLossless
             ? $"{stream.Provider.Badge()} · LOSSLESS"
             : stream.Provider.Badge();
+        ActiveDetailText = $"{stream.Provider.Badge()} · {stream.QualitySummary}{(isCached ? " · CACHED" : "")}";
         SourceBadgeChanged?.Invoke(ActiveBadgeText, stream.Provider);
+        SourceDetailChanged?.Invoke(ActiveBadgeText, ActiveDetailText, stream.Provider);
         return true;
     }
 }

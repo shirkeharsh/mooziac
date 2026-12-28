@@ -14,7 +14,7 @@ namespace Mooziac.Views.Tray;
 public sealed partial class TrayContextMenu : MenuFlyout
 {
     public event Action? ShowPlayerRequested;
-    public event Action? OpenMusicRequested;
+    public event Action? OpenHubRequested;
     public event Action? OpenYouTubeRequested;
     public event Action<bool>? FloatingLyricsToggled;
     public event Action<int>? SleepTimerMinutesRequested;
@@ -105,7 +105,7 @@ public sealed partial class TrayContextMenu : MenuFlyout
     }
 
     private void OnShowPlayerClick(object sender, RoutedEventArgs e) => ShowPlayerRequested?.Invoke();
-    private void OnOpenMusicClick(object sender, RoutedEventArgs e) => OpenMusicRequested?.Invoke();
+    private void OnOpenHubClick(object sender, RoutedEventArgs e) => OpenHubRequested?.Invoke();
     private void OnOpenYouTubeClick(object sender, RoutedEventArgs e) => OpenYouTubeRequested?.Invoke();
     private void OnFloatingLyricsClick(object sender, RoutedEventArgs e) => FloatingLyricsToggled?.Invoke(FloatingLyricsItem.IsChecked);
 

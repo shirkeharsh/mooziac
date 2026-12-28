@@ -9,8 +9,9 @@ using Windows.UI;
 namespace Mooziac.Views.Components;
 
 /// <summary>
-/// Compact pill badge showing active playback source (INNERTUBE / SAAVN / ADDON / LOSSLESS / LOCAL).
-/// Mirrors macOS NowPlayingSourceBadge.swift.
+/// Compact pill badge showing active playback source (INNERTUBE / SAAVN / ADDON / LOSSLESS / LOCAL)
+/// and optional full quality summary inside MooziacHubWindow.
+/// Derives from Grid (WinUI Border is sealed).
 /// </summary>
 public sealed class NowPlayingSourceBadge : Grid
 {
@@ -23,50 +24,66 @@ public sealed class NowPlayingSourceBadge : Grid
         VerticalAlignment = VerticalAlignment.Center
     };
 
-    public NowPlayingSourceBadge()
+    private readonly bool _showDetail;
+    private string _currentText = "";
+    private StreamProviderKind? _currentProvider;
+
+    public NowPlayingSourceBadge() : this(showDetail: false) { }
+
+    public NowPlayingSourceBadge(bool showDetail)
     {
-        _pill.CornerRadius = new CornerRadius(5);
-        _pill.Padding = new Thickness(5, 1, 5, 1);
+        _showDetail = showDetail;
+        _pill.CornerRadius = new CornerRadius(showDetail ? 7 : 5);
+        _pill.Padding = showDetail ? new Thickness(7, 2.5, 7, 2.5) : new Thickness(5, 1, 5, 1);
+        if (showDetail) _label.FontSize = 9.5;
         _pill.Child = _label;
         Children.Add(_pill);
         Visibility = Visibility.Collapsed;
 
-        BridgePlayerEngine.Shared.SourceBadgeChanged += (text, kind) =>
-            DispatcherQueue?.TryEnqueue(() => Update(text, kind));
+        BridgePlayerEngine.Shared.SourceDetailChanged += (badge, detail, kind) =>
+            DispatcherQueue?.TryEnqueue(() => Update(_showDetail ? (string.IsNullOrWhiteSpace(detail) ? badge : detail) : badge, kind));
         ArtworkThemeManager.Shared.ThemeChanged += _ => DispatcherQueue?.TryEnqueue(ApplyTheme);
 
-        Update(BridgePlayerEngine.Shared.ActiveBadgeText, BridgePlayerEngine.Shared.ActiveStream?.Provider);
+        string initial = _showDetail
+            ? (!string.IsNullOrWhiteSpace(BridgePlayerEngine.Shared.ActiveDetailText)
+                ? BridgePlayerEngine.Shared.ActiveDetailText
+                : BridgePlayerEngine.Shared.ActiveBadgeText)
+            : BridgePlayerEngine.Shared.ActiveBadgeText;
+        Update(initial, BridgePlayerEngine.Shared.ActiveStream?.Provider);
         ApplyTheme();
     }
 
     public void Update(string text, StreamProviderKind? provider)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        _currentText = text ?? "";
+        _currentProvider = provider;
+
+        if (string.IsNullOrWhiteSpace(_currentText))
         {
             Visibility = Visibility.Collapsed;
             return;
         }
 
-        _label.Text = text.ToUpperInvariant();
+        _label.Text = _currentText.ToUpperInvariant();
         Visibility = Visibility.Visible;
         ApplyTheme(provider);
     }
 
-    private void ApplyTheme() => ApplyTheme(BridgePlayerEngine.Shared.ActiveStream?.Provider);
+    private void ApplyTheme() => ApplyTheme(_currentProvider);
 
     private void ApplyTheme(StreamProviderKind? provider)
     {
         var p = ArtworkThemeManager.Shared.GetCurrentPalette();
         Color accent = provider switch
         {
-            StreamProviderKind.Addon => Color.FromArgb(255, 52, 211, 153),      // Emerald for lossless addons
-            StreamProviderKind.JioSaavn => Color.FromArgb(255, 45, 212, 191),   // Teal for JioSaavn
-            StreamProviderKind.InnerTube => p.AccentColor,
-            _ => p.SecondaryTextColor
+            StreamProviderKind.Addon => Color.FromArgb(255, 52, 211, 153),      // Emerald = lossless Addon
+            StreamProviderKind.JioSaavn => Color.FromArgb(255, 45, 212, 191),   // Teal = JioSaavn
+            StreamProviderKind.InnerTube => p.AccentColor,                      // Accent = InnerTube
+            _ => p.SecondaryTextColor                                           // Neutral = Local / Web
         };
         _pill.Background = new SolidColorBrush(Color.FromArgb(36, accent.R, accent.G, accent.B));
         _pill.BorderThickness = new Thickness(1);
-        _pill.BorderBrush = new SolidColorBrush(Color.FromArgb(72, accent.R, accent.G, accent.B));
+        _pill.BorderBrush = new SolidColorBrush(Color.FromArgb(80, accent.R, accent.G, accent.B));
         _label.Foreground = new SolidColorBrush(accent);
     }
 }

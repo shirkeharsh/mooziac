@@ -3,8 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <MenuFlyoutItem x:Name="ShowPlayerItem" Text="Show Mini Player" Click="OnShowPlayerClick" Visibility="Collapsed" IsEnabled="False" />
-    <MenuFlyoutItem x:Name="OpenMusicItem" Text="Open YTMusic" Click="OnOpenMusicClick" />
-    <MenuFlyoutItem x:Name="OpenYouTubeItem" Text="Open YouTube (Video Mode)" Click="OnOpenYouTubeClick" Visibility="Collapsed" IsEnabled="False" />
+    <MenuFlyoutItem x:Name="OpenHubItem" Text="Open Mooziac Hub" Click="OnOpenHubClick" />
+    <MenuFlyoutItem x:Name="OpenYouTubeItem" Text="Open YouTube (Video Mode)" Click="OnOpenYouTubeClick" />
     <MenuFlyoutSeparator />
 
     <MenuFlyoutSubItem Text="Quick Controls">

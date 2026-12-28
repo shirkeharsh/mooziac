@@ -66,11 +66,7 @@ public sealed class TrayIconManager : IDisposable
         };
 
         _contextMenu.ShowPlayerRequested += ShowFlyout;
-        _contextMenu.OpenMusicRequested += () =>
-        {
-            ShowFlyout();
-            _flyoutWindow?.Shell.OpenBrowser();
-        };
+        _contextMenu.OpenHubRequested += () => MooziacHubWindow.ShowInstance();
         _contextMenu.OpenYouTubeRequested += () => YouTubeMainWindow.Shared.ShowAndInitialize();
         _contextMenu.FloatingLyricsToggled += en => FloatingLyricsBarWindow.Shared.IsEnabled = en;
         _contextMenu.SleepTimerMinutesRequested += m => SleepTimerService.Shared.StartMinutes(m);

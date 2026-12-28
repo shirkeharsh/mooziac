@@ -34,10 +34,14 @@ public sealed class AppArtworkHelper
     public static AppArtworkHelper Shared => LazyInstance.Value;
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly Dictionary<string, (byte[] BgraPixels, int Width, int Height, AmbientThemeColors Theme)> _memCache = new();
+    private readonly Dictionary<string, (byte[] BgraPixels, int Width, int Height, AmbientThemeColors Theme, long Bytes)> _memCache = new();
     private readonly LinkedList<string> _lruOrder = new();
     private readonly object _cacheLock = new();
-    private const int MaxCacheEntries = 80;
+    private readonly Dictionary<string, Task<DecodedArtwork?>> _inFlight = new(StringComparer.Ordinal);
+    private readonly object _inFlightLock = new();
+    private long _memCacheBytes;
+    private const int MaxCacheEntries = 180;
+    private const long MaxCacheBytes = 64L * 1024 * 1024; // 64 MB cap matching macOS LiquidGlassDockWindowController
 
     private (byte[] BgraPixels, int Width, int Height)? _defaultRaw;
     private DispatcherQueue? _uiDispatcher;
@@ -121,6 +125,41 @@ public sealed class AppArtworkHelper
                 return new DecodedArtwork(cached.BgraPixels, cached.Width, cached.Height, cached.Theme);
         }
 
+        // In-flight request deduplication so multiple visible cards share a single download/decode.
+        Task<DecodedArtwork?>? sharedTask = null;
+        bool isOwner = false;
+        lock (_inFlightLock)
+        {
+            if (_inFlight.TryGetValue(cacheKey, out var existing))
+                sharedTask = existing;
+            else
+            {
+                isOwner = true;
+                sharedTask = DecodeArtworkCoreAsync(cacheKey, normalizedUrl, localFilePath, fallbackVideoId, ct);
+                _inFlight[cacheKey] = sharedTask;
+            }
+        }
+
+        try
+        {
+            return await sharedTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isOwner)
+            {
+                lock (_inFlightLock) _inFlight.Remove(cacheKey);
+            }
+        }
+    }
+
+    private async Task<DecodedArtwork?> DecodeArtworkCoreAsync(
+        string cacheKey,
+        string normalizedUrl,
+        string? localFilePath,
+        string? fallbackVideoId,
+        CancellationToken ct)
+    {
         byte[]? rawBytes = null;
         string diskPath = Path.Combine(ThumbnailCacheDirectory, Sha256Hex(cacheKey) + ".img");
 
@@ -137,9 +176,14 @@ public sealed class AppArtworkHelper
                 rawBytes = await TryFetchBytesAsync(normalizedUrl, ct).ConfigureAwait(false);
                 if ((rawBytes is null || rawBytes.Length == 0) && !string.IsNullOrEmpty(fallbackVideoId))
                 {
-                    string hq = $"https://i.ytimg.com/vi/{fallbackVideoId}/hqdefault.jpg";
-                    if (!string.Equals(normalizedUrl, hq, StringComparison.OrdinalIgnoreCase))
-                        rawBytes = await TryFetchBytesAsync(hq, ct).ConfigureAwait(false);
+                    // 16:9 HD fallback chain matching macOS (maxresdefault -> sddefault -> hqdefault).
+                    foreach (string variant in new[] { "maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg" })
+                    {
+                        string candidate = $"https://i.ytimg.com/vi/{fallbackVideoId}/{variant}";
+                        if (string.Equals(normalizedUrl, candidate, StringComparison.OrdinalIgnoreCase)) continue;
+                        rawBytes = await TryFetchBytesAsync(candidate, ct).ConfigureAwait(false);
+                        if (rawBytes is { Length: > 0 }) break;
+                    }
                 }
 
                 if (rawBytes is { Length: > 0 })
@@ -201,12 +245,20 @@ public sealed class AppArtworkHelper
 
         lock (_cacheLock)
         {
-            if (_memCache.Count >= MaxCacheEntries && _lruOrder.First is { } oldest)
+            long entryBytes = bgra.LongLength;
+            while ((_memCache.Count >= MaxCacheEntries || _memCacheBytes + entryBytes > MaxCacheBytes) && _lruOrder.First is { } oldest)
             {
-                _memCache.Remove(oldest.Value);
+                if (_memCache.TryGetValue(oldest.Value, out var evicted))
+                {
+                    _memCacheBytes = Math.Max(0, _memCacheBytes - evicted.Bytes);
+                    _memCache.Remove(oldest.Value);
+                }
                 _lruOrder.RemoveFirst();
             }
-            _memCache[cacheKey] = (bgra, w, h, theme);
+            if (_memCache.TryGetValue(cacheKey, out var prev))
+                _memCacheBytes = Math.Max(0, _memCacheBytes - prev.Bytes);
+            _memCache[cacheKey] = (bgra, w, h, theme, entryBytes);
+            _memCacheBytes += entryBytes;
             _lruOrder.AddLast(cacheKey);
         }
 
