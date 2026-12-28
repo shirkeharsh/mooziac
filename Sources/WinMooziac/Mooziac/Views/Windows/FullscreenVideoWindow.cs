@@ -14,6 +14,7 @@ using Windows.Media.Playback;
 using Windows.System;
 using Windows.UI;
 using WinUIEx;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Mooziac.Views.Windows;
 
