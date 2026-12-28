@@ -70,6 +70,9 @@ public sealed class InnerTubeStreamProvider
     /// <summary>Optional auth snapshot provider populated by WebViewTokenBridge after login.</summary>
     public Func<InnerTubeAuthSnapshot?>? AuthSnapshotProvider { get; set; }
 
+    /// <summary>Optional PoToken generator callback for logged-out sessions (PoTokenGenerator.cs).</summary>
+    public Func<string, CancellationToken, Task<string?>>? PoTokenProvider { get; set; }
+
     public async Task<IReadOnlyList<ResolvedStream>> ResolveCandidatesAsync(string videoId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(videoId))
@@ -200,6 +203,17 @@ public sealed class InnerTubeStreamProvider
             ["contentCheckOk"] = true,
             ["racyCheckOk"] = true
         };
+
+        string? poToken = auth?.PoToken;
+        if (string.IsNullOrWhiteSpace(poToken) && auth is not { HasAuth: true } && PoTokenProvider is not null)
+        {
+            string sessionId = !string.IsNullOrWhiteSpace(visitorData) ? visitorData : videoId;
+            try { poToken = await PoTokenProvider(sessionId, ct).ConfigureAwait(false); } catch { }
+        }
+        if (!string.IsNullOrWhiteSpace(poToken))
+        {
+            payload["serviceIntegrityDimensions"] = new { poToken };
+        }
 
         if (auth?.SignatureTimestamp is int sts && sts > 0)
         {

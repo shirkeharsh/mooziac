@@ -29,6 +29,7 @@ public sealed class WebViewTokenBridge
     public void InitializeBridgeHooks()
     {
         InnerTubeStreamProvider.Shared.AuthSnapshotProvider = GetSnapshot;
+        InnerTubeStreamProvider.Shared.PoTokenProvider = PoTokenGenerator.Shared.GetStreamingPoTokenAsync;
         AddonStreamProvider.Shared.TokenGetter = GetAddonToken;
         AddonStreamProvider.Shared.TokenSetter = SetAddonToken;
 
