@@ -258,8 +258,8 @@ public sealed class PoTokenGenerator
                 {
                     if ((int)itResp.StatusCode == 403)
                     {
-                        _expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
-                        _cachedVisitorData = "__UNAVAILABLE__";
+                        Shared._expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
+                        Shared._cachedVisitorData = "__UNAVAILABLE__";
                     }
                     BridgeIssueLogger.Shared.Warn("POTOKEN", $"GenerateIT HTTP {(int)itResp.StatusCode}");
                     tcs.TrySetResult(null);
