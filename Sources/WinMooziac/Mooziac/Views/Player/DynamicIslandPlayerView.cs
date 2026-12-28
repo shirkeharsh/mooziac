@@ -135,7 +135,13 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly SearchResultsPanel _searchPanel = new();
     private readonly SettingsPanel _settingsPanel = new();
     private readonly Grid _libraryHubHost = new();
-    private readonly StackPanel _inlineHeaderBar = new();
+    private readonly Grid _inlineHeaderBar = new();
+    private readonly Border _inlineSearchBorder = new();
+    private readonly FontIcon _inlineSearchIcon = new() { Glyph = "\uE721", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel _inlineActionIcons = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBox _inlineFilterBox = new();
+    private readonly TextBlock _inlineSectionLabel = new();
+    private string _inlineFilterQuery = string.Empty;
     private readonly Border _historySwitcherBar = new();
     private readonly InlinePlaylistCreateBar _inlineCreatePlaylistBar = new();
     private readonly ScrollViewer _inlineScroll = new();
@@ -601,7 +607,7 @@ public sealed class DynamicIslandPlayerView : Grid
         var specs = new (string IconPath, string Label, int TabIdx)[]
         {
             (AppIcons.Playlists, "Playlists", 0),
-            (AppIcons.HeartOutline, "Liked", 1),
+            (AppIcons.HeartOutline, "Liked Songs", 1),
             (AppIcons.HistoryClock, "History", 2),
             (AppIcons.UpNextQueue, "Up Next", 3),
             (AppIcons.Headphones, "Lounge", 4)
@@ -657,11 +663,47 @@ public sealed class DynamicIslandPlayerView : Grid
         Grid.SetRow(navGrid, 0);
         _libraryHubHost.Children.Add(navGrid);
 
-        _inlineHeaderBar.Orientation = Orientation.Horizontal;
-        _inlineHeaderBar.Spacing = 6;
-        _inlineHeaderBar.Margin = new Thickness(0, 0, 0, 5);
+        _inlineFilterBox.PlaceholderText = "Search";
+        _inlineFilterBox.BorderThickness = new Thickness(0);
+        _inlineFilterBox.Background = new SolidColorBrush(Colors.Transparent);
+        _inlineFilterBox.FontSize = 11;
+        _inlineFilterBox.Padding = new Thickness(2, 3, 4, 3);
+        _inlineFilterBox.VerticalAlignment = VerticalAlignment.Center;
+        _inlineFilterBox.TextChanged += (_, _) =>
+        {
+            _inlineFilterQuery = (_inlineFilterBox.Text ?? "").Trim();
+            RefreshLibraryHubContent();
+        };
+
+        _inlineHeaderBar.ColumnSpacing = 6;
+        _inlineHeaderBar.Margin = new Thickness(0, 0, 0, 6);
+        _inlineHeaderBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _inlineHeaderBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _inlineSearchBorder.CornerRadius = new CornerRadius(14);
+        _inlineSearchBorder.Height = 28;
+        _inlineSearchBorder.Padding = new Thickness(9, 0, 6, 0);
+        _inlineSearchBorder.BorderThickness = new Thickness(1);
+        var sGrid = new Grid { ColumnSpacing = 4 };
+        sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_inlineSearchIcon, 0);
+        Grid.SetColumn(_inlineFilterBox, 1);
+        sGrid.Children.Add(_inlineSearchIcon);
+        sGrid.Children.Add(_inlineFilterBox);
+        _inlineSearchBorder.Child = sGrid;
+        Grid.SetColumn(_inlineSearchBorder, 0);
+        Grid.SetColumn(_inlineActionIcons, 1);
+        _inlineHeaderBar.Children.Add(_inlineSearchBorder);
+        _inlineHeaderBar.Children.Add(_inlineActionIcons);
+
         Grid.SetRow(_inlineHeaderBar, 1);
         _libraryHubHost.Children.Add(_inlineHeaderBar);
+
+        _inlineSectionLabel.FontSize = 9.5;
+        _inlineSectionLabel.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+        _inlineSectionLabel.CharacterSpacing = 60;
+        _inlineSectionLabel.Margin = new Thickness(4, 0, 0, 4);
 
         _historySwitcherBar.CornerRadius = new CornerRadius(10);
         _historySwitcherBar.Padding = new Thickness(3);
@@ -701,6 +743,8 @@ public sealed class DynamicIslandPlayerView : Grid
             _inlineDetailPlaylist = null;
             _inlineCreatePlaylistBar.Close();
         }
+        _inlineFilterQuery = string.Empty;
+        _inlineFilterBox.Text = string.Empty;
         _selectedNavIndex = idx;
         ApplyNavCardStyles(ArtworkThemeManager.Shared.GetCurrentPalette());
         RefreshLibraryHubContent();
@@ -709,7 +753,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private void RefreshLibraryHubContent()
     {
         var p = ArtworkThemeManager.Shared.GetCurrentPalette();
-        _inlineHeaderBar.Children.Clear();
+        _inlineActionIcons.Children.Clear();
         _inlineListStack.Children.Clear();
         if (_selectedNavIndex != 0 || _inlineDetailPlaylist is null)
             ShowInlineListStack();
@@ -753,26 +797,28 @@ public sealed class DynamicIslandPlayerView : Grid
 
     private void BuildInlineHeaderActions(ResolvedThemePalette p)
     {
-        Button MakeMiniAction(string text, Action onClick)
+        // Exact macOS layout: [Persistent rounded Search pill (keeps focus)] [icon-only Play / Shuffle / + / Back]
+        _inlineSearchBorder.Background = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(20, 255, 255, 255));
+        _inlineSearchBorder.BorderBrush = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255));
+        _inlineSearchIcon.Foreground = new SolidColorBrush(p.SecondaryTextColor);
+        _inlineFilterBox.Foreground = new SolidColorBrush(p.PrimaryTextColor);
+        _inlineFilterBox.RequestedTheme = p.IsLightSurface ? ElementTheme.Light : ElementTheme.Dark;
+
+        var icons = _inlineActionIcons;
+        Button MakeIconBtn(string glyph, string tooltip, Action onClick)
         {
             var b = new Button
             {
+                Width = 26,
+                Height = 26,
                 Padding = new Thickness(0),
-                Content = new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(8, 3, 8, 3),
-                    Background = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(24, 255, 255, 255)),
-                    Child = new TextBlock
-                    {
-                        Text = text,
-                        FontSize = 10,
-                        Foreground = new SolidColorBrush(p.PrimaryTextColor)
-                    }
-                }
+                CornerRadius = new CornerRadius(13),
+                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Colors.Transparent),
+                Content = new FontIcon { Glyph = glyph, FontSize = 11.5, Foreground = new SolidColorBrush(p.PrimaryTextColor) }
             };
-            ReactiveIconButton.ApplyBorderlessTemplate(b);
-            b.PointerEntered += (_, _) => b.Opacity = 0.82;
+            ToolTipService.SetToolTip(b, tooltip);
+            b.PointerEntered += (_, _) => b.Opacity = 0.72;
             b.PointerExited += (_, _) => b.Opacity = 1.0;
             b.Click += (_, _) => onClick();
             return b;
@@ -780,75 +826,45 @@ public sealed class DynamicIslandPlayerView : Grid
 
         if (_selectedNavIndex == 0 && _inlineDetailPlaylist is { } pl)
         {
-            _inlineHeaderBar.Children.Add(MakeMiniAction("← Back", () =>
+            icons.Children.Add(MakeIconBtn("\uE72B", "Back to Playlists", () =>
             {
                 _inlineDetailPlaylist = null;
+                _inlineFilterQuery = string.Empty;
+                _inlineFilterBox.Text = string.Empty;
                 RefreshLibraryHubContent();
             }));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("▶ Play", () =>
+            icons.Children.Add(MakeIconBtn("\uE768", "Play All", () =>
                 PlaylistPlaybackController.Shared.StartPlaylist(pl.Id, null, shuffle: false)));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("🔀 Shuffle", () =>
+            icons.Children.Add(MakeIconBtn("\uE8B1", "Shuffle", () =>
                 PlaylistPlaybackController.Shared.StartPlaylist(pl.Id, null, shuffle: true)));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("⬇ Download All", () =>
-            {
-                var items = PlaylistManager.Shared.FetchPlaylistItems(pl.Id);
-                DownloadManager.Shared.QueueTracks(items.Select(x => (x.Id, x.YtVideoId ?? x.RefId, x.Title, x.Artist, x.ArtworkUrl)));
-                ShowToast($"Queued {items.Count} tracks from {pl.Name}");
-            }));
-            return;
         }
-
-        if (_selectedNavIndex == 0)
+        else if (_selectedNavIndex == 0)
         {
-            _inlineHeaderBar.Children.Add(MakeMiniAction("+ Current", ShowAddToPlaylistMenu));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("+ New", PromptCreateInlinePlaylist));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("Expand", () => PlaylistLibraryRequested?.Invoke()));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("YTM Web", () => BrowserModeRequested?.Invoke()));
+            icons.Children.Add(MakeIconBtn("\uE710", "New Playlist", PromptCreateInlinePlaylist));
+            icons.Children.Add(MakeIconBtn("\uE8A7", "Open Full Playlists", () => PlaylistLibraryRequested?.Invoke()));
         }
         else if (_selectedNavIndex == 1)
         {
-            _inlineHeaderBar.Children.Add(MakeMiniAction("▶ Play Liked", () =>
+            icons.Children.Add(MakeIconBtn("\uE768", "Play All Liked Songs", () =>
                 PlaylistPlaybackController.Shared.StartLikedSongsPlayback(LikedSongsManager.Shared.FetchLikedSongs(), null, shuffle: false)));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("🔀 Shuffle", () =>
+            icons.Children.Add(MakeIconBtn("\uE8B1", "Shuffle Liked Songs", () =>
                 PlaylistPlaybackController.Shared.StartLikedSongsPlayback(LikedSongsManager.Shared.FetchLikedSongs(), null, shuffle: true)));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("Expand", () => PlaylistLibraryRequested?.Invoke()));
         }
         else if (_selectedNavIndex == 2)
         {
             if (_historySubTabIndex == 1)
             {
-                _inlineHeaderBar.Children.Add(MakeMiniAction("▶ Play Offline", () =>
+                icons.Children.Add(MakeIconBtn("\uE768", "Play Offline", () =>
                     PlaylistPlaybackController.Shared.StartDownloadsPlayback(LocalLibraryManager.Shared.AllTracks, null, shuffle: false)));
-                _inlineHeaderBar.Children.Add(MakeMiniAction("🔀 Shuffle", () =>
+                icons.Children.Add(MakeIconBtn("\uE8B1", "Shuffle Offline", () =>
                     PlaylistPlaybackController.Shared.StartDownloadsPlayback(LocalLibraryManager.Shared.AllTracks, null, shuffle: true)));
-                _inlineHeaderBar.Children.Add(MakeMiniAction("Folder", () =>
-                {
-                    try
-                    {
-                        Directory.CreateDirectory(LocalLibraryManager.Shared.MusicFolderPath);
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LocalLibraryManager.Shared.MusicFolderPath) { UseShellExecute = true });
-                    }
-                    catch { }
-                }));
             }
-            _inlineHeaderBar.Children.Add(MakeMiniAction("Expand", () =>
-                (_historySubTabIndex == 1 ? OfflineLibraryRequested : PlaylistLibraryRequested)?.Invoke()));
         }
         else if (_selectedNavIndex == 3)
         {
-            _inlineHeaderBar.Children.Add(MakeMiniAction("↻ Refresh", () => _ = _upNextPanel.ReloadAsync()));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("Radio Mix", () =>
-            {
-                string vid = ResolveCurrentVideoId(_lastState);
-                PlaylistPlaybackController.Shared.TriggerInfiniteFlow(vid);
-            }));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("+ Current", ShowAddToPlaylistMenu));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("YTM Web", () => BrowserModeRequested?.Invoke()));
-        }
-        else
-        {
-            _inlineHeaderBar.Children.Add(MakeMiniAction("+ Add Current", ShowAddToPlaylistMenu));
-            _inlineHeaderBar.Children.Add(MakeMiniAction("YTM Browser", () => BrowserModeRequested?.Invoke()));
+            icons.Children.Add(MakeIconBtn("\uE72C", "Refresh Queue", () => _ = _upNextPanel.ReloadAsync()));
+            icons.Children.Add(MakeIconBtn("\uE8B1", "Radio Mix", () =>
+                PlaylistPlaybackController.Shared.TriggerInfiniteFlow(ResolveCurrentVideoId(_lastState))));
         }
     }
 
@@ -895,19 +911,28 @@ public sealed class DynamicIslandPlayerView : Grid
 
     private void RenderInlinePlaylists(ResolvedThemePalette p)
     {
-        var playlists = PlaylistManager.Shared.FetchPlaylists();
+        _inlineSectionLabel.Text = "PLAYLISTS";
+        _inlineSectionLabel.Foreground = new SolidColorBrush(p.TertiaryTextColor);
+        _inlineListStack.Children.Add(_inlineSectionLabel);
+
+        var playlists = PlaylistManager.Shared.FetchPlaylists()
+            .Where(pl => string.IsNullOrEmpty(_inlineFilterQuery) || pl.Name.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         if (playlists.Count == 0)
         {
-            _inlineListStack.Children.Add(MakeEmptyNote("No playlists yet — tap + New", p));
+            _inlineListStack.Children.Add(MakeEmptyNote(string.IsNullOrEmpty(_inlineFilterQuery) ? "No playlists yet — tap + above" : "No matching playlists", p));
             return;
         }
         foreach (var pl in playlists)
         {
-            var card = MakeCompactRow(pl.Name, $"{pl.ItemCount} tracks", p);
+            string countLbl = pl.ItemCount == 1 ? "1 song" : $"{pl.ItemCount} songs";
+            var card = MakeCompactRow(pl.Name, countLbl, p, glyph: "\uE8FD");
             var swipe = new SwipeToDeleteContainer { RowContent = card };
             swipe.RowClicked += () =>
             {
                 _inlineDetailPlaylist = pl;
+                _inlineFilterQuery = string.Empty;
+                _inlineFilterBox.Text = string.Empty;
                 RefreshLibraryHubContent();
             };
             swipe.DeleteRequested += () =>
@@ -955,7 +980,7 @@ public sealed class DynamicIslandPlayerView : Grid
         var items = (ObservableCollection<PlaylistItemRecord>)sender.ItemsSource;
         var item = items[e.Index];
         var p = _inlinePlaylistPalette ?? ArtworkThemeManager.Shared.GetCurrentPalette();
-        var card = MakeCompactRow(item.Title, $"{item.Artist} {item.Duration}".Trim(), p);
+        var card = MakeCompactRow(item.Title, string.IsNullOrWhiteSpace(item.Artist) ? "Unknown Artist" : item.Artist, p);
         var swipe = new SwipeToDeleteContainer { RowContent = card };
         swipe.RowClicked += () => PlaylistPlaybackController.Shared.StartPlaylist(item.PlaylistId, item.Id);
         swipe.DeleteRequested += () =>
@@ -970,15 +995,24 @@ public sealed class DynamicIslandPlayerView : Grid
 
     private void RenderInlineLiked(ResolvedThemePalette p)
     {
-        var liked = LikedSongsManager.Shared.FetchLikedSongs();
+        _inlineSectionLabel.Text = "LIKED SONGS";
+        _inlineSectionLabel.Foreground = new SolidColorBrush(p.TertiaryTextColor);
+        _inlineListStack.Children.Add(_inlineSectionLabel);
+
+        var liked = LikedSongsManager.Shared.FetchLikedSongs()
+            .Where(s => string.IsNullOrEmpty(_inlineFilterQuery)
+                     || s.Title.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase)
+                     || s.Artist.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         if (liked.Count == 0)
         {
-            _inlineListStack.Children.Add(MakeEmptyNote("No liked songs yet", p));
+            _inlineListStack.Children.Add(MakeEmptyNote(string.IsNullOrEmpty(_inlineFilterQuery) ? "No liked songs yet" : "No matching liked songs", p));
             return;
         }
         foreach (var song in liked)
         {
-            var card = MakeCompactRow(song.Title, song.Artist, p);
+            string sub = string.IsNullOrWhiteSpace(song.Artist) ? "♥ Saved" : $"{song.Artist} · ♥ Saved";
+            var card = MakeCompactRow(song.Title, sub, p);
             var swipe = new SwipeToDeleteContainer { RowContent = card };
             swipe.RowClicked += () => PlaylistPlaybackController.Shared.StartLikedSongsPlayback(liked, song.VideoId);
             swipe.DeleteRequested += () =>
@@ -992,7 +1026,15 @@ public sealed class DynamicIslandPlayerView : Grid
 
     private void RenderInlineHistory(ResolvedThemePalette p)
     {
-        var history = HistoryManager.Shared.FetchHistory(80, 0);
+        _inlineSectionLabel.Text = "HISTORY";
+        _inlineSectionLabel.Foreground = new SolidColorBrush(p.TertiaryTextColor);
+        _inlineListStack.Children.Add(_inlineSectionLabel);
+
+        var history = HistoryManager.Shared.FetchHistory(80, 0)
+            .Where(h => string.IsNullOrEmpty(_inlineFilterQuery)
+                     || h.Title.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase)
+                     || h.Artist.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         if (history.Count == 0)
         {
             _inlineListStack.Children.Add(MakeEmptyNote("No play history yet", p));
@@ -1018,7 +1060,15 @@ public sealed class DynamicIslandPlayerView : Grid
 
     private void RenderInlineDownloads(ResolvedThemePalette p)
     {
-        var tracks = LocalLibraryManager.Shared.AllTracks;
+        _inlineSectionLabel.Text = "DOWNLOADS";
+        _inlineSectionLabel.Foreground = new SolidColorBrush(p.TertiaryTextColor);
+        _inlineListStack.Children.Add(_inlineSectionLabel);
+
+        var tracks = LocalLibraryManager.Shared.AllTracks
+            .Where(t => string.IsNullOrEmpty(_inlineFilterQuery)
+                     || t.Title.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase)
+                     || t.Artist.Contains(_inlineFilterQuery, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         if (tracks.Count == 0)
         {
             _inlineListStack.Children.Add(MakeEmptyNote("No downloaded songs yet — tap ⬇ on any song", p));
@@ -1040,29 +1090,51 @@ public sealed class DynamicIslandPlayerView : Grid
         }
     }
 
-    private static Border MakeCompactRow(string title, string subtitle, ResolvedThemePalette p)
+    private static Border MakeCompactRow(string title, string subtitle, ResolvedThemePalette p, string glyph = "\uE768")
     {
-        var st = new StackPanel { Padding = new Thickness(9, 5, 34, 5) };
+        // Exact macOS miniplayer row: crisp left play glyph + title + clean muted subtitle + delicate 1px border
+        var row = new Grid { ColumnSpacing = 9, Padding = new Thickness(10, 7, 14, 7) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var icon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 10,
+            Foreground = new SolidColorBrush(p.SecondaryTextColor),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+
+        var st = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         st.Children.Add(new TextBlock
         {
             Text = title,
             FontSize = 11.5,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(p.PrimaryTextColor),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
         });
         st.Children.Add(new TextBlock
         {
             Text = subtitle,
             FontSize = 9.5,
             Foreground = new SolidColorBrush(p.SecondaryTextColor),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
         });
+        Grid.SetColumn(st, 1);
+
+        row.Children.Add(icon);
+        row.Children.Add(st);
         return new Border
         {
-            CornerRadius = new CornerRadius(11),
-            Background = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(18, 255, 255, 255)),
-            Child = st
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255)),
+            Background = new SolidColorBrush(p.IsLightSurface ? Color.FromArgb(14, 0, 0, 0) : Color.FromArgb(16, 255, 255, 255)),
+            Child = row
         };
     }
 
@@ -1983,7 +2055,10 @@ public sealed class DynamicIslandPlayerView : Grid
             _navCardBorders[i].Background = new SolidColorBrush(selected
                 ? Color.FromArgb(44, p.AccentColor.R, p.AccentColor.G, p.AccentColor.B)
                 : (p.IsLightSurface ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(16, 255, 255, 255)));
-            _navCardBorders[i].BorderThickness = new Thickness(0);
+            _navCardBorders[i].BorderThickness = new Thickness(selected ? 1 : 0);
+            _navCardBorders[i].BorderBrush = new SolidColorBrush(selected
+                ? Color.FromArgb(120, p.AccentColor.R, p.AccentColor.G, p.AccentColor.B)
+                : Colors.Transparent);
             _navCardIcons[i].Fill = new SolidColorBrush(selected ? p.AccentColor : p.PrimaryTextColor);
             _navCardLabels[i].Foreground = new SolidColorBrush(p.PrimaryTextColor);
         }
