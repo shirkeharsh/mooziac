@@ -323,6 +323,7 @@ public sealed class NowPlayingManager
 
     public void Play()
     {
+        if (TryPlayLastTrackIfNothingLoaded()) return;
         if (EngineMode == PlaybackEngineMode.Offline)
         {
             NativeAudioPlayer.Shared.Play();
@@ -345,6 +346,8 @@ public sealed class NowPlayingManager
 
     public void TogglePlayPause()
     {
+        if (!CurrentState.IsPlaying && TryPlayLastTrackIfNothingLoaded())
+            return;
         bool targetPlay = !CurrentState.IsPlaying;
         if (EngineMode == PlaybackEngineMode.Offline)
         {
@@ -356,6 +359,41 @@ public sealed class NowPlayingManager
             _ = PlayerControls.Shared.TogglePlayPauseAsync();
         }
         ListenTogetherPlayPauseMirrorRequested?.Invoke(targetPlay);
+    }
+
+    /// <summary>When Play is clicked with no track loaded, resume the most recent track from History (or Local Library).</summary>
+    private bool TryPlayLastTrackIfNothingLoaded()
+    {
+        bool hasOnline = !string.IsNullOrWhiteSpace(CurrentState.VideoId);
+        bool hasLocal = NativeAudioPlayer.Shared.CurrentTrack is not null;
+        if (hasOnline || hasLocal) return false;
+
+        var last = HistoryManager.Shared.FetchHistory(1).FirstOrDefault();
+        if (last is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(last.YtVideoId))
+            {
+                _ = PlayOnlineVideoIdAsync(last.YtVideoId, last.Title, last.Artist, last.ArtworkUrl, autoplay: true);
+                return true;
+            }
+            if (!string.IsNullOrWhiteSpace(last.FilePath) && File.Exists(last.FilePath))
+            {
+                var match = LocalLibraryManager.Shared.AllTracks.FirstOrDefault(t => t.FilePath == last.FilePath);
+                if (match is not null)
+                {
+                    PlayOfflineTrackDirect(match, LocalLibraryManager.Shared.AllTracks);
+                    return true;
+                }
+            }
+        }
+
+        var firstLocal = LocalLibraryManager.Shared.AllTracks.FirstOrDefault();
+        if (firstLocal is not null)
+        {
+            PlayOfflineTrackDirect(firstLocal, LocalLibraryManager.Shared.AllTracks);
+            return true;
+        }
+        return false;
     }
 
     public void NextTrack()

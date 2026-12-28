@@ -272,7 +272,18 @@ public sealed class DynamicIslandPlayerView : Grid
         _heroTapOverlay.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            ToggleHeroTrimmer(!_isTrimmerOpen);
+            var menu = new MenuFlyout();
+            var vidItem = new MenuFlyoutItem { Text = "Open Video Stage (Fullscreen)" };
+            vidItem.Click += (_, _) => FullscreenVideoWindow.ShowInstance();
+            var lyrItem = new MenuFlyoutItem { Text = "Open Fullscreen Lyrics" };
+            lyrItem.Click += (_, _) => FullscreenLyricsStageWindow.ShowInstance();
+            var trimItem = new MenuFlyoutItem { Text = _isTrimmerOpen ? "Close Best Part Trimmer" : "Open Best Part Trimmer" };
+            trimItem.Click += (_, _) => ToggleHeroTrimmer(!_isTrimmerOpen);
+            menu.Items.Add(vidItem);
+            menu.Items.Add(lyrItem);
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(trimItem);
+            menu.ShowAt(_heroTapOverlay, e.GetPosition(_heroTapOverlay));
         };
         _heroStage.Children.Add(_heroTapOverlay);
 

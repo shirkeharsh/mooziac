@@ -52,6 +52,18 @@ public sealed class BridgePlayerEngine
             _userQueue.Insert(0, new StreamQuery { VideoId = videoId, Title = title, Artist = artist });
             if (!string.IsNullOrWhiteSpace(artworkUrl)) _artworkByVideoId[videoId] = artworkUrl;
         }
+        BridgeIssueLogger.Shared.Info("QUEUE", $"PLAY_NEXT '{title}' (vid={videoId})");
+    }
+
+    public void AppendToQueue(string videoId, string title, string artist, string artworkUrl = "")
+    {
+        if (string.IsNullOrWhiteSpace(videoId)) return;
+        lock (_queueLock)
+        {
+            _userQueue.Add(new StreamQuery { VideoId = videoId, Title = title, Artist = artist });
+            if (!string.IsNullOrWhiteSpace(artworkUrl)) _artworkByVideoId[videoId] = artworkUrl;
+        }
+        BridgeIssueLogger.Shared.Info("QUEUE", $"ADD_TO_QUEUE '{title}' (vid={videoId})");
     }
 
     public async Task<bool> PlayNextAsync()
