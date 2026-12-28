@@ -31,6 +31,7 @@ public sealed class NativeAudioPlayer : IDisposable
     private DispatcherQueue? _dispatcher;
     private float _currentVolume = 1.0f;
     private bool _intentionalStop;
+    private double _lastStartMonotonicSec;
     private string _lastArtworkTrackId = string.Empty;
 
     public List<LocalTrack> CurrentQueue { get; private set; } = [];
@@ -755,6 +756,7 @@ public sealed class NativeAudioPlayer : IDisposable
         lock (_playerLock)
         {
             _intentionalStop = false;
+            _lastStartMonotonicSec = PlaybackState.CurrentMonotonicSeconds();
             _waveOut?.Play();
             IsPlaying = true;
             _tickTimer?.Start();
@@ -796,12 +798,51 @@ public sealed class NativeAudioPlayer : IDisposable
 
     private void OnWaveOutPlaybackStopped(object? sender, StoppedEventArgs e)
     {
-        if (_intentionalStop) return;
+        lock (_playerLock)
+        {
+            if (_intentionalStop || !ReferenceEquals(sender, _waveOut)) return;
+        }
+
+        double elapsed = PlaybackState.CurrentMonotonicSeconds() - _lastStartMonotonicSec;
+        double pos = GetCurrentTime();
+        double dur = GetDuration();
+        var stopEx = e.Exception;
+        var stoppedTrack = CurrentTrack;
 
         void HandleEnded()
         {
             IsPlaying = false;
             _tickTimer?.Stop();
+
+            if (stopEx is not null)
+            {
+                Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Error(
+                    "AUDIO",
+                    $"WaveOut stopped with exception on vid={stoppedTrack?.YtVideoId ?? stoppedTrack?.Id}: {stopEx.GetType().Name}: {stopEx.Message}");
+                BroadcastPlaybackState(pos);
+                return;
+            }
+
+            // Anti-loop guard: never auto-skip on a premature stop (< 2s played of a >5s or unknown-length track).
+            // This prevents corrupt/short cached files from triggering an infinite rapid-fire skip & download storm.
+            if (elapsed < 2.0 && pos < 2.0 && (dur <= 0 || dur > 5.0))
+            {
+                string fp = stoppedTrack?.FilePath ?? "";
+                Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Warn(
+                    "AUDIO",
+                    $"Premature stop after {elapsed:F2}s (pos={pos:F2}s/{dur:F1}s) on vid={stoppedTrack?.YtVideoId ?? stoppedTrack?.Id} — stopping auto-advance");
+                if (!string.IsNullOrEmpty(fp) && fp.Contains("media_cache", StringComparison.OrdinalIgnoreCase) && File.Exists(fp))
+                {
+                    try
+                    {
+                        File.Delete(fp);
+                        Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Warn("DISK_CACHE", $"Evicted suspect cached file: {Path.GetFileName(fp)}");
+                    }
+                    catch { }
+                }
+                BroadcastPlaybackState(pos);
+                return;
+            }
 
             if (EphemeralTrack is not null)
             {

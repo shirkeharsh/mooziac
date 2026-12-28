@@ -26,6 +26,8 @@ public sealed class BridgePlayerEngine
     private readonly Dictionary<string, string> _artworkByVideoId = new(StringComparer.Ordinal);
     private CancellationTokenSource? _prefetchCts;
     private int _skipInFlight;
+    private int _playRequestGen;
+    private string? _expectedQueueVideoId;
 
     public ResolvedStream? ActiveStream { get; private set; }
     public string ActiveBadgeText { get; private set; } = "";
@@ -124,6 +126,8 @@ public sealed class BridgePlayerEngine
             if (next is null) return false;
             var target = next;
             string art = artwork ?? "";
+            _expectedQueueVideoId = target.VideoId;
+            BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"AutoAdvance -> vid={target.VideoId} title='{target.Title}'");
             NowPlayingManager.Shared.Enqueue(() =>
                 _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(target.VideoId, target.Title, target.Artist, art, autoplay: true));
             return true;
@@ -217,8 +221,16 @@ public sealed class BridgePlayerEngine
             return false;
 
         CancelPending();
+        int reqGen = Interlocked.Increment(ref _playRequestGen);
         var cts = new CancellationTokenSource();
         _resolveCts = cts;
+
+        // If the user explicitly clicked a new track (not popped from queue), clear stale Up Next items.
+        if (_expectedQueueVideoId != videoId)
+        {
+            lock (_queueLock) _upNextQueue.Clear();
+        }
+        _expectedQueueVideoId = null;
 
         var query = new StreamQuery
         {
@@ -251,15 +263,16 @@ public sealed class BridgePlayerEngine
 
             BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"Resolved vid={videoId} -> {result.Stream.Provider.Badge()} {result.Stream.MimeType} {result.Stream.BitrateKbps}kbps ({result.Stream.Detail})");
             _pendingFallbacks = result.FallbackStreams;
-            if (await TryStartStreamOnUiThreadAsync(result.Stream, query, artworkUrl, autoplay).ConfigureAwait(false))
+            if (await TryStartStreamOnUiThreadAsync(result.Stream, query, artworkUrl, autoplay, reqGen).ConfigureAwait(false))
                 return true;
 
+            if (reqGen != Volatile.Read(ref _playRequestGen)) return true;
             BridgeIssueLogger.Shared.Warn("BRIDGE_ENGINE", $"Primary failed to start for vid={videoId} ({result.Stream.Provider.Badge()} {result.Stream.MimeType}), trying {_pendingFallbacks.Count} fallback(s)");
             // Try lower-ranked fallback streams before falling back.
             foreach (var fb in _pendingFallbacks)
             {
-                if (cts.IsCancellationRequested) return true;
-                if (await TryStartStreamOnUiThreadAsync(fb, query, artworkUrl, autoplay).ConfigureAwait(false))
+                if (cts.IsCancellationRequested || reqGen != Volatile.Read(ref _playRequestGen)) return true;
+                if (await TryStartStreamOnUiThreadAsync(fb, query, artworkUrl, autoplay, reqGen).ConfigureAwait(false))
                 {
                     BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"Fallback started for vid={videoId} -> {fb.Provider.Badge()} {fb.MimeType}");
                     return true;
@@ -284,6 +297,7 @@ public sealed class BridgePlayerEngine
 
     public void CancelPending()
     {
+        Interlocked.Increment(ref _playRequestGen);
         try { _resolveCts?.Cancel(); } catch { }
         try { _resolveCts?.Dispose(); } catch { }
         _resolveCts = null;
@@ -322,13 +336,18 @@ public sealed class BridgePlayerEngine
         });
     }
 
-    private Task<bool> TryStartStreamOnUiThreadAsync(ResolvedStream stream, StreamQuery query, string artworkUrl, bool autoplay)
+    private Task<bool> TryStartStreamOnUiThreadAsync(ResolvedStream stream, StreamQuery query, string artworkUrl, bool autoplay, int reqGen)
     {
         var tcs = new TaskCompletionSource<bool>();
         NowPlayingManager.Shared.Enqueue(() =>
         {
             try
             {
+                if (reqGen != Volatile.Read(ref _playRequestGen))
+                {
+                    tcs.TrySetResult(true);
+                    return;
+                }
                 tcs.TrySetResult(TryStartStream(stream, query, artworkUrl, autoplay));
             }
             catch (Exception ex)

@@ -123,6 +123,7 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly TextBlock _headerSubtitle = new() { FontSize = 11.5 };
     private readonly TextBox _searchBox = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Border _searchBarHost = new() { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(12, 2, 10, 2), Height = 38 };
+    private readonly Border _searchWrap = new() { Padding = new Thickness(24, 2, 24, 10) };
     private readonly FontIcon _searchIcon = new() { Glyph = "\uE721", FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Button _quickNewPlaylistBtn = new() { Content = "+ New Playlist", CornerRadius = new CornerRadius(15), Padding = new Thickness(12, 5, 12, 5), FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Visibility = Visibility.Collapsed };
     private readonly TextBlock _brandTitleTb = new() { Text = "Mooziac", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = -20, VerticalAlignment = VerticalAlignment.Center };
@@ -470,9 +471,9 @@ public sealed class MooziacHubWindow : WindowEx
         searchGrid.Children.Add(_searchIcon);
         searchGrid.Children.Add(_searchBox);
         _searchBarHost.Child = searchGrid;
-        var searchWrap = new Border { Padding = new Thickness(24, 2, 24, 10), Child = _searchBarHost };
-        Grid.SetRow(searchWrap, 1);
-        mainGrid.Children.Add(searchWrap);
+        _searchWrap.Child = _searchBarHost;
+        Grid.SetRow(_searchWrap, 1);
+        mainGrid.Children.Add(_searchWrap);
 
         _mainScroll.Content = _mainContent;
         Grid.SetRow(_mainScroll, 2);
@@ -679,12 +680,15 @@ public sealed class MooziacHubWindow : WindowEx
     // ─── EMBEDDED YOUTUBE MODE (Same Screen, Exact macOS Sidebar) ──────────────
     private async void EnterYouTubeMode(string? url = null)
     {
-        // Pause playing music so audio never clashes (exact macOS enterYouTubeMode).
+        // Cancel any pending bridge resolve & pause music so audio never clashes or plays after switching to YouTube.
+        BridgePlayerEngine.Shared.CancelPending();
+        NativeAudioPlayer.Shared.Pause();
         NowPlayingManager.Shared.Pause();
 
         _isYouTubeMode = true;
         _musicNavStack.Visibility = Visibility.Collapsed;
         _youtubeNavStack.Visibility = Visibility.Visible;
+        _searchWrap.Visibility = Visibility.Collapsed; // Keep YouTube's own native search bar only
         _mainScroll.Visibility = Visibility.Collapsed;
         _ytHost.Visibility = Visibility.Visible;
 
@@ -719,6 +723,7 @@ public sealed class MooziacHubWindow : WindowEx
         _ytDimOn = false;
         _ytCinemaDim.Visibility = Visibility.Collapsed;
         _ytHost.Visibility = Visibility.Collapsed;
+        _searchWrap.Visibility = Visibility.Visible;
         _mainScroll.Visibility = Visibility.Visible;
         _youtubeNavStack.Visibility = Visibility.Collapsed;
         _musicNavStack.Visibility = Visibility.Visible;

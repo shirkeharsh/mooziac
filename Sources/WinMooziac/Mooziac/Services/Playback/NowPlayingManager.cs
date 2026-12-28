@@ -335,6 +335,7 @@ public sealed class NowPlayingManager
 
     public void Pause()
     {
+        BridgePlayerEngine.Shared.CancelPending();
         if (EngineMode == PlaybackEngineMode.Offline)
         {
             NativeAudioPlayer.Shared.Pause();
