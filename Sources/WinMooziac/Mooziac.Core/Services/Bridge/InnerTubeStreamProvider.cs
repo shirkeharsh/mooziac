@@ -108,6 +108,68 @@ public sealed class InnerTubeStreamProvider
         return results.OrderByDescending(s => s.QualityScore).ToList();
     }
 
+    /// <summary>Resolves a direct muted MP4 video stream URL for native zero-WebView Hero/Fullscreen Video Mode.</summary>
+    public async Task<(Uri Url, string QualityLabel)?> ResolveVideoStreamAsync(string videoId, int maxHeight = 720, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(videoId)) return null;
+        var auth = AuthSnapshotProvider?.Invoke();
+        foreach (var profile in Profiles.Where(p => !p.RequiresAuth))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                string origin = profile.UseMusicHost ? "https://music.youtube.com" : "https://www.youtube.com";
+                string url = $"{origin}/youtubei/v1/player?prettyPrint=false&key={profile.ApiKey}";
+                var payload = new Dictionary<string, object>
+                {
+                    ["videoId"] = videoId,
+                    ["context"] = new Dictionary<string, object> { ["client"] = profile.ContextClient },
+                    ["contentCheckOk"] = true,
+                    ["racyCheckOk"] = true
+                };
+                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+                };
+                req.Headers.TryAddWithoutValidation("User-Agent", profile.UserAgent);
+                req.Headers.TryAddWithoutValidation("Origin", origin);
+                req.Headers.TryAddWithoutValidation("X-YouTube-Client-Name", profile.ClientNameHeader);
+                req.Headers.TryAddWithoutValidation("X-YouTube-Client-Version", profile.ClientVersion);
+                req.Headers.TryAddWithoutValidation("Cookie", auth is { HasAuth: true } ? auth.CookieHeader : ConsentCookie);
+
+                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) continue;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                if (!doc.RootElement.TryGetProperty("streamingData", out var sd)) continue;
+
+                Uri? bestUri = null;
+                int bestHeight = 0;
+                foreach (string key in new[] { "adaptiveFormats", "formats" })
+                {
+                    if (!sd.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var fmt in arr.EnumerateArray())
+                    {
+                        string mime = fmt.TryGetProperty("mimeType", out var mt) ? mt.GetString() ?? "" : "";
+                        if (!mime.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase)) continue;
+                        string uStr = fmt.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+                        if (string.IsNullOrEmpty(uStr) || !Uri.TryCreate(uStr, UriKind.Absolute, out var uri)) continue;
+                        int h = fmt.TryGetProperty("height", out var hp) && hp.TryGetInt32(out int hv) ? hv : 360;
+                        if (h <= maxHeight && h > bestHeight)
+                        {
+                            bestHeight = h;
+                            bestUri = uri;
+                        }
+                    }
+                    if (bestUri is not null) break;
+                }
+                if (bestUri is not null)
+                    return (bestUri, $"{bestHeight}p MP4");
+            }
+            catch { }
+        }
+        return null;
+    }
+
     public static string BuildSapiSidHashHeader(string sapiSid, string origin, long? unixMs = null)
     {
         long ts = unixMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

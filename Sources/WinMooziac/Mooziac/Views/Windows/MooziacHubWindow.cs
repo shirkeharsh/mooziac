@@ -20,6 +20,7 @@ using Mooziac.Services.Library;
 using Mooziac.Services.Playback;
 using Mooziac.Services.System;
 using Mooziac.Services.UI;
+using Mooziac.Controls.Custom;
 using Mooziac.Views.Components;
 using Mooziac.Views.YouTube;
 using Windows.Graphics;
@@ -803,7 +804,7 @@ public sealed class MooziacHubWindow : WindowEx
                 })));
         }
 
-        // 2. Audio & Playback (+ EQ + Cache + Addons)
+        // 2. Audio & Playback (+ EQ + Cache + Addons + AutoMix + Smart Radio)
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source Routing", "Auto, InnerTube First, or JioSaavn First", "stream source routing jiosaavn innertube bridge", () => MakeRoutingRow()));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Enable JioSaavn (320k Audio)", "Optional 320 kbps DES-decrypted fallback", "jiosaavn saavn 320 audio", () =>
             MakeToggleRow("Enable JioSaavn 320k", "OFF by default (uses InnerTube primary)", SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled), on =>
@@ -812,6 +813,10 @@ public sealed class MooziacHubWindow : WindowEx
                 StreamBridgeResolver.Shared.IsJioSaavnEnabled = on;
                 StreamBridgeResolver.Shared.ClearCaches();
             })));
+        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "AutoMix (5s Equal-Power Crossfade)", "Cosine/sine blend between tracks", "automix crossfade transition blend", () =>
+            MakeToggleRow("AutoMix (5s Crossfade)", "Smooth equal-power transitions", AutoMixEngine.Shared.IsEnabled, on => AutoMixEngine.Shared.IsEnabled = on)));
+        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Auto-Suggest Next (Smart Radio)", "Keep playing matching tracks via WatchNext", "smart radio autosuggest queue next", () =>
+            MakeToggleRow("Smart Radio", "Auto-suggests matching next songs", SmartRadioService.Shared.IsEnabled, on => SmartRadioService.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "EQUALIZER", "10-Band Equalizer", $"Preset: {EqualizerEngine.Shared.ActivePresetName}", "equalizer eq bass treble autoeq presets", MakeEqualizerInlinePanel));
         list.Add(new(SettingsCategory.Audio, "STREAM AUDIO CACHE", "Audio Cache Storage", StreamAudioCache.Shared.FormattedSummary, "cache disk storage limit clear", () =>
             MakeActionRow("Stream Audio Cache", StreamAudioCache.Shared.FormattedSummary, "Clear Cache", () => { StreamAudioCache.Shared.Clear(); RenderActiveView(); return Task.CompletedTask; })));
@@ -823,12 +828,17 @@ public sealed class MooziacHubWindow : WindowEx
         list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Prevent Wake Auto-Play", "Block automatic resume after sleep/unlock", "wake sleep autoplay prevent", () =>
             MakeToggleRow("Prevent Wake Auto-Play", "Suppresses spurious media keys", NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled, on => NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled = on)));
 
-        // 3. Video & Hero Mode (WebView2 kept strictly for YouTube videos)
+        // 3. Video & Hero Mode (Zero-WebView Fullscreen Video + WebView2 YouTube Window)
+        list.Add(new(SettingsCategory.Video, "FULLSCREEN VIDEO STAGE", "Open Zero-WebView Video Stage", "MP4 muted video synced to NativeAudioPlayer (Z = crop)", "fullscreen video hero stage mp4 crop", () =>
+            MakeActionRow("Fullscreen Video Stage", "Fill / Crop 1.2× / Crop 1.4× / Fit (press Z)", "Launch Stage", () => { FullscreenVideoWindow.ShowInstance(); return Task.CompletedTask; })));
+        list.Add(new(SettingsCategory.Video, "FULLSCREEN VIDEO STAGE", "Hero Video Quality Cap", $"{SettingsService.Shared.Read(d => d.HeroVideoMaxHeight)}p", "hero video quality cap 480 720 1080", MakeHeroVideoCapRow));
         list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "Open YouTube Video Window", "WebView2 kept strictly for watching YouTube videos", "youtube video mode window", () =>
             MakeActionRow("YouTube Video Mode", "Opens the dedicated video window", "Open YouTube", () => { YouTubeMainWindow.Shared.ShowAndInitialize(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "YouTube Preferred Quality", SettingsService.Shared.Read(d => d.YouTube.PreferredQuality), "quality 4k 1080 720 resolution", () => MakeYtQualityRow()));
 
         // 4. Lyrics
+        list.Add(new(SettingsCategory.Lyrics, "LIVE LYRICS", "Fullscreen Lyrics Stage", "Apple Music-style blurred poster + word-synced lyrics", "fullscreen lyrics stage word ttml", () =>
+            MakeActionRow("Fullscreen Lyrics Stage", "BetterLyrics TTML word sync + click-to-seek", "Launch Lyrics", () => { FullscreenLyricsStageWindow.ShowInstance(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Lyrics, "LIVE LYRICS", "Live Lyric Flow (Floating Bar)", "Always-on-top synced lyrics HUD", "lyrics floating bar hud", () =>
             MakeToggleRow("Live Lyric Flow", "Synced lyric strip on desktop", FloatingLyricsBarWindow.Shared.IsEnabled, on => FloatingLyricsBarWindow.Shared.IsEnabled = on)));
 
@@ -886,14 +896,14 @@ public sealed class MooziacHubWindow : WindowEx
 
         var apps = new (string Glyph, string Title, string Sub, Action OnClick)[]
         {
-            ("\uE714", "YouTube Video", "Dedicated video window", () => YouTubeMainWindow.Shared.ShowAndInitialize()),
-            ("\uE9E9", "10-Band EQ", "Presets & AutoEQ", () => { _activeTab = HubTab.Settings; _selectedCategory = SettingsCategory.Audio; UpdateNavHighlight(); RenderActiveView(); }),
+            ("\uE8F2", "Lyrics Stage", "Fullscreen TTML lyrics", () => FullscreenLyricsStageWindow.ShowInstance()),
+            ("\uE714", "Video Stage", "Zero-WebView MP4 (Z crop)", () => FullscreenVideoWindow.ShowInstance()),
+            ("\uE7F6", "YouTube Video", "Dedicated video window", () => YouTubeMainWindow.Shared.ShowAndInitialize()),
+            ("\uE9E9", "10-Band EQ", "Curve plot & AutoEQ", () => { _activeTab = HubTab.Settings; _selectedCategory = SettingsCategory.Audio; UpdateNavHighlight(); RenderActiveView(); }),
             ("\uE8EA", "Connect Remote", "Android LAN handoff", () => MooziacConnectWindow.ShowSingleton()),
             ("\uEC15", "Cast to Device", "Chromecast on Wi-Fi", () => new MooziacCastWindow().Activate()),
             ("\uE765", "Shortcuts", "Global hotkey map", () => KeyboardShortcutsWindow.ShowInstance()),
-            ("\uE8B0", "Gesture Guide", "Drag, drop & scroll", () => GestureTutorialWindow.ShowInstance()),
-            ("\uE896", "Offline Library", "Saved tracks & cache", () => SwitchTab(HubTab.Downloads)),
-            ("\uE8F2", "Discord", "Community & feedback", () => OpenUrl("https://discord.gg/mooziac"))
+            ("\uE8B0", "Gesture Guide", "Drag, drop & scroll", () => GestureTutorialWindow.ShowInstance())
         };
 
         for (int i = 0; i < apps.Length; i++)
@@ -996,6 +1006,23 @@ public sealed class MooziacHubWindow : WindowEx
         return card;
     }
 
+    private FrameworkElement MakeHeroVideoCapRow()
+    {
+        var card = MakeCard(new Thickness(14, 10, 14, 10));
+        var combo = new ComboBox { Header = "Hero Video Max Resolution", Width = 200 };
+        int[] caps = [480, 720, 1080];
+        foreach (int h in caps) combo.Items.Add($"{h}p");
+        int cur = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
+        combo.SelectedIndex = Math.Max(0, Array.IndexOf(caps, cur));
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedIndex >= 0 && combo.SelectedIndex < caps.Length)
+                SettingsService.Shared.Update(d => d.HeroVideoMaxHeight = caps[combo.SelectedIndex], "heroVideoMaxHeight");
+        };
+        card.Child = combo;
+        return card;
+    }
+
     private FrameworkElement MakeYtQualityRow()
     {
         var card = MakeCard(new Thickness(14, 10, 14, 10));
@@ -1025,6 +1052,7 @@ public sealed class MooziacHubWindow : WindowEx
         top.Children.Add(ah);
         top.Children.Add(reset);
         stack.Children.Add(top);
+        stack.Children.Add(new EqCurveCanvas());
 
         var bands = new Grid { ColumnSpacing = 4 };
         float[] gains = EqualizerEngine.Shared.GetGains();

@@ -97,6 +97,22 @@ public sealed class LyricsManager
         {
             try
             {
+                // Tier 0.5: BetterLyrics Apple Music TTML word-level synced lyrics
+                if (!string.IsNullOrEmpty(cleanT))
+                {
+                    try
+                    {
+                        var wordLines = await BetterLyricsProvider.FetchWordSyncedLyricsAsync(cleanT, cleanA, duration, cts.Token);
+                        if (wordLines.Count > 0 && !cts.Token.IsCancellationRequested)
+                        {
+                            CommitResult(key, null, wordLines, completion);
+                            return;
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { /* Fall through cleanly to YTM / local / LRCLIB tiers */ }
+                }
+
                 // Tier 1: Official YTM timed lyrics
                 if (!string.IsNullOrEmpty(videoId))
                 {
