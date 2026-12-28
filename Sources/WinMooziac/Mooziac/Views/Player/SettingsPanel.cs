@@ -6,8 +6,10 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mooziac.Controls.Custom;
 using Mooziac.Core.Models;
+using Mooziac.Core.Services.Bridge;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Audio;
+using Mooziac.Services.Bridge;
 using Mooziac.Services.Integrations;
 using Mooziac.Services.System;
 using Mooziac.Services.UI;
@@ -36,6 +38,13 @@ public sealed class SettingsPanel : Grid
     private NativeCapsuleToggle? _loudnessToggle;
     private NativeCapsuleToggle? _lyricsToggle;
     private NativeCapsuleToggle? _discordToggle;
+    private NativeCapsuleToggle? _bridgeToggle;
+    private NativeCapsuleToggle? _jioSaavnToggle;
+    private NativeCapsuleToggle? _eqToggle;
+    private NativeCapsuleToggle? _zeroPinToggle;
+    private NativeCapsuleStepToggle? _routingStep;
+    private TextBlock? _routingDesc;
+    private TextBlock? _signInDesc;
 
     private Button? _gitStarBtn;
     private TextBlock? _versionLabel;
@@ -46,11 +55,17 @@ public sealed class SettingsPanel : Grid
     public SettingsPanel()
     {
         BuildRows();
-        Children.Add(_rows);
+        var scroller = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = _rows
+        };
+        Children.Add(scroller);
 
         SettingsService.Shared.SettingChanged += key =>
         {
-            if (key == "gamerLowCpuMode")
+            if (key is "gamerLowCpuMode" or "equalizerEnabled" or "bridgeEnabled" or "bridgeJioSaavnEnabled" or "connectZeroPinLan" or "bridgeProtectedAuth")
                 DispatcherQueue?.TryEnqueue(RefreshToggleStates);
         };
         ArtworkThemeManager.Shared.ThemeChanged += _ => DispatcherQueue?.TryEnqueue(ApplyTheme);
@@ -67,6 +82,18 @@ public sealed class SettingsPanel : Grid
             _lyricsToggle.IsOn = FloatingLyricsBarWindow.Shared.IsEnabled;
         if (_discordToggle is not null)
             _discordToggle.IsOn = DiscordRPCManager.Shared.IsEnabled;
+        if (_bridgeToggle is not null)
+            _bridgeToggle.IsOn = SettingsService.Shared.Read(d => d.BridgeEnabled);
+        if (_jioSaavnToggle is not null)
+            _jioSaavnToggle.IsOn = SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled);
+        if (_eqToggle is not null)
+            _eqToggle.IsOn = EqualizerEngine.Shared.IsEnabled;
+        if (_zeroPinToggle is not null)
+            _zeroPinToggle.IsOn = SettingsService.Shared.Read(d => d.ConnectZeroPinLan);
+        if (_signInDesc is not null)
+            _signInDesc.Text = WebViewTokenBridge.Shared.HasValidAuth
+                ? "Signed in (cookies encrypted)"
+                : "Tap to capture login cookies";
     }
 
     private void BuildRows()
@@ -132,6 +159,67 @@ public sealed class SettingsPanel : Grid
         _discordToggle = new NativeCapsuleToggle { IsOn = DiscordRPCManager.Shared.IsEnabled };
         _discordToggle.Toggled += val => DiscordRPCManager.Shared.IsEnabled = val;
         _ = AddFeatureRow(AppIcons.HashNumber, "Discord Status", "Broadcast live track on Discord", _discordToggle);
+
+        // 7. Stream Bridge (No WebView2 playback)
+        _bridgeToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.BridgeEnabled) };
+        _bridgeToggle.Toggled += val =>
+        {
+            SettingsService.Shared.Update(d => d.BridgeEnabled = val, "bridgeEnabled");
+            StreamBridgeResolver.Shared.IsHookEnabled = val;
+        };
+        _ = AddFeatureRow(AppIcons.WaveformPulse, "Stream Bridge", "Play via InnerTube / Addons (no WebView)", _bridgeToggle);
+
+        // 8. Stream Routing (3-step)
+        _routingStep = new NativeCapsuleStepToggle { TotalSteps = 3 };
+        var savedRouting = StreamRoutingModeExtensions.Parse(SettingsService.Shared.Read(d => d.BridgeRoutingMode));
+        _routingStep.StepIndex = (int)savedRouting;
+        _routingStep.Stepped += step =>
+        {
+            var next = (StreamRoutingMode)Math.Clamp(step, 0, 2);
+            SettingsService.Shared.Update(d => d.BridgeRoutingMode = next.ToStorageString(), "bridgeRoutingMode");
+            StreamBridgeResolver.Shared.RoutingMode = next;
+            if (_routingDesc is not null) _routingDesc.Text = next.DisplayName();
+        };
+        _routingDesc = AddFeatureRow(AppIcons.Headphones, "Stream Routing", savedRouting.DisplayName(), _routingStep);
+
+        // 9. JioSaavn Provider (OFF by default)
+        _jioSaavnToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled) };
+        _jioSaavnToggle.Toggled += val =>
+        {
+            SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = val, "bridgeJioSaavnEnabled");
+            StreamBridgeResolver.Shared.IsJioSaavnEnabled = val;
+            StreamBridgeResolver.Shared.ClearCaches();
+        };
+        _ = AddFeatureRow(AppIcons.Playlists, "JioSaavn 320k", "Optional fallback audio source", _jioSaavnToggle);
+
+        // 10. 10-Band Equalizer
+        _eqToggle = new NativeCapsuleToggle { IsOn = EqualizerEngine.Shared.IsEnabled };
+        _eqToggle.Toggled += val => EqualizerEngine.Shared.IsEnabled = val;
+        _ = AddFeatureRow(AppIcons.SpeakerWave, "10-Band Equalizer", $"Preset: {EqualizerEngine.Shared.ActivePresetName}", _eqToggle);
+
+        // 11. Zero-PIN LAN Auto-Connect (Android handoff)
+        _zeroPinToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.ConnectZeroPinLan) };
+        _zeroPinToggle.Toggled += val => SettingsService.Shared.Update(d => d.ConnectZeroPinLan = val, "connectZeroPinLan");
+        _ = AddFeatureRow(AppIcons.HashNumber, "LAN Auto-Connect", "Share PIN on home LAN for Android", _zeroPinToggle);
+
+        // 12. WebView2 Login Only
+        var signInBtn = new Button { Content = "Sign In", FontSize = 10, Padding = new Thickness(8, 2, 8, 2) };
+        signInBtn.Click += async (_, _) =>
+        {
+            signInBtn.IsEnabled = false;
+            try
+            {
+                var snap = await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync();
+                if (_signInDesc is not null)
+                    _signInDesc.Text = snap is { HasAuth: true }
+                        ? "Signed in (cookies encrypted)"
+                        : "Login not completed";
+            }
+            finally { signInBtn.IsEnabled = true; }
+        };
+        _signInDesc = AddFeatureRow(AppIcons.CheckmarkCircle, "YTM Login (Once)",
+            WebViewTokenBridge.Shared.HasValidAuth ? "Signed in (cookies encrypted)" : "Tap to capture login cookies",
+            signInBtn);
 
         // Bottom Utility Links Bar: Git Star (Left) | vX.X.X (Center) | Support (Right)
         var (utility, gitStarBtn, versionLabel, supportBtn) = CreateUtilityLinksBar(() => OpenRatingPromptRequested?.Invoke());
@@ -285,8 +373,8 @@ public sealed class SettingsPanel : Grid
     private static string GetThemeSubtitle(PlayerDesign d) => d switch
     {
         PlayerDesign.Adaptive => "Live dynamic artwork backdrop",
-        PlayerDesign.DarkMode => "Deep pitch-black dark contrast",
-        PlayerDesign.GlassMode => "Translucent frosted glass panel",
+        PlayerDesign.DarkMode => "Pure #000000 OLED black",
+        PlayerDesign.GlassMode => "Pure crystal glass mode",
         PlayerDesign.LiquidFluid => "Native frosted liquid glass",
         _ => ""
     };
@@ -295,13 +383,21 @@ public sealed class SettingsPanel : Grid
     {
         var p = ArtworkThemeManager.Shared.GetCurrentPalette();
         _sectionHeader.Foreground = new SolidColorBrush(p.TertiaryTextColor);
+        bool isOled = p.Design == PlayerDesign.DarkMode;
         var rowBg = new SolidColorBrush(p.IsLightSurface
             ? Color.FromArgb(18, 0, 0, 0)
-            : Color.FromArgb(20, 255, 255, 255));
+            : isOled
+                ? Color.FromArgb(255, 18, 18, 18)
+                : Color.FromArgb(20, 255, 255, 255));
+        var rowBorder = new SolidColorBrush(isOled
+            ? Color.FromArgb(26, 255, 255, 255)
+            : Color.FromArgb(0, 0, 0, 0));
 
         foreach (var (t, d, ic, b) in _styledRows)
         {
             b.Background = rowBg;
+            b.BorderThickness = isOled ? new Thickness(1) : new Thickness(0);
+            b.BorderBrush = rowBorder;
             t.Foreground = new SolidColorBrush(p.PrimaryTextColor);
             d.Foreground = new SolidColorBrush(p.SecondaryTextColor);
             ic.Fill = new SolidColorBrush(p.ButtonTintColor);

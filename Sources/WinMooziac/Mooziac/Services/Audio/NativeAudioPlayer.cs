@@ -642,21 +642,67 @@ public sealed class NativeAudioPlayer : IDisposable
         BroadcastPlaybackState(0.0);
     }
 
+    public bool PlayStreamUri(
+        string trackId,
+        string pathOrUrl,
+        string title,
+        string artist,
+        string artworkUrl,
+        double durationSec,
+        bool autoplay = true)
+    {
+        if (string.IsNullOrWhiteSpace(pathOrUrl)) return false;
+
+        var streamTrack = new LocalTrack(
+            id: trackId,
+            title: string.IsNullOrWhiteSpace(title) ? "Mooziac Stream" : title,
+            artist: artist ?? "",
+            filePath: pathOrUrl,
+            album: "",
+            duration: Math.Max(0.0, durationSec),
+            artworkPath: string.IsNullOrWhiteSpace(artworkUrl) ? null : artworkUrl,
+            lrcPath: null,
+            isLiked: false,
+            dateAdded: DateTimeOffset.UtcNow,
+            ytVideoId: trackId);
+
+        ClearEphemeralState();
+        CurrentQueue = [streamTrack];
+        ShuffledQueue = [streamTrack];
+        CurrentIndex = 0;
+        CurrentTrack = streamTrack;
+        PauseOnlineRequested?.Invoke();
+
+        if (!OpenAudioFile(pathOrUrl))
+            return false;
+
+        ApplyConfiguredVolume();
+        if (autoplay)
+            StartOutput();
+        else
+            IsPlaying = false;
+
+        BroadcastPlaybackState(0.0);
+        return true;
+    }
+
     private bool OpenAudioFile(string filePath)
     {
         DisposePlayer();
-        if (!File.Exists(filePath)) return false;
+        bool isHttp = filePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || filePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        if (!isHttp && !File.Exists(filePath)) return false;
 
         lock (_playerLock)
         {
             try
             {
-                string ext = Path.GetExtension(filePath).ToLowerInvariant();
-                WaveStream reader = ext is ".wav" or ".aiff" or ".aif"
+                string ext = isHttp ? "" : Path.GetExtension(filePath).ToLowerInvariant();
+                WaveStream reader = !isHttp && ext is ".wav" or ".aiff" or ".aif"
                     ? new AudioFileReader(filePath)
                     : new MediaFoundationReader(filePath);
 
-                ISampleProvider sampleProvider = reader.ToSampleProvider();
+                ISampleProvider sampleProvider = EqualizerEngine.Shared.Wrap(reader.ToSampleProvider());
                 var volProvider = new VolumeSampleProvider(sampleProvider)
                 {
                     Volume = _currentVolume

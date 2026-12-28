@@ -130,17 +130,18 @@ public sealed class ArtworkThemeManager
             }
 
             case PlayerDesign.DarkMode:
+                // True OLED Pitch Black (#000000) with crisp low-alpha white hairline (#1AFFFFFF)
                 return new ResolvedThemePalette(
                     design,
                     IsLightSurface: false,
-                    BackgroundColor: Color.FromArgb(248, 12, 12, 16),
-                    BorderColor: Color.FromArgb(52, 255, 255, 255),
-                    AccentColor: Color.FromArgb(255, 228, 232, 240),
-                    PrimaryTextColor: Color.FromArgb(255, 250, 250, 254),
-                    SecondaryTextColor: Color.FromArgb(225, 212, 214, 224),
-                    TertiaryTextColor: Color.FromArgb(185, 172, 175, 188),
-                    ButtonTintColor: Color.FromArgb(235, 232, 234, 242),
-                    UnplayedBarColor: Color.FromArgb(55, 255, 255, 255));
+                    BackgroundColor: Color.FromArgb(255, 0, 0, 0),
+                    BorderColor: Color.FromArgb(26, 255, 255, 255),
+                    AccentColor: Color.FromArgb(255, 240, 242, 248),
+                    PrimaryTextColor: Color.FromArgb(255, 255, 255, 255),
+                    SecondaryTextColor: Color.FromArgb(190, 255, 255, 255),
+                    TertiaryTextColor: Color.FromArgb(145, 255, 255, 255),
+                    ButtonTintColor: Color.FromArgb(235, 242, 244, 248),
+                    UnplayedBarColor: Color.FromArgb(46, 255, 255, 255));
 
             case PlayerDesign.GlassMode:
                 // Exact macOS Crystal Glass White theme (#DBE0E5 light translucent surface + crisp dark ink)

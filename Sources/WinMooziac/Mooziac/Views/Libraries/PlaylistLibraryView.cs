@@ -675,7 +675,9 @@ public sealed class PlaylistLibraryView : Grid
         _container.CornerRadius = new CornerRadius(corner);
         UiClipHelper.ApplyRoundedClip(_container, (float)corner, (float)corner);
         _container.BorderThickness = new Thickness(1);
-        var opaqueBg = Color.FromArgb(Math.Max((byte)238, p.BackgroundColor.A), p.BackgroundColor.R, p.BackgroundColor.G, p.BackgroundColor.B);
+        var opaqueBg = p.Design == PlayerDesign.DarkMode
+            ? Color.FromArgb(255, 0, 0, 0)
+            : Color.FromArgb(Math.Max((byte)238, p.BackgroundColor.A), p.BackgroundColor.R, p.BackgroundColor.G, p.BackgroundColor.B);
         _container.Background = new SolidColorBrush(opaqueBg);
         _container.BorderBrush = new SolidColorBrush(p.BorderColor);
         _headerTitle.Foreground = new SolidColorBrush(p.PrimaryTextColor);

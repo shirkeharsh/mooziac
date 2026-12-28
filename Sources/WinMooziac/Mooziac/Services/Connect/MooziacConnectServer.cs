@@ -342,6 +342,7 @@ public sealed class MooziacConnectServer
         {
             try
             {
+                bool advertisePin = SettingsService.Shared.Read(d => d.ConnectZeroPinLan);
                 string beaconJson = JsonSerializer.Serialize(new
                 {
                     app = "mooziac-connect",
@@ -349,7 +350,7 @@ public sealed class MooziacConnectServer
                     name = DeviceName,
                     os = "Windows",
                     port = ControlPort,
-                    pin = Pin
+                    pin = advertisePin ? Pin : ""
                 });
                 byte[] bytes = Encoding.UTF8.GetBytes(beaconJson);
                 await _beacon.SendAsync(bytes, bytes.Length, broadcastEp).ConfigureAwait(false);

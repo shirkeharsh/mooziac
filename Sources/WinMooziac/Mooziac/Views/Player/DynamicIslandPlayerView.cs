@@ -22,6 +22,7 @@ using Mooziac.Services.Library;
 using Mooziac.Services.Lyrics;
 using Mooziac.Services.Playback;
 using Mooziac.Services.UI;
+using Mooziac.Views.Components;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.UI;
@@ -87,6 +88,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly StackPanel _topRightStack = new();
     private readonly Border _hqBadge = new();
     private readonly TextBlock _hqLabel = new();
+    private readonly NowPlayingSourceBadge _sourceBadge = new();
     private readonly CircularProgressDownloadButton _downloadBtn = new();
     private readonly Grid _jamBtnHost = new();
     private readonly ReactiveIconButton _jamTopBtn = new();
@@ -398,6 +400,7 @@ public sealed class DynamicIslandPlayerView : Grid
 
         ConfigureBtn(_settingsBtn, "\uE712", 11.5, "Player Preferences", 18, AppIcons.MoreDots);
 
+        _topRightStack.Children.Add(_sourceBadge);
         _topRightStack.Children.Add(_hqBadge);
         _topRightStack.Children.Add(_downloadBtn);
         _topRightStack.Children.Add(_jamBtnHost);
@@ -1840,7 +1843,15 @@ public sealed class DynamicIslandPlayerView : Grid
 
         _pill.RequestedTheme = p.IsLightSurface ? ElementTheme.Light : ElementTheme.Dark;
         _pill.Background = new SolidColorBrush(p.BackgroundColor);
-        _pill.BorderThickness = new Thickness(0);
+        if (p.Design == PlayerDesign.DarkMode)
+        {
+            _pill.BorderThickness = new Thickness(1);
+            _pill.BorderBrush = new SolidColorBrush(p.BorderColor);
+        }
+        else
+        {
+            _pill.BorderThickness = new Thickness(0);
+        }
 
         if (p.Design == PlayerDesign.LiquidFluid && ArtworkThemeManager.IsLiquidAcrylicSupported)
         {

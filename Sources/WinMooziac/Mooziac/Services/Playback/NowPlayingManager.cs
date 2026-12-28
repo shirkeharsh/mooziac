@@ -6,6 +6,7 @@ using Mooziac.Core.Services;
 using Mooziac.Core.Services.Network;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Audio;
+using Mooziac.Services.Bridge;
 using Mooziac.Services.Library;
 using Mooziac.Services.System;
 using Mooziac.Services.Web;
@@ -91,6 +92,7 @@ public sealed class NowPlayingManager
 
         NativeAudioPlayer.Shared.AttachDispatcher(dispatcher);
         AudioRouteMonitor.Shared.StartMonitoring(dispatcher);
+        WebViewTokenBridge.Shared.InitializeBridgeHooks();
 
         SystemMediaTransportController.Shared.Initialize(flyoutHwnd);
         SystemMediaTransportController.Shared.IsPreventAutoplayOnWakeEnabled = IsPreventAutoplayOnWakeEnabled;
@@ -228,6 +230,8 @@ public sealed class NowPlayingManager
 
     public void PlayOfflineTrackDirect(LocalTrack track, IReadOnlyList<LocalTrack>? queue = null)
     {
+        BridgePlayerEngine.Shared.CancelPending();
+        BridgePlayerEngine.Shared.ClearActive(notify: true);
         EngineMode = PlaybackEngineMode.Offline;
         ObserverBridge.Shared.EngineMode = PlaybackEngineMode.Offline;
         _ = PauseOnlinePlayerJsAsync();
@@ -249,7 +253,6 @@ public sealed class NowPlayingManager
     public async Task PlayOnlineVideoIdAsync(string videoId, string title = "", string artist = "", string artworkUrl = "", bool autoplay = true)
     {
         if (string.IsNullOrEmpty(videoId)) return;
-        SwitchToOnlineMode();
         PlaylistPlaybackController.Shared.ClearActiveContext();
 
         var next = CloneState(CurrentState);
@@ -258,12 +261,28 @@ public sealed class NowPlayingManager
         if (!string.IsNullOrEmpty(artworkUrl)) next.ArtworkUrl = artworkUrl;
         next.VideoId = videoId;
         next.TrackId = videoId;
-        next.EngineMode = PlaybackEngineMode.Online;
         next.IsPlaying = autoplay;
         next.CurrentTime = 0.0;
         next.HostTimestampSec = PlaybackState.CurrentMonotonicSeconds();
         NotifyObservers(next);
 
+        // Try native Stream Bridge first (0 MB WebView2 playback + full 10-band EQ).
+        if (BridgePlayerEngine.Shared.IsEnabled)
+        {
+            bool bridged = await BridgePlayerEngine.Shared.TryPlayAsync(videoId, title, artist, artworkUrl, autoplay: autoplay);
+            if (CurrentState.VideoId != videoId) return;
+            if (bridged)
+            {
+                EngineMode = PlaybackEngineMode.Offline;
+                ObserverBridge.Shared.EngineMode = PlaybackEngineMode.Offline;
+                _ = PauseOnlinePlayerJsAsync();
+                EngineModeChanged?.Invoke(EngineMode);
+                return;
+            }
+        }
+
+        if (CurrentState.VideoId != videoId) return;
+        SwitchToOnlineMode();
         PlaylistPlaybackController.Shared.PlayOnlineVideo(videoId);
         if (!autoplay)
         {

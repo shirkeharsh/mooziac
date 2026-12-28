@@ -12,6 +12,7 @@ using Mooziac.Core.Models;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Downloads;
 using Mooziac.Services.Trimmer;
+using Mooziac.Services.UI;
 using Mooziac.Services.Web;
 using Mooziac.Services.YouTube;
 using Windows.Graphics;
@@ -57,6 +58,7 @@ public sealed partial class YouTubeMainWindow : WindowEx
     private readonly Grid _cinemaDimOverlay = new();
     private readonly Border _topBar = new();
     private readonly RowDefinition _topBarRow = new() { Height = new GridLength(38) };
+    private Grid? _rootGrid;
     private readonly Border _miniFloatingBar = new();
     private readonly TextBlock _qualityBadge = new();
     private readonly Slider _opacitySlider = new();
@@ -82,6 +84,8 @@ public sealed partial class YouTubeMainWindow : WindowEx
         this.CenterOnScreen();
 
         BuildLayout();
+        ApplyOledOrGlassChrome();
+        ArtworkThemeManager.Shared.ThemeChanged += _ => DispatcherQueue?.TryEnqueue(ApplyOledOrGlassChrome);
         AppWindow.Closing += (_, args) =>
         {
             args.Cancel = true;
@@ -96,6 +100,7 @@ public sealed partial class YouTubeMainWindow : WindowEx
         {
             Background = new SolidColorBrush(Color.FromArgb(255, 18, 16, 26))
         };
+        _rootGrid = root;
         root.RowDefinitions.Add(_topBarRow);
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
@@ -319,6 +324,7 @@ public sealed partial class YouTubeMainWindow : WindowEx
 
         var core = _webView.CoreWebView2;
         core.Settings.AreDefaultScriptDialogsEnabled = false;
+        core.NavigationCompleted += (_, _) => DispatcherQueue?.TryEnqueue(ApplyOledOrGlassChrome);
         VideoPlayerCoordinator.Shared.EvaluateJsAsync = async js => await core.ExecuteScriptAsync(js);
 
         await WebExtensionManager.Shared.EnsureAndAttachAsync(core);
@@ -430,6 +436,40 @@ public sealed partial class YouTubeMainWindow : WindowEx
             this.IsAlwaysOnTop = false;
             AppWindow.MoveAndResize(_normalFrame);
             _ = _webView.CoreWebView2?.ExecuteScriptAsync("document.documentElement.classList.remove('mooziac-mini-embed'); window.dispatchEvent(new Event('resize'));");
+        }
+    }
+
+    private void ApplyOledOrGlassChrome()
+    {
+        var p = ArtworkThemeManager.Shared.GetCurrentPalette();
+        bool isOled = p.Design == PlayerDesign.DarkMode;
+        if (_rootGrid is not null)
+        {
+            _rootGrid.Background = new SolidColorBrush(isOled
+                ? Color.FromArgb(255, 0, 0, 0)
+                : Color.FromArgb(255, 18, 16, 26));
+        }
+        _topBar.Background = new SolidColorBrush(isOled
+            ? Color.FromArgb(255, 0, 0, 0)
+            : Color.FromArgb(245, 18, 16, 26));
+        _topBar.BorderThickness = isOled ? new Thickness(0, 0, 0, 1) : new Thickness(0);
+        _topBar.BorderBrush = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+        _miniFloatingBar.Background = new SolidColorBrush(isOled
+            ? Color.FromArgb(255, 0, 0, 0)
+            : Color.FromArgb(205, 16, 16, 22));
+        _miniFloatingBar.BorderBrush = new SolidColorBrush(isOled
+            ? Color.FromArgb(26, 255, 255, 255)
+            : Color.FromArgb(65, 255, 255, 255));
+
+        if (_webView.CoreWebView2 is { } core)
+        {
+            string css = isOled
+                ? "html,body,ytd-app,ytd-masthead,#content,#page-manager,#guide-content,ytd-watch-flexy,ytd-playlist-panel-renderer,#items.ytd-playlist-panel-renderer{background:#000000!important;background-color:#000000!important;}"
+                : "";
+            string js = isOled
+                ? $"(function(){{let s=document.getElementById('mooziac-oled-css');if(!s){{s=document.createElement('style');s.id='mooziac-oled-css';document.head.appendChild(s);}}s.textContent={JsonSerializer.Serialize(css)};}})();"
+                : "document.getElementById('mooziac-oled-css')?.remove();";
+            _ = core.ExecuteScriptAsync(js);
         }
     }
 

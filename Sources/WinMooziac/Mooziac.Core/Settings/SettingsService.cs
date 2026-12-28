@@ -10,7 +10,7 @@ public sealed class YouTubeSettingsData
     [JsonPropertyName("sponsorBlockEnabled")] public bool SponsorBlockEnabled { get; set; } = true;
     [JsonPropertyName("distractionFreeEnabled")] public bool DistractionFreeEnabled { get; set; } = false;
     [JsonPropertyName("defaultPlaybackSpeed")] public double DefaultPlaybackSpeed { get; set; } = 1.0;
-    [JsonPropertyName("playerTheme")] public string PlayerTheme { get; set; } = "Liquid Transparent Vibrancy";
+    [JsonPropertyName("playerTheme")] public string PlayerTheme { get; set; } = "OLED Dark Mode";
     [JsonPropertyName("hasUserExplicitlySetAdBlock")] public bool HasUserExplicitlySetAdBlock { get; set; } = false;
     [JsonPropertyName("hasAppliedPremiumDefault")] public bool HasAppliedPremiumDefault { get; set; } = false;
     [JsonPropertyName("pipKeepAcrossSpaces")] public bool PipKeepAcrossSpaces { get; set; } = true;
@@ -115,6 +115,22 @@ public sealed class MooziacSettingsData
     [JsonPropertyName("streamerDmcaLock")] public bool StreamerDmcaLock { get; set; } = false;
     [JsonPropertyName("streamerPrivacyMask")] public bool StreamerPrivacyMask { get; set; } = true;
     [JsonPropertyName("obsOutputEnabled")] public bool ObsOutputEnabled { get; set; } = false;
+
+    // Stream Bridge & Equalizer parity
+    [JsonPropertyName("bridgeEnabled")] public bool BridgeEnabled { get; set; } = true;
+    [JsonPropertyName("bridgeRoutingMode")] public string BridgeRoutingMode { get; set; } = "auto";
+    [JsonPropertyName("bridgeJioSaavnEnabled")] public bool BridgeJioSaavnEnabled { get; set; } = false;
+    [JsonPropertyName("bridgeAddonsEnabled")] public bool BridgeAddonsEnabled { get; set; } = false;
+    [JsonPropertyName("bridgeAddonsJson")] public string BridgeAddonsJson { get; set; } = "[]";
+    [JsonPropertyName("bridgeCacheLimitMiB")] public int BridgeCacheLimitMiB { get; set; } = 512;
+    [JsonPropertyName("bridgeProtectedAuth")] public string? BridgeProtectedAuth { get; set; }
+    [JsonPropertyName("bridgeProtectedAddonTokens")] public Dictionary<string, string> BridgeProtectedAddonTokens { get; set; } = new();
+    [JsonPropertyName("equalizerEnabled")] public bool EqualizerEnabled { get; set; } = false;
+    [JsonPropertyName("equalizerPreampDb")] public float EqualizerPreampDb { get; set; } = 0.0f;
+    [JsonPropertyName("equalizerAutoHeadroom")] public bool EqualizerAutoHeadroom { get; set; } = true;
+    [JsonPropertyName("equalizerGains")] public float[] EqualizerGains { get; set; } = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    [JsonPropertyName("equalizerActivePreset")] public string EqualizerActivePreset { get; set; } = "Flat";
+    [JsonPropertyName("connectZeroPinLan")] public bool ConnectZeroPinLan { get; set; } = true;
 }
 
 /// <summary>
