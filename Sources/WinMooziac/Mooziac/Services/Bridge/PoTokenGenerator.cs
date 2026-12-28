@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
@@ -10,26 +11,35 @@ using Mooziac.Services.Web;
 namespace Mooziac.Services.Bridge;
 
 /// <summary>
-/// On-demand BotGuard PoToken generator for logged-out InnerTube playback,
-/// mirroring Android's RoidMooziac/core/stream/potoken (PoTokenGenerator.kt + PoTokenPage.kt).
-/// Uses a temporary hidden WebView2 ONLY when a PoToken is requested, caches the minted
-/// streaming token by visitorData, and closes/disposes WebView2 immediately afterward.
+/// On-demand BotGuard PoToken generator ported directly from LastWave-Desktop
+/// (ephemeral_webview_broker.rs + challenge_parser.rs):
+/// - Uses Google's jnn-pa Waa RPC endpoints (Create + GenerateIT) with X-Goog-Api-Key
+/// - Descrambles outer[1] via (byte + 97) & 0xFF
+/// - Uses off-screen SW_SHOWNOACTIVATE window (zero focus stealing, zero UI freeze)
+/// - Applies 15m backoff on ANY failure so track clicks never spawn repeated WebView2 windows
+/// - Honors GenerateIT lifetime TTL and disposes WebView2 immediately afterward
 /// </summary>
 public sealed class PoTokenGenerator
 {
     public static PoTokenGenerator Shared { get; } = new();
 
-    private const string WebApiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+    private const string CreateUrl = "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/Create";
+    private const string GenerateItUrl = "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT";
     private const string RequestKey = "O43z0dpjhgX20SCx4KAo";
-    private static readonly TimeSpan TokenTtl = TimeSpan.FromHours(6);
-    private static readonly TimeSpan GenTimeout = TimeSpan.FromSeconds(18);
+    private const string JnnApiKey = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
+    private static readonly TimeSpan GenTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(15);
+    private const int SW_SHOWNOACTIVATE = 4;
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly SemaphoreSlim _genLock = new(1, 1);
     private string? _cachedVisitorData;
     private string? _cachedStreamingPot;
     private DateTimeOffset _expiresAt = DateTimeOffset.MinValue;
-    private bool _disabledDueToFailure;
+    private DateTimeOffset _backoffUntil = DateTimeOffset.MinValue;
 
     private PoTokenGenerator() { }
 
@@ -38,57 +48,73 @@ public sealed class PoTokenGenerator
         _cachedVisitorData = null;
         _cachedStreamingPot = null;
         _expiresAt = DateTimeOffset.MinValue;
-        _disabledDueToFailure = false;
+        _backoffUntil = DateTimeOffset.MinValue;
     }
 
-    /// <summary>
-    /// Returns a PoToken string for the given visitorData/sessionId (or null if unavailable/failed).
-    /// Safe to call from any thread; marshals temporary WebView2 creation onto the UI thread.
-    /// </summary>
+    private void RecordFailureBackoff()
+    {
+        _backoffUntil = DateTimeOffset.UtcNow.Add(FailureBackoff);
+    }
+
     public async Task<string?> GetStreamingPoTokenAsync(string visitorData, CancellationToken ct = default)
     {
-        if (_disabledDueToFailure || string.IsNullOrWhiteSpace(visitorData))
+        if (string.IsNullOrWhiteSpace(visitorData))
             return null;
 
-        if (_cachedVisitorData == "__UNAVAILABLE__" && DateTimeOffset.UtcNow < _expiresAt)
+        if (DateTimeOffset.UtcNow < _backoffUntil)
             return null;
+
         if (_cachedVisitorData == visitorData && !string.IsNullOrEmpty(_cachedStreamingPot) && DateTimeOffset.UtcNow < _expiresAt)
             return _cachedStreamingPot;
 
         if (!WebViewEnvironmentProvider.IsRuntimeAvailable(out _))
             return null;
 
-        await _genLock.WaitAsync(ct).ConfigureAwait(false);
+        if (!await _genLock.WaitAsync(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false))
+            return null;
+
         try
         {
+            if (DateTimeOffset.UtcNow < _backoffUntil)
+                return null;
             if (_cachedVisitorData == visitorData && !string.IsNullOrEmpty(_cachedStreamingPot) && DateTimeOffset.UtcNow < _expiresAt)
                 return _cachedStreamingPot;
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(GenTimeout);
 
-            var challenge = await FetchBotGuardChallengeAsync(timeoutCts.Token).ConfigureAwait(false);
-            if (challenge is null)
-                return null;
-
-            string? token = await MintViaTempWebViewAsync(challenge.Value, visitorData, timeoutCts.Token).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(token))
+            string? challengeJson = await FetchBotGuardChallengeAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(challengeJson))
             {
-                _cachedVisitorData = visitorData;
-                _cachedStreamingPot = token;
-                _expiresAt = DateTimeOffset.UtcNow.Add(TokenTtl);
-                BridgeIssueLogger.Shared.Info("POTOKEN", "Minted streaming PoToken for logged-out InnerTube session");
+                RecordFailureBackoff();
+                return null;
             }
-            return token;
+
+            var minted = await MintViaTempWebViewAsync(challengeJson, visitorData, timeoutCts.Token).ConfigureAwait(false);
+            if (minted is not null && !string.IsNullOrWhiteSpace(minted.Value.Token))
+            {
+                int ttlSec = Math.Clamp(minted.Value.LifetimeSec - 300, 60, 86400);
+                _cachedVisitorData = visitorData;
+                _cachedStreamingPot = minted.Value.Token;
+                _expiresAt = DateTimeOffset.UtcNow.AddSeconds(ttlSec);
+                _backoffUntil = DateTimeOffset.MinValue;
+                BridgeIssueLogger.Shared.Info("POTOKEN", $"Minted PoToken via jnn-pa (len={minted.Value.Token.Length}, ttl={ttlSec}s)");
+                return minted.Value.Token;
+            }
+
+            RecordFailureBackoff();
+            return null;
         }
         catch (OperationCanceledException)
         {
-            BridgeIssueLogger.Shared.Warn("POTOKEN", "PoToken generation timed out");
+            RecordFailureBackoff();
+            BridgeIssueLogger.Shared.Warn("POTOKEN", "PoToken generation timed out — cooling down 15m");
             return null;
         }
         catch (Exception ex)
         {
-            BridgeIssueLogger.Shared.Warn("POTOKEN", $"PoToken generation failed: {ex.Message}");
+            RecordFailureBackoff();
+            BridgeIssueLogger.Shared.Warn("POTOKEN", $"PoToken generation failed: {ex.Message} — cooling down 15m");
             return null;
         }
         finally
@@ -97,81 +123,135 @@ public sealed class PoTokenGenerator
         }
     }
 
-    private async Task<(string ChallengeJson, string IntegrityTokenBase64)?> FetchBotGuardChallengeAsync(CancellationToken ct)
+    private async Task<string?> PostJsonArrayAsync(string url, string[] body, CancellationToken ct)
     {
-        string createUrl = $"https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false&key={WebApiKey}";
-        var createBody = new
+        string payload = JsonSerializer.Serialize(body);
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
-            context = new
-            {
-                client = new { clientName = "WEB", clientVersion = "2.20250317.01.00", hl = "en", gl = "US" }
-            },
-            engagementType = "ENGAGEMENT_TYPE_UNBOUND"
+            Content = new StringContent(payload, Encoding.UTF8, "application/json+protobuf")
         };
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, createUrl)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(createBody), Encoding.UTF8, "application/json")
-        };
+        req.Headers.TryAddWithoutValidation("X-Goog-Api-Key", JnnApiKey);
         req.Headers.TryAddWithoutValidation("Origin", "https://www.youtube.com");
         req.Headers.TryAddWithoutValidation("Referer", "https://www.youtube.com/");
 
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        string text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
-            BridgeIssueLogger.Shared.Warn("POTOKEN", $"att/get HTTP {(int)resp.StatusCode}");
+            string snippet = text.Length > 120 ? text[..120] : text;
+            BridgeIssueLogger.Shared.Warn("POTOKEN", $"jnn-pa HTTP {(int)resp.StatusCode}: {snippet}");
             return null;
         }
-
-        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
-        if (!doc.RootElement.TryGetProperty("bgChallenge", out var bg))
-        {
-            BridgeIssueLogger.Shared.Warn("POTOKEN", "att/get missing bgChallenge");
-            return null;
-        }
-
-        string challengeJson = bg.GetRawText();
-        string integrityPlaceholder = bg.TryGetProperty("program", out var p) ? p.GetString() ?? "" : "";
-        bool hasInlineJs = (bg.TryGetProperty("interpreterJavascript", out var ij)
-                && ij.TryGetProperty("privateDoNotAccessOrElseSafeScriptWrappedValue", out var sv)
-                && !string.IsNullOrEmpty(sv.GetString()))
-            || (bg.TryGetProperty("interpreterScript", out var isc) && !string.IsNullOrEmpty(isc.GetString()));
-
-        if (!hasInlineJs && bg.TryGetProperty("interpreterUrl", out var iu))
-        {
-            string? jsUrl = iu.ValueKind == JsonValueKind.Object && iu.TryGetProperty("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", out var uv)
-                ? uv.GetString()
-                : iu.GetString();
-            if (!string.IsNullOrWhiteSpace(jsUrl))
-            {
-                if (jsUrl.StartsWith("//")) jsUrl = "https:" + jsUrl;
-                try
-                {
-                    string fetchedJs = await _http.GetStringAsync(jsUrl, ct).ConfigureAwait(false);
-                    var dict = JsonSerializer.Deserialize<Dictionary<string, object?>>(challengeJson) ?? [];
-                    dict["interpreterJavascript"] = new { privateDoNotAccessOrElseSafeScriptWrappedValue = fetchedJs };
-                    challengeJson = JsonSerializer.Serialize(dict);
-                    hasInlineJs = !string.IsNullOrEmpty(fetchedJs);
-                }
-                catch { }
-            }
-        }
-
-        if (!hasInlineJs)
-        {
-            // Back off so we don't spawn a temp WebView2 on every song click when Google omits inline JS.
-            _expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
-            _cachedVisitorData = "__UNAVAILABLE__";
-            BridgeIssueLogger.Shared.Warn("POTOKEN", "att/get returned no usable BotGuard JS — cooling down 15m");
-            return null;
-        }
-        return string.IsNullOrEmpty(challengeJson) ? null : (challengeJson, integrityPlaceholder);
+        return string.IsNullOrEmpty(text) ? null : text;
     }
 
-    private static Task<string?> MintViaTempWebViewAsync((string ChallengeJson, string Program) challenge, string visitorData, CancellationToken ct)
+    private async Task<string?> FetchBotGuardChallengeAsync(CancellationToken ct)
     {
-        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? raw = await PostJsonArrayAsync(CreateUrl, [RequestKey], ct).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(raw)) return null;
+
+        try
+        {
+            using var outerDoc = JsonDocument.Parse(raw);
+            var outer = outerDoc.RootElement;
+            if (outer.ValueKind != JsonValueKind.Array || outer.GetArrayLength() == 0)
+                return null;
+
+            JsonElement challengeEl;
+            JsonDocument? descrambledDoc = null;
+            if (outer.GetArrayLength() > 1 && outer[1].ValueKind == JsonValueKind.String)
+            {
+                string descrambled = Descramble(outer[1].GetString()!);
+                descrambledDoc = JsonDocument.Parse(descrambled);
+                challengeEl = descrambledDoc.RootElement;
+            }
+            else
+            {
+                challengeEl = outer[0];
+            }
+
+            using (descrambledDoc)
+            {
+                if (challengeEl.ValueKind != JsonValueKind.Array || challengeEl.GetArrayLength() < 6)
+                    return null;
+
+                string? interpreterJs = FirstStringInArray(challengeEl[1]);
+                string? interpreterUrl = FirstStringInArray(challengeEl[2]);
+                string? program = challengeEl[4].ValueKind == JsonValueKind.String ? challengeEl[4].GetString() : null;
+                string? globalName = challengeEl[5].ValueKind == JsonValueKind.String ? challengeEl[5].GetString() : null;
+
+                if (string.IsNullOrEmpty(program) || string.IsNullOrEmpty(globalName))
+                    return null;
+
+                if (string.IsNullOrEmpty(interpreterJs) && !string.IsNullOrEmpty(interpreterUrl))
+                {
+                    string fetchUrl = interpreterUrl.StartsWith("//") ? "https:" + interpreterUrl : interpreterUrl;
+                    try { interpreterJs = await _http.GetStringAsync(fetchUrl, ct).ConfigureAwait(false); }
+                    catch { }
+                }
+
+                if (string.IsNullOrEmpty(interpreterJs))
+                {
+                    BridgeIssueLogger.Shared.Warn("POTOKEN", "jnn-pa Create returned no interpreter JS");
+                    return null;
+                }
+
+                return JsonSerializer.Serialize(new
+                {
+                    program,
+                    globalName,
+                    interpreterJavascript = new
+                    {
+                        privateDoNotAccessOrElseSafeScriptWrappedValue = interpreterJs,
+                        privateDoNotAccessOrElseTrustedResourceUrlWrappedValue = interpreterUrl
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            BridgeIssueLogger.Shared.Warn("POTOKEN", $"Parse Create challenge failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string? FirstStringInArray(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.Array) return null;
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+                return item.GetString();
+        }
+        return null;
+    }
+
+    private static byte[] DecodeLenientBase64(string b64)
+    {
+        var sb = new StringBuilder(b64.Length + 4);
+        foreach (char c in b64)
+        {
+            if (c == '-') sb.Append('+');
+            else if (c == '_') sb.Append('/');
+            else if (c == '.') sb.Append('=');
+            else if (char.IsAsciiLetterOrDigit(c) || c == '+' || c == '/' || c == '=') sb.Append(c);
+        }
+        int pad = (4 - (sb.Length % 4)) % 4;
+        for (int i = 0; i < pad; i++) sb.Append('=');
+        return Convert.FromBase64String(sb.ToString());
+    }
+
+    private static string Descramble(string b64)
+    {
+        byte[] bytes = DecodeLenientBase64(b64);
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = unchecked((byte)(bytes[i] + 97));
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    private Task<(string Token, int LifetimeSec)?> MintViaTempWebViewAsync(string challengeJson, string visitorData, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<(string Token, int LifetimeSec)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var reg = ct.Register(() => tcs.TrySetResult(null));
 
         NowPlayingManager.Shared.Enqueue(async () =>
@@ -180,13 +260,14 @@ public sealed class PoTokenGenerator
             WebView2? wv = null;
             try
             {
-                wv = new WebView2 { Width = 1, Height = 1 };
+                wv = new WebView2 { Width = 2, Height = 2 };
                 win = new Window { Content = wv };
                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(win);
                 var appWin = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd));
                 appWin.IsShownInSwitchers = false;
-                appWin.MoveAndResize(new Windows.Graphics.RectInt32(-32000, -32000, 10, 10));
-                win.Activate();
+                appWin.MoveAndResize(new Windows.Graphics.RectInt32(-32000, -32000, 2, 2));
+                // Show off-screen WITHOUT activating so it never steals focus or stutters the UI.
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
                 var env = await WebViewEnvironmentProvider.GetSharedEnvironmentAsync();
                 await wv.EnsureCoreWebView2Async(env);
@@ -195,7 +276,6 @@ public sealed class PoTokenGenerator
                 var navDone = new TaskCompletionSource<bool>();
                 core.NavigationCompleted += (_, _) => navDone.TrySetResult(true);
 
-                // WebView2 ExecuteScriptAsync does NOT await JS Promises — use postMessage for async BotGuard results.
                 TaskCompletionSource<string>? pendingMsg = null;
                 core.WebMessageReceived += (_, args) =>
                 {
@@ -204,19 +284,17 @@ public sealed class PoTokenGenerator
                 };
 
                 core.NavigateToString(PoTokenHtml);
-                await navDone.Task;
+                await navDone.Task.WaitAsync(ct);
 
                 pendingMsg = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                string safeVisitor = JsonSerializer.Serialize(visitorData);
                 string script = $$"""
                 (async function() {
                     try {
-                        const res = await runBotGuard({{challenge.ChallengeJson}});
+                        const res = await runBotGuard({{challengeJson}});
                         window.__lastBgRes = res;
                         window.chrome.webview.postMessage(JSON.stringify({
                             ok: true,
-                            snapshot: res.botguardResponse,
-                            hasFactory: !!(res.webPoSignalOutput && typeof res.webPoSignalOutput[0] === 'function')
+                            snapshot: typeof res.botguardResponse === 'string' ? res.botguardResponse : JSON.stringify(res.botguardResponse)
                         }));
                     } catch (e) {
                         window.chrome.webview.postMessage(JSON.stringify({ ok: false, err: String(e) }));
@@ -238,53 +316,41 @@ public sealed class PoTokenGenerator
                 string bgResp = resultDoc.RootElement.TryGetProperty("snapshot", out var sn) ? sn.GetString() ?? "" : "";
                 if (string.IsNullOrEmpty(bgResp))
                 {
-                    BridgeIssueLogger.Shared.Warn("POTOKEN", "BotGuard returned empty snapshot");
                     tcs.TrySetResult(null);
                     return;
                 }
 
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-                string itUrl = "https://www.youtube.com/api/jnn/v1/GenerateIT?prettyPrint=false";
-                using var itReq = new HttpRequestMessage(HttpMethod.Post, itUrl)
+                string? itRaw = await PostJsonArrayAsync(GenerateItUrl, [RequestKey, bgResp], ct);
+                if (string.IsNullOrEmpty(itRaw))
                 {
-                    Content = new StringContent(JsonSerializer.Serialize(new[] { RequestKey, bgResp }), Encoding.UTF8, "application/json")
-                };
-                itReq.Headers.TryAddWithoutValidation("Origin", "https://www.youtube.com");
-                itReq.Headers.TryAddWithoutValidation("Referer", "https://www.youtube.com/");
-                itReq.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-                itReq.Headers.TryAddWithoutValidation("Content-Type", "application/json+protobuf");
-                using var itResp = await http.SendAsync(itReq, ct);
-                if (!itResp.IsSuccessStatusCode)
-                {
-                    if ((int)itResp.StatusCode == 403)
-                    {
-                        Shared._expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
-                        Shared._cachedVisitorData = "__UNAVAILABLE__";
-                    }
-                    BridgeIssueLogger.Shared.Warn("POTOKEN", $"GenerateIT HTTP {(int)itResp.StatusCode}");
                     tcs.TrySetResult(null);
                     return;
                 }
 
-                string itJson = await itResp.Content.ReadAsStringAsync(ct);
-                using var itDoc = JsonDocument.Parse(itJson);
-                string itB64 = itDoc.RootElement.ValueKind == JsonValueKind.Array && itDoc.RootElement.GetArrayLength() > 0
-                    ? itDoc.RootElement[0].GetString() ?? ""
-                    : "";
+                using var itDoc = JsonDocument.Parse(itRaw);
+                if (itDoc.RootElement.ValueKind != JsonValueKind.Array || itDoc.RootElement.GetArrayLength() < 2)
+                {
+                    tcs.TrySetResult(null);
+                    return;
+                }
+                string itB64 = itDoc.RootElement[0].GetString() ?? "";
+                int lifetimeSec = itDoc.RootElement[1].ValueKind == JsonValueKind.Number
+                    ? itDoc.RootElement[1].GetInt32()
+                    : 3600;
                 if (string.IsNullOrEmpty(itB64))
                 {
-                    BridgeIssueLogger.Shared.Warn("POTOKEN", "GenerateIT returned empty integrity token");
                     tcs.TrySetResult(null);
                     return;
                 }
 
+                string safeVisitor = JsonSerializer.Serialize(visitorData);
                 pendingMsg = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 string mintScript = $$"""
                 (async function() {
                     try {
                         const itBytes = Uint8Array.from(atob({{JsonSerializer.Serialize(itB64)}}), c => c.charCodeAt(0));
                         const idBytes = new TextEncoder().encode({{safeVisitor}});
-                        const res = window.__lastBgRes || await runBotGuard({{challenge.ChallengeJson}});
+                        const res = window.__lastBgRes || await runBotGuard({{challengeJson}});
                         await createPoTokenMinter(res.webPoSignalOutput, itBytes);
                         const pot = await obtainPoToken(idBytes);
                         let bin = '';
@@ -300,11 +366,13 @@ public sealed class PoTokenGenerator
                 string mintInner = await pendingMsg.Task.WaitAsync(ct);
                 using var mintDoc = JsonDocument.Parse(mintInner);
                 if (mintDoc.RootElement.TryGetProperty("ok", out var mOk) && mOk.GetBoolean()
-                    && mintDoc.RootElement.TryGetProperty("pot", out var potProp))
+                    && mintDoc.RootElement.TryGetProperty("pot", out var potProp)
+                    && potProp.GetString() is { Length: > 0 } potStr)
                 {
-                    tcs.TrySetResult(potProp.GetString());
+                    tcs.TrySetResult((potStr, lifetimeSec));
                     return;
                 }
+
                 string mErr = mintDoc.RootElement.TryGetProperty("err", out var me) ? me.GetString() ?? "" : "unknown";
                 BridgeIssueLogger.Shared.Warn("POTOKEN", $"mint JS failed: {mErr}");
                 tcs.TrySetResult(null);
