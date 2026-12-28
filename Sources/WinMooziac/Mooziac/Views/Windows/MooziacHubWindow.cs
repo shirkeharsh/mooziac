@@ -863,7 +863,7 @@ public sealed class MooziacHubWindow : WindowEx
                 MakeToggleRow($"Scrobble to {pName}", conn ? "Active" : "Connect below first", ScrobbleManager.Shared.IsEnabled(prov), on =>
                 {
                     if (on && !ScrobbleManager.Shared.IsConnected(prov)) { ScrobbleConnectWindow.ShowConnect(prov); return; }
-                    ScrobbleManager.Shared.SetEnabled(on, prov);
+                    ScrobbleManager.Shared.SetEnabled(prov, on);
                 })));
             list.Add(new(SettingsCategory.Account, "SCROBBLING", conn ? $"Disconnect {pName}" : $"Connect {pName}", conn ? "Unlink account" : "Open sign-in dialog", $"connect disconnect {pName.ToLowerInvariant()}", () =>
                 MakeActionRow(pName, conn ? "Linked account" : "Not connected", conn ? "Disconnect" : "Connect", () =>

@@ -135,7 +135,7 @@ public sealed class AppArtworkHelper
             else
             {
                 isOwner = true;
-                sharedTask = DecodeArtworkCoreAsync(cacheKey, normalizedUrl, localFilePath, fallbackVideoId, ct);
+                sharedTask = DecodeArtworkCoreAsync(cacheKey, urlOrPath, normalizedUrl, localFilePath, fallbackVideoId, ct);
                 _inFlight[cacheKey] = sharedTask;
             }
         }
@@ -155,6 +155,7 @@ public sealed class AppArtworkHelper
 
     private async Task<DecodedArtwork?> DecodeArtworkCoreAsync(
         string cacheKey,
+        string? urlOrPath,
         string normalizedUrl,
         string? localFilePath,
         string? fallbackVideoId,
