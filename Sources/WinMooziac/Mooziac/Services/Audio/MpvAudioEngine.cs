@@ -1,0 +1,401 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
+using Mooziac.Core.Services.Bridge;
+
+namespace Mooziac.Services.Audio;
+
+/// <summary>
+/// Native libmpv audio engine ported directly from LastWave-Desktop (playback_service.rs).
+/// Supports FLAC 24-bit/192kHz, Opus/WebM, AAC/M4A, ALAC, MP3, OGG, HLS, HTTP auto-reconnect,
+/// disk demuxer buffering, live ffmpeg lavfi EQ filters, and clean WASAPI output.
+/// Gracefully reports IsAvailable = false if libmpv-2.dll is not present (NAudio fallback).
+/// </summary>
+public sealed class MpvAudioEngine : IDisposable
+{
+    public static MpvAudioEngine Shared { get; } = new();
+
+    private const int MpvEventNone = 0;
+    private const int MpvEventShutdown = 1;
+    private const int MpvEventEndFile = 7;
+    private const int MpvEndFileReasonEof = 0;
+    private const int MpvEndFileReasonError = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawMpvEvent
+    {
+        public int EventId;
+        public int Error;
+        public ulong ReplyUserdata;
+        public IntPtr Data;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawMpvEventEndFile
+    {
+        public int Reason;
+        public int Error;
+        public long PlaylistEntryId;
+        public long PlaylistInsertId;
+        public int PlaylistInsertNumEntries;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr FnMpvCreate();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FnMpvInitialize(IntPtr ctx);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void FnMpvTerminateDestroy(IntPtr ctx);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FnMpvSetPropertyString(IntPtr ctx, IntPtr name, IntPtr value);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr FnMpvGetPropertyString(IntPtr ctx, IntPtr name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void FnMpvFree(IntPtr ptr);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FnMpvCommand(IntPtr ctx, IntPtr[] args);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr FnMpvWaitEvent(IntPtr ctx, double timeout);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void FnMpvWakeup(IntPtr ctx);
+
+    private readonly object _lock = new();
+    private IntPtr _libHandle;
+    private IntPtr _ctx;
+    private Thread? _eventThread;
+    private volatile bool _running;
+    private bool _initAttempted;
+    private int _loadGen;
+
+    private FnMpvCreate? _mpvCreate;
+    private FnMpvInitialize? _mpvInitialize;
+    private FnMpvTerminateDestroy? _mpvTerminateDestroy;
+    private FnMpvSetPropertyString? _mpvSetProp;
+    private FnMpvGetPropertyString? _mpvGetProp;
+    private FnMpvFree? _mpvFree;
+    private FnMpvCommand? _mpvCommand;
+    private FnMpvWaitEvent? _mpvWaitEvent;
+    private FnMpvWakeup? _mpvWakeup;
+
+    public bool IsAvailable { get; private set; }
+    public string LoadedFrom { get; private set; } = "";
+
+    public event Action<int>? TrackEnded;
+    public event Action<int, int>? PlaybackError;
+
+    private MpvAudioEngine() { }
+
+    public bool EnsureInitialized()
+    {
+        lock (_lock)
+        {
+            if (IsAvailable && _ctx != IntPtr.Zero) return true;
+            if (_initAttempted) return false;
+            _initAttempted = true;
+
+            if (!TryLoadLibrary(out _libHandle, out string loadedPath))
+            {
+                BridgeIssueLogger.Shared.Info("MPV", "libmpv-2.dll not found — falling back to NAudio");
+                return false;
+            }
+
+            try
+            {
+                _mpvCreate = GetFn<FnMpvCreate>("mpv_create");
+                _mpvInitialize = GetFn<FnMpvInitialize>("mpv_initialize");
+                _mpvTerminateDestroy = GetFn<FnMpvTerminateDestroy>("mpv_terminate_destroy");
+                _mpvSetProp = GetFn<FnMpvSetPropertyString>("mpv_set_property_string");
+                _mpvGetProp = GetFn<FnMpvGetPropertyString>("mpv_get_property_string");
+                _mpvFree = GetFn<FnMpvFree>("mpv_free");
+                _mpvCommand = GetFn<FnMpvCommand>("mpv_command");
+                _mpvWaitEvent = GetFn<FnMpvWaitEvent>("mpv_wait_event");
+                _mpvWakeup = GetFn<FnMpvWakeup>("mpv_wakeup");
+
+                _ctx = _mpvCreate();
+                if (_ctx == IntPtr.Zero)
+                {
+                    BridgeIssueLogger.Shared.Error("MPV", "mpv_create returned null");
+                    return false;
+                }
+
+                // Exact LastWave-Desktop audio deck options (playback_service.rs:523-565)
+                SetPropUnsafe("vid", "no");
+                SetPropUnsafe("vo", "null");
+                SetPropUnsafe("title", "Mooziac");
+                SetPropUnsafe("audio-display", "no");
+                SetPropUnsafe("cover-art-auto", "no");
+                SetPropUnsafe("osc", "no");
+                SetPropUnsafe("osd-level", "0");
+                SetPropUnsafe("sub-auto", "no");
+                SetPropUnsafe("sid", "no");
+                SetPropUnsafe("load-scripts", "no");
+                SetPropUnsafe("ytdl", "no");
+                SetPropUnsafe("config", "no");
+                SetPropUnsafe("save-position-on-quit", "no");
+                SetPropUnsafe("terminal", "no");
+                SetPropUnsafe("input-default-bindings", "no");
+                SetPropUnsafe("input-vo-keyboard", "no");
+
+                SetPropUnsafe("gapless-audio", "yes");
+                SetPropUnsafe("cache", "yes");
+                SetPropUnsafe("cache-on-disk", "yes");
+                string cacheDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Mooziac", "mpv-cache");
+                try { Directory.CreateDirectory(cacheDir); } catch { }
+                SetPropUnsafe("cache-dir", cacheDir);
+                SetPropUnsafe("demuxer-max-bytes", "64MiB");
+                SetPropUnsafe("demuxer-max-back-bytes", "16MiB");
+                SetPropUnsafe("demuxer-donate-buffer", "no");
+                SetPropUnsafe("cache-secs", "10");
+                SetPropUnsafe("demuxer-readahead-secs", "8");
+                SetPropUnsafe("cache-pause-wait", "1");
+                SetPropUnsafe("ad-lavc-threads", "1");
+                SetPropUnsafe("audio-buffer", "0.35");
+                SetPropUnsafe("stream-lavf-o", "timeout=15000000,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
+                SetPropUnsafe("ao", "wasapi");
+                SetPropUnsafe("keep-open", "no");
+
+                int rc = _mpvInitialize(_ctx);
+                if (rc < 0)
+                {
+                    BridgeIssueLogger.Shared.Error("MPV", $"mpv_initialize failed (rc={rc})");
+                    _mpvTerminateDestroy(_ctx);
+                    _ctx = IntPtr.Zero;
+                    return false;
+                }
+
+                LoadedFrom = loadedPath;
+                IsAvailable = true;
+                _running = true;
+                _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "Mooziac-libmpv-events" };
+                _eventThread.Start();
+                BridgeIssueLogger.Shared.Info("MPV", $"Initialized libmpv from {loadedPath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                BridgeIssueLogger.Shared.Error("MPV", $"Init failed: {ex.GetType().Name}: {ex.Message}");
+                if (_ctx != IntPtr.Zero)
+                {
+                    try { _mpvTerminateDestroy?.Invoke(_ctx); } catch { }
+                    _ctx = IntPtr.Zero;
+                }
+                return false;
+            }
+        }
+    }
+
+    private T GetFn<T>(string name) where T : Delegate
+    {
+        IntPtr sym = NativeLibrary.GetExport(_libHandle, name);
+        return Marshal.GetDelegateForFunctionPointer<T>(sym);
+    }
+
+    private static bool TryLoadLibrary(out IntPtr handle, out string loadedPath)
+    {
+        handle = IntPtr.Zero;
+        loadedPath = "";
+        string[] names = ["libmpv-2.dll", "mpv-2.dll", "mpv-1.dll"];
+        var roots = new List<string>();
+        try { if (Path.GetDirectoryName(Environment.ProcessPath) is { } p) roots.Add(p); } catch { }
+        try { roots.Add(AppContext.BaseDirectory); } catch { }
+
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (string sub in new[] { "", "libmpv", "resources\\libmpv" })
+            {
+                string dir = string.IsNullOrEmpty(sub) ? root : Path.Combine(root, sub);
+                foreach (string name in names)
+                {
+                    string candidate = Path.Combine(dir, name);
+                    if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out handle))
+                    {
+                        loadedPath = candidate;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    public int LoadFile(string pathOrUrl, bool autoplay, string? httpHeaders = null)
+    {
+        if (!EnsureInitialized()) return -1;
+        lock (_lock)
+        {
+            int gen = Interlocked.Increment(ref _loadGen);
+            if (!string.IsNullOrWhiteSpace(httpHeaders))
+                SetPropUnsafe("http-header-fields", httpHeaders);
+            else
+                SetPropUnsafe("http-header-fields", "");
+            SetPropUnsafe("pause", autoplay ? "no" : "yes");
+            CommandUnsafe("loadfile", pathOrUrl, "replace");
+            return gen;
+        }
+    }
+
+    public void Play()
+    {
+        lock (_lock) { if (_ctx != IntPtr.Zero) SetPropUnsafe("pause", "no"); }
+    }
+
+    public void Pause()
+    {
+        lock (_lock) { if (_ctx != IntPtr.Zero) SetPropUnsafe("pause", "yes"); }
+    }
+
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            Interlocked.Increment(ref _loadGen);
+            if (_ctx != IntPtr.Zero) CommandUnsafe("stop");
+        }
+    }
+
+    public void Seek(double seconds)
+    {
+        lock (_lock)
+        {
+            if (_ctx != IntPtr.Zero)
+                CommandUnsafe("seek", Math.Max(0.0, seconds).ToString("F3", CultureInfo.InvariantCulture), "absolute");
+        }
+    }
+
+    public void SetVolume(float volume01)
+    {
+        double pct = Math.Clamp(volume01, 0f, 1f) * 100.0;
+        lock (_lock)
+        {
+            if (_ctx != IntPtr.Zero)
+                SetPropUnsafe("volume", pct.ToString("F1", CultureInfo.InvariantCulture));
+        }
+    }
+
+    public double GetPosition() => GetDoubleProp("time-pos");
+    public double GetDuration() => GetDoubleProp("duration");
+
+    public void ApplyEqualizer(bool enabled, float preampDb, float[] freqs, float[] gains)
+    {
+        lock (_lock)
+        {
+            if (_ctx == IntPtr.Zero) return;
+            if (!enabled)
+            {
+                SetPropUnsafe("af", "");
+                return;
+            }
+            var parts = new List<string>();
+            if (Math.Abs(preampDb) > 0.05f)
+                parts.Add($"volume=volume={preampDb.ToString("F2", CultureInfo.InvariantCulture)}dB");
+            for (int i = 0; i < Math.Min(freqs.Length, gains.Length); i++)
+            {
+                if (Math.Abs(gains[i]) < 0.05f) continue;
+                string f = freqs[i].ToString("F0", CultureInfo.InvariantCulture);
+                string g = gains[i].ToString("F2", CultureInfo.InvariantCulture);
+                parts.Add($"equalizer=f={f}:t=q:w=1.41:g={g}");
+            }
+            SetPropUnsafe("af", parts.Count > 0 ? $"lavfi=[{string.Join(",", parts)}]" : "");
+        }
+    }
+
+    private double GetDoubleProp(string name)
+    {
+        string? raw;
+        lock (_lock)
+        {
+            if (_ctx == IntPtr.Zero || _mpvGetProp is null || _mpvFree is null) return 0.0;
+            raw = GetPropUnsafe(name);
+        }
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) && v >= 0
+            ? v
+            : 0.0;
+    }
+
+    private void SetPropUnsafe(string name, string value)
+    {
+        if (_ctx == IntPtr.Zero || _mpvSetProp is null) return;
+        IntPtr k = Marshal.StringToCoTaskMemUTF8(name);
+        IntPtr v = Marshal.StringToCoTaskMemUTF8(value);
+        try { _mpvSetProp(_ctx, k, v); }
+        finally { Marshal.FreeCoTaskMem(k); Marshal.FreeCoTaskMem(v); }
+    }
+
+    private string? GetPropUnsafe(string name)
+    {
+        if (_ctx == IntPtr.Zero || _mpvGetProp is null || _mpvFree is null) return null;
+        IntPtr k = Marshal.StringToCoTaskMemUTF8(name);
+        try
+        {
+            IntPtr p = _mpvGetProp(_ctx, k);
+            if (p == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUTF8(p); }
+            finally { _mpvFree(p); }
+        }
+        finally { Marshal.FreeCoTaskMem(k); }
+    }
+
+    private void CommandUnsafe(params string[] args)
+    {
+        if (_ctx == IntPtr.Zero || _mpvCommand is null) return;
+        IntPtr[] ptrs = new IntPtr[args.Length + 1];
+        try
+        {
+            for (int i = 0; i < args.Length; i++)
+                ptrs[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
+            ptrs[args.Length] = IntPtr.Zero;
+            _mpvCommand(_ctx, ptrs);
+        }
+        finally
+        {
+            for (int i = 0; i < args.Length; i++)
+                if (ptrs[i] != IntPtr.Zero) Marshal.FreeCoTaskMem(ptrs[i]);
+        }
+    }
+
+    private void EventLoop()
+    {
+        while (_running)
+        {
+            IntPtr evPtr;
+            try
+            {
+                IntPtr ctx = _ctx;
+                if (ctx == IntPtr.Zero || _mpvWaitEvent is null) break;
+                evPtr = _mpvWaitEvent(ctx, 0.25);
+            }
+            catch { break; }
+
+            if (evPtr == IntPtr.Zero) continue;
+            var ev = Marshal.PtrToStructure<RawMpvEvent>(evPtr);
+            if (ev.EventId == MpvEventNone) continue;
+            if (ev.EventId == MpvEventShutdown) break;
+            if (ev.EventId == MpvEventEndFile && ev.Data != IntPtr.Zero)
+            {
+                var end = Marshal.PtrToStructure<RawMpvEventEndFile>(ev.Data);
+                int gen = Volatile.Read(ref _loadGen);
+                if (end.Reason == MpvEndFileReasonEof)
+                    TrackEnded?.Invoke(gen);
+                else if (end.Reason == MpvEndFileReasonError)
+                    PlaybackError?.Invoke(gen, end.Error);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _running = false;
+        lock (_lock)
+        {
+            if (_ctx != IntPtr.Zero)
+            {
+                try { _mpvWakeup?.Invoke(_ctx); } catch { }
+                try { _mpvTerminateDestroy?.Invoke(_ctx); } catch { }
+                _ctx = IntPtr.Zero;
+            }
+            IsAvailable = false;
+        }
+    }
+}

@@ -45,6 +45,19 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish
 
+      - name: Download Windows x64 libmpv (LastWave audio engine)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-x86_64-20261111-git-bcde6b93cc.7z"
+          curl.exe -sSL "$url" -o mpv-dev-x64.7z
+          7z e mpv-dev-x64.7z "libmpv-2.dll" -opublish -r -y
+          Remove-Item mpv-dev-x64.7z -Force
+          if (!(Test-Path "publish/libmpv-2.dll")) {
+            Write-Warning "libmpv-2.dll extraction failed — build will fall back to NAudio"
+          } else {
+            Get-Item "publish/libmpv-2.dll" | Select-Object Name, Length
+          }
+
       - name: Verify standalone Mooziac.exe exists
         shell: pwsh
         run: |

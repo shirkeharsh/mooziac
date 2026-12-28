@@ -31,6 +31,8 @@ public sealed class NativeAudioPlayer : IDisposable
     private DispatcherQueue? _dispatcher;
     private float _currentVolume = 1.0f;
     private bool _intentionalStop;
+    private bool _useMpv;
+    private int _activeMpvGen = -1;
     private double _lastStartMonotonicSec;
     private string _lastArtworkTrackId = string.Empty;
 
@@ -56,7 +58,19 @@ public sealed class NativeAudioPlayer : IDisposable
     public event Action? PlaylistPreviousRequested;
     public Func<bool> HasActivePlaylistContext { get; set; } = () => false;
 
-    private NativeAudioPlayer() { }
+    private NativeAudioPlayer()
+    {
+        MpvAudioEngine.Shared.TrackEnded += OnMpvTrackEnded;
+        MpvAudioEngine.Shared.PlaybackError += OnMpvPlaybackError;
+        EqualizerEngine.Shared.Changed += SyncMpvEqualizer;
+    }
+
+    private void SyncMpvEqualizer()
+    {
+        if (!_useMpv) return;
+        var eq = EqualizerEngine.Shared;
+        MpvAudioEngine.Shared.ApplyEqualizer(eq.IsEnabled, eq.PreampDb, EqualizerEngine.Frequencies, eq.GetGains());
+    }
 
     public void AttachDispatcher(DispatcherQueue dispatcher)
     {
@@ -69,20 +83,35 @@ public sealed class NativeAudioPlayer : IDisposable
             if (!IsPlaying) return;
             double rawSec;
             double totalSec;
-            lock (_playerLock)
+            if (_useMpv)
             {
-                rawSec = _reader?.CurrentTime.TotalSeconds ?? 0.0;
-                totalSec = _reader?.TotalTime.TotalSeconds ?? 0.0;
+                rawSec = MpvAudioEngine.Shared.GetPosition();
+                totalSec = MpvAudioEngine.Shared.GetDuration();
+            }
+            else
+            {
+                lock (_playerLock)
+                {
+                    rawSec = _reader?.CurrentTime.TotalSeconds ?? 0.0;
+                    totalSec = _reader?.TotalTime.TotalSeconds ?? 0.0;
+                }
             }
             // Equal-power AutoMix cosine fade-out during the final 5 seconds
             if (AutoMixEngine.Shared.ShouldTriggerCrossfade(rawSec, totalSec))
             {
                 double fadeT = 1.0 - Math.Clamp((totalSec - rawSec) / AutoMixEngine.CrossfadeSeconds, 0.0, 1.0);
                 var (outGain, _) = AutoMixEngine.ComputeEqualPowerGains(fadeT);
-                lock (_playerLock)
+                if (_useMpv)
                 {
-                    if (_volumeProvider is not null)
-                        _volumeProvider.Volume = _currentVolume * outGain;
+                    MpvAudioEngine.Shared.SetVolume(_currentVolume * outGain);
+                }
+                else
+                {
+                    lock (_playerLock)
+                    {
+                        if (_volumeProvider is not null)
+                            _volumeProvider.Volume = _currentVolume * outGain;
+                    }
                 }
             }
             if (ActiveDisplayTrack is { } t && t.CueEndTime > t.CueStartTime && rawSec >= t.CueEndTime)
@@ -307,12 +336,19 @@ public sealed class NativeAudioPlayer : IDisposable
 
         if (track.CueStartTime > 0.0)
         {
-            lock (_playerLock)
+            if (_useMpv)
             {
-                if (_reader is not null)
+                MpvAudioEngine.Shared.Seek(track.CueStartTime);
+            }
+            else
+            {
+                lock (_playerLock)
                 {
-                    double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
-                    _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                    if (_reader is not null)
+                    {
+                        double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+                        _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                    }
                 }
             }
         }
@@ -515,11 +551,18 @@ public sealed class NativeAudioPlayer : IDisposable
     {
         double offset = ActiveDisplayTrack?.CueStartTime ?? 0.0;
         double relative = Math.Max(0.0, seconds);
-        lock (_playerLock)
+        if (_useMpv)
         {
-            if (_reader is null) return;
-            double clamped = Math.Clamp(offset + relative, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
-            _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+            MpvAudioEngine.Shared.Seek(offset + relative);
+        }
+        else
+        {
+            lock (_playerLock)
+            {
+                if (_reader is null) return;
+                double clamped = Math.Clamp(offset + relative, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+                _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+            }
         }
         BroadcastPlaybackState(relative);
     }
@@ -572,6 +615,10 @@ public sealed class NativeAudioPlayer : IDisposable
     public void SetVolume(float volume)
     {
         _currentVolume = Math.Clamp(volume, 0.0f, 1.0f);
+        if (_useMpv)
+        {
+            MpvAudioEngine.Shared.SetVolume(_currentVolume);
+        }
         lock (_playerLock)
         {
             if (_volumeProvider is not null)
@@ -582,6 +629,12 @@ public sealed class NativeAudioPlayer : IDisposable
     public double GetCurrentTime()
     {
         double offset = ActiveDisplayTrack?.CueStartTime ?? 0.0;
+        if (_useMpv)
+        {
+            double mpvSec = MpvAudioEngine.Shared.GetPosition();
+            if (double.IsNaN(mpvSec) || double.IsInfinity(mpvSec)) return 0.0;
+            return Math.Max(0.0, mpvSec - offset);
+        }
         lock (_playerLock)
         {
             if (_reader is null) return 0.0;
@@ -594,6 +647,11 @@ public sealed class NativeAudioPlayer : IDisposable
     public double GetDuration()
     {
         if (ActiveDisplayTrack is { Duration: > 0 } t) return t.Duration;
+        if (_useMpv)
+        {
+            double mpvDur = MpvAudioEngine.Shared.GetDuration();
+            if (double.IsFinite(mpvDur) && mpvDur > 0) return mpvDur;
+        }
         lock (_playerLock)
         {
             if (_reader is null) return 0.0;
@@ -640,12 +698,19 @@ public sealed class NativeAudioPlayer : IDisposable
 
         if (track.CueStartTime > 0.0)
         {
-            lock (_playerLock)
+            if (_useMpv)
             {
-                if (_reader is not null)
+                MpvAudioEngine.Shared.Seek(track.CueStartTime);
+            }
+            else
+            {
+                lock (_playerLock)
                 {
-                    double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
-                    _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                    if (_reader is not null)
+                    {
+                        double clamped = Math.Clamp(track.CueStartTime, 0.0, Math.Max(0.0, _reader.TotalTime.TotalSeconds));
+                        _reader.CurrentTime = TimeSpan.FromSeconds(clamped);
+                    }
                 }
             }
         }
@@ -707,6 +772,16 @@ public sealed class NativeAudioPlayer : IDisposable
             || filePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!isHttp && !File.Exists(filePath)) return false;
 
+        // Primary: LastWave-style native libmpv (FLAC 24-bit, Opus/WebM, AAC/M4A, HLS, HTTP reconnect, WASAPI).
+        if (MpvAudioEngine.Shared.EnsureInitialized())
+        {
+            _useMpv = true;
+            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false);
+            SyncMpvEqualizer();
+            return _activeMpvGen >= 0;
+        }
+        _useMpv = false;
+
         lock (_playerLock)
         {
             try
@@ -757,7 +832,10 @@ public sealed class NativeAudioPlayer : IDisposable
         {
             _intentionalStop = false;
             _lastStartMonotonicSec = PlaybackState.CurrentMonotonicSeconds();
-            _waveOut?.Play();
+            if (_useMpv)
+                MpvAudioEngine.Shared.Play();
+            else
+                _waveOut?.Play();
             IsPlaying = true;
             _tickTimer?.Start();
         }
@@ -768,7 +846,10 @@ public sealed class NativeAudioPlayer : IDisposable
         lock (_playerLock)
         {
             _intentionalStop = true;
-            _waveOut?.Pause();
+            if (_useMpv)
+                MpvAudioEngine.Shared.Pause();
+            else
+                _waveOut?.Pause();
             IsPlaying = false;
             _tickTimer?.Stop();
         }
@@ -780,6 +861,11 @@ public sealed class NativeAudioPlayer : IDisposable
         {
             _intentionalStop = true;
             _tickTimer?.Stop();
+            if (_useMpv)
+            {
+                _activeMpvGen = -1;
+                MpvAudioEngine.Shared.Stop();
+            }
             if (_waveOut is not null)
             {
                 _waveOut.PlaybackStopped -= OnWaveOutPlaybackStopped;
@@ -796,17 +882,49 @@ public sealed class NativeAudioPlayer : IDisposable
         }
     }
 
+    private void OnMpvTrackEnded(int gen)
+    {
+        lock (_playerLock)
+        {
+            if (!_useMpv || _intentionalStop || gen != _activeMpvGen) return;
+        }
+        HandleTrackStoppedOrEnded(null);
+    }
+
+    private void OnMpvPlaybackError(int gen, int errorCode)
+    {
+        lock (_playerLock)
+        {
+            if (!_useMpv || _intentionalStop || gen != _activeMpvGen) return;
+        }
+        var stoppedTrack = CurrentTrack;
+        Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Error(
+            "MPV",
+            $"libmpv end-file error code={errorCode} on vid={stoppedTrack?.YtVideoId ?? stoppedTrack?.Id}");
+        void StopUi()
+        {
+            IsPlaying = false;
+            _tickTimer?.Stop();
+            BroadcastPlaybackState(GetCurrentTime());
+        }
+        if (_dispatcher is not null && !_dispatcher.HasThreadAccess) _dispatcher.TryEnqueue(StopUi);
+        else StopUi();
+    }
+
     private void OnWaveOutPlaybackStopped(object? sender, StoppedEventArgs e)
     {
         lock (_playerLock)
         {
-            if (_intentionalStop || !ReferenceEquals(sender, _waveOut)) return;
+            if (_useMpv || _intentionalStop || !ReferenceEquals(sender, _waveOut)) return;
         }
+        HandleTrackStoppedOrEnded(e.Exception);
+    }
 
+    private void HandleTrackStoppedOrEnded(Exception? stopEx)
+    {
         double elapsed = PlaybackState.CurrentMonotonicSeconds() - _lastStartMonotonicSec;
         double pos = GetCurrentTime();
         double dur = GetDuration();
-        var stopEx = e.Exception;
         var stoppedTrack = CurrentTrack;
 
         void HandleEnded()
@@ -940,5 +1058,9 @@ public sealed class NativeAudioPlayer : IDisposable
         OfflineStateBroadcast?.Invoke(state, isNewTrack);
     }
 
-    public void Dispose() => DisposePlayer();
+    public void Dispose()
+    {
+        DisposePlayer();
+        MpvAudioEngine.Shared.Dispose();
+    }
 }
