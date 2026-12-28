@@ -18,6 +18,14 @@ public sealed class BridgePlayerEngine
     private CancellationTokenSource? _resolveCts;
     private IReadOnlyList<ResolvedStream> _pendingFallbacks = [];
     private StreamQuery? _activeQuery;
+    private string _activeArtworkUrl = "";
+    private readonly object _queueLock = new();
+    private readonly List<StreamQuery> _playHistory = [];
+    private readonly List<StreamQuery> _userQueue = [];
+    private readonly List<StreamQuery> _upNextQueue = [];
+    private readonly Dictionary<string, string> _artworkByVideoId = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _prefetchCts;
+    private int _skipInFlight;
 
     public ResolvedStream? ActiveStream { get; private set; }
     public string ActiveBadgeText { get; private set; } = "";
@@ -30,6 +38,156 @@ public sealed class BridgePlayerEngine
     private BridgePlayerEngine() { }
 
     public bool IsEnabled => SettingsService.Shared.Read(d => d.BridgeEnabled);
+
+    public IReadOnlyList<StreamQuery> UpNextSnapshot
+    {
+        get { lock (_queueLock) return [.. _userQueue, .. _upNextQueue]; }
+    }
+
+    public void EnqueueUserNext(string videoId, string title, string artist, string artworkUrl = "")
+    {
+        if (string.IsNullOrWhiteSpace(videoId)) return;
+        lock (_queueLock)
+        {
+            _userQueue.Insert(0, new StreamQuery { VideoId = videoId, Title = title, Artist = artist });
+            if (!string.IsNullOrWhiteSpace(artworkUrl)) _artworkByVideoId[videoId] = artworkUrl;
+        }
+    }
+
+    public async Task<bool> PlayNextAsync()
+    {
+        if (Interlocked.CompareExchange(ref _skipInFlight, 1, 0) != 0)
+            return false;
+        try
+        {
+            StreamQuery? next = null;
+            string artwork = "";
+            StreamQuery? current;
+            lock (_queueLock)
+            {
+                current = _activeQuery;
+                if (current is not null && !string.IsNullOrWhiteSpace(current.VideoId))
+                {
+                    if (_playHistory.Count == 0 || _playHistory[^1].VideoId != current.VideoId)
+                    {
+                        _playHistory.Add(current);
+                        if (_playHistory.Count > 50) _playHistory.RemoveAt(0);
+                    }
+                }
+
+                if (_userQueue.Count > 0)
+                {
+                    next = _userQueue[0];
+                    _userQueue.RemoveAt(0);
+                }
+                else if (_upNextQueue.Count > 0)
+                {
+                    next = _upNextQueue[0];
+                    _upNextQueue.RemoveAt(0);
+                }
+                if (next is not null) _artworkByVideoId.TryGetValue(next.VideoId, out artwork!);
+            }
+
+            // If queue is empty, fetch live WatchNext suggestions immediately (never replay the same song!).
+            if (next is null && current is not null && !string.IsNullOrWhiteSpace(current.VideoId))
+            {
+                var suggestions = await SmartRadioService.Shared.FetchSuggestionsAsync(current.VideoId).ConfigureAwait(false);
+                var pick = suggestions.FirstOrDefault(s => s.VideoId != current.VideoId);
+                if (pick is not null)
+                {
+                    next = new StreamQuery { VideoId = pick.VideoId, Title = pick.Title, Artist = pick.Artist };
+                    artwork = pick.ArtworkUrl;
+                    lock (_queueLock)
+                    {
+                        foreach (var extra in suggestions.Skip(1))
+                        {
+                            if (string.IsNullOrWhiteSpace(extra.VideoId) || extra.VideoId == current.VideoId) continue;
+                            _upNextQueue.Add(new StreamQuery { VideoId = extra.VideoId, Title = extra.Title, Artist = extra.Artist });
+                            if (!string.IsNullOrWhiteSpace(extra.ArtworkUrl)) _artworkByVideoId[extra.VideoId] = extra.ArtworkUrl;
+                        }
+                    }
+                }
+            }
+
+            if (next is null) return false;
+            var target = next;
+            string art = artwork ?? "";
+            NowPlayingManager.Shared.Enqueue(() =>
+                _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(target.VideoId, target.Title, target.Artist, art, autoplay: true));
+            return true;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _skipInFlight, 0);
+        }
+    }
+
+    public Task<bool> PlayPreviousAsync()
+    {
+        // If >3s into track, restart current track (exact macOS behavior).
+        if (NativeAudioPlayer.Shared.GetCurrentTime() > 3.0)
+        {
+            NowPlayingManager.Shared.Enqueue(() => NativeAudioPlayer.Shared.Seek(0.0));
+            return Task.FromResult(true);
+        }
+
+        StreamQuery? prev = null;
+        string artwork = "";
+        lock (_queueLock)
+        {
+            if (_playHistory.Count > 0)
+            {
+                prev = _playHistory[^1];
+                _playHistory.RemoveAt(_playHistory.Count - 1);
+                if (_activeQuery is not null && !string.IsNullOrWhiteSpace(_activeQuery.VideoId))
+                    _upNextQueue.Insert(0, _activeQuery);
+                _artworkByVideoId.TryGetValue(prev.VideoId, out artwork!);
+            }
+        }
+
+        if (prev is null)
+        {
+            NowPlayingManager.Shared.Enqueue(() => NativeAudioPlayer.Shared.Seek(0.0));
+            return Task.FromResult(true);
+        }
+
+        var target = prev;
+        string art = artwork ?? "";
+        NowPlayingManager.Shared.Enqueue(() =>
+            _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(target.VideoId, target.Title, target.Artist, art, autoplay: true));
+        return Task.FromResult(true);
+    }
+
+    private void PrefetchUpNextQueue(string videoId)
+    {
+        if (string.IsNullOrWhiteSpace(videoId)) return;
+        lock (_queueLock)
+        {
+            if (_upNextQueue.Count >= 4) return;
+        }
+        try { _prefetchCts?.Cancel(); } catch { }
+        var cts = new CancellationTokenSource();
+        _prefetchCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var items = await SmartRadioService.Shared.FetchSuggestionsAsync(videoId, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested || items.Count == 0) return;
+                lock (_queueLock)
+                {
+                    var existing = new HashSet<string>(_upNextQueue.Select(q => q.VideoId), StringComparer.Ordinal) { videoId };
+                    foreach (var it in items)
+                    {
+                        if (string.IsNullOrWhiteSpace(it.VideoId) || !existing.Add(it.VideoId)) continue;
+                        _upNextQueue.Add(new StreamQuery { VideoId = it.VideoId, Title = it.Title, Artist = it.Artist });
+                        if (!string.IsNullOrWhiteSpace(it.ArtworkUrl)) _artworkByVideoId[it.VideoId] = it.ArtworkUrl;
+                    }
+                }
+            }
+            catch { }
+        });
+    }
 
     /// <summary>
     /// Attempts to resolve and play a track natively via the Stream Bridge.
@@ -60,6 +218,11 @@ public sealed class BridgePlayerEngine
             AllowWebViewFallback = true
         };
         _activeQuery = query;
+        _activeArtworkUrl = artworkUrl;
+        if (!string.IsNullOrWhiteSpace(artworkUrl))
+        {
+            lock (_queueLock) _artworkByVideoId[videoId] = artworkUrl;
+        }
 
         try
         {
@@ -185,6 +348,7 @@ public sealed class BridgePlayerEngine
         ActiveDetailText = $"{stream.Provider.Badge()} · {stream.QualitySummary}{(isCached ? " · CACHED" : "")}";
         SourceBadgeChanged?.Invoke(ActiveBadgeText, stream.Provider);
         SourceDetailChanged?.Invoke(ActiveBadgeText, ActiveDetailText, stream.Provider);
+        PrefetchUpNextQueue(query.VideoId);
         return true;
     }
 }

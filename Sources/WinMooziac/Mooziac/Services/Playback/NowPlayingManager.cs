@@ -362,14 +362,19 @@ public sealed class NowPlayingManager
     {
         if (ListenTogetherSkipNextRequested?.Invoke() == true)
             return;
+        if (PlaylistPlaybackController.Shared.HasActiveContext)
+        {
+            if (PlaylistPlaybackController.Shared.PlayNextTrackInPlaylist()) return;
+        }
+        if (BridgePlayerEngine.Shared.IsActive)
+        {
+            _ = BridgePlayerEngine.Shared.PlayNextAsync();
+            return;
+        }
         if (EngineMode == PlaybackEngineMode.Offline)
         {
             NativeAudioPlayer.Shared.NextTrack();
             return;
-        }
-        if (PlaylistPlaybackController.Shared.HasActiveContext)
-        {
-            if (PlaylistPlaybackController.Shared.PlayNextTrackInPlaylist()) return;
         }
         BeginOptimisticSkip();
         _ = PlayerControls.Shared.NextTrackAsync();
@@ -379,11 +384,6 @@ public sealed class NowPlayingManager
     {
         if (ListenTogetherSkipPreviousRequested?.Invoke() == true)
             return;
-        if (EngineMode == PlaybackEngineMode.Offline)
-        {
-            NativeAudioPlayer.Shared.PreviousTrack();
-            return;
-        }
         if (CurrentState.GetAccurateTime() > 3.0)
         {
             Seek(0);
@@ -392,6 +392,16 @@ public sealed class NowPlayingManager
         if (PlaylistPlaybackController.Shared.HasActiveContext)
         {
             if (PlaylistPlaybackController.Shared.PlayPreviousTrackInPlaylist()) return;
+        }
+        if (BridgePlayerEngine.Shared.IsActive)
+        {
+            _ = BridgePlayerEngine.Shared.PlayPreviousAsync();
+            return;
+        }
+        if (EngineMode == PlaybackEngineMode.Offline)
+        {
+            NativeAudioPlayer.Shared.PreviousTrack();
+            return;
         }
         BeginOptimisticSkip();
         _ = PlayerControls.Shared.PreviousTrackAsync();

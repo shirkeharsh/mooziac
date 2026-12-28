@@ -824,6 +824,8 @@ public sealed class NativeAudioPlayer : IDisposable
 
             if (HasActivePlaylistContext())
                 PlaylistNextRequested?.Invoke();
+            else if (Mooziac.Services.Bridge.BridgePlayerEngine.Shared.IsActive)
+                _ = Mooziac.Services.Bridge.BridgePlayerEngine.Shared.PlayNextAsync();
             else if (CurrentIndex >= (IsShuffleActive ? ShuffledQueue.Count : CurrentQueue.Count) - 1
                      && Mooziac.Services.Playback.SmartRadioService.Shared.IsEnabled
                      && ActiveDisplayTrack?.YtVideoId is { Length: > 0 } vid)

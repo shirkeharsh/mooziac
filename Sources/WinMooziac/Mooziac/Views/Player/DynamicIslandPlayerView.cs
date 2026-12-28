@@ -92,6 +92,8 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly NowPlayingSourceBadge _sourceBadge = new();
     private readonly CircularProgressDownloadButton _downloadBtn = new();
     private readonly ReactiveIconButton _hubWindowBtn = new();
+    private Image? _hubLogoImage;
+    private bool? _hubLogoIsLight;
     private readonly Grid _jamBtnHost = new();
     private readonly ReactiveIconButton _jamTopBtn = new();
     private readonly Border _jamActiveDot = new();
@@ -388,10 +390,11 @@ public sealed class DynamicIslandPlayerView : Grid
         ToolTipService.SetToolTip(_downloadBtn, "Download Song");
         _downloadBtn.Visibility = Visibility.Collapsed;
         ConfigureBtn(_hubWindowBtn, "\uE8D6", 11.5, "Open Mooziac Hub (Liquid Glass)", 18, AppIcons.MusicNote);
-        var logoPath = AppArtworkHelper.EnsureAssetFile("MOOZIAC_transparent.png");
+        var logoPath = AppArtworkHelper.EnsureAssetFile("MenuBarIcon.png") ?? AppArtworkHelper.EnsureAssetFile("MOOZIAC_transparent.png");
         if (!string.IsNullOrEmpty(logoPath))
         {
-            _hubWindowBtn.Content = new Image
+            _hubLogoIsLight = true;
+            _hubLogoImage = new Image
             {
                 Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(logoPath)),
                 Width = 15,
@@ -399,9 +402,10 @@ public sealed class DynamicIslandPlayerView : Grid
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                // Optically lift 1px so the transparent bottom margin aligns with Jam & '...' icons (matches macOS Core.swift)
+                // Optically lift 1px to center with adjacent Jam & '...' icons (exact macOS Core.swift)
                 Margin = new Thickness(0, -1, 0, 1)
             };
+            _hubWindowBtn.Content = _hubLogoImage;
         }
         _hubWindowBtn.Click += (_, _) => MooziacHubWindow.ShowInstance();
         ConfigureBtn(_jamTopBtn, "\uE7F6", 11.5, "Listen Together (Lounge)", 18, AppIcons.Headphones);
@@ -1924,6 +1928,20 @@ public sealed class DynamicIslandPlayerView : Grid
 
         var tint = new SolidColorBrush(p.ButtonTintColor);
         _hubWindowBtn.IconForeground = tint;
+        if (_hubLogoImage is not null)
+        {
+            double lum = 0.299 * p.ButtonTintColor.R + 0.587 * p.ButtonTintColor.G + 0.114 * p.ButtonTintColor.B;
+            bool wantLight = lum >= 128;
+            if (_hubLogoIsLight != wantLight)
+            {
+                string? asset = AppArtworkHelper.EnsureAssetFile(wantLight ? "MenuBarIcon.png" : "MenuBarIcon_dark.png");
+                if (!string.IsNullOrEmpty(asset))
+                {
+                    _hubLogoImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(asset));
+                    _hubLogoIsLight = wantLight;
+                }
+            }
+        }
         _settingsBtn.IconForeground = tint;
         _addToPlaylistBtn.IconForeground = tint;
         _prevBtn.IconForeground = tint;
