@@ -173,7 +173,34 @@ public sealed class StreamBridgeResolver
             }
         }
 
-        var ranked = allCandidates.OrderByDescending(c => c.QualityScore).ToList();
+        // Emergency rescue: if ALL InnerTube clients failed (e.g. bot check while signed out),
+        // try JioSaavn automatically even if not toggled on so playback never hits dead silence.
+        if (allCandidates.Count == 0 && !IsJioSaavnEnabled && !string.IsNullOrWhiteSpace(query.Title))
+        {
+            var rSw = Stopwatch.StartNew();
+            try
+            {
+                var s = await JioSaavnProvider.Shared.ResolveAsync(query, ct).ConfigureAwait(false);
+                bool ok = await ProbeStreamAsync(s, ct).ConfigureAwait(false);
+                attempts.Add(new BridgeAttemptLog(StreamProviderKind.JioSaavn, "rescue:" + s.Detail, ok, ok ? "ok" : $"probe {s.ProbeStatus}", (int)rSw.ElapsedMilliseconds, s.ProbeStatus));
+                if (ok)
+                {
+                    BridgeIssueLogger.Shared.Info("SAAVN_RESCUE", $"Rescued vid={query.VideoId} via JioSaavn ({s.QualitySummary})");
+                    allCandidates.Add(s);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                BridgeIssueLogger.Shared.Warn("SAAVN_RESCUE", $"Rescue failed for '{query.Title}': {ex.Message}");
+            }
+        }
+
+        // Prefer MP4/AAC over WebM/Opus on Windows (MediaFoundationReader decodes AAC natively everywhere).
+        var ranked = allCandidates
+            .OrderByDescending(c => c.IsLossless)
+            .ThenByDescending(c => c.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(c => c.QualityScore)
+            .ToList();
         var winner = ranked.FirstOrDefault();
         var fallbacks = ranked.Skip(1).ToList();
 

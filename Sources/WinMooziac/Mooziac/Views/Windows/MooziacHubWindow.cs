@@ -146,7 +146,11 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly FontIcon _miniArtFallback = new() { Glyph = "\uE8D6", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _miniTitleTb = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
     private readonly TextBlock _miniArtistTb = new() { FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-    private readonly Slider _miniSeekSlider = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 18, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly Grid _miniSeekHost = new() { Height = 14, Background = new SolidColorBrush(Colors.Transparent), Margin = new Thickness(0, 2, 0, 2) };
+    private readonly Border _miniSeekTrack = new() { Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _miniSeekFill = new() { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Width = 0 };
+    private readonly Border _miniSeekThumb = new() { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+    private double _miniProgressFraction;
     private readonly Button _miniPrevBtn = new();
     private readonly Button _miniPlayBtn = new();
     private readonly Button _miniNextBtn = new();
@@ -506,16 +510,34 @@ public sealed class MooziacHubWindow : WindowEx
         Grid.SetRow(topRow, 0);
         cardGrid.Children.Add(topRow);
 
-        _miniSeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _miniIsSeeking = true), handledEventsToo: true);
-        _miniSeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
+        // Custom 14px interactive seekbar (avoids WinUI Slider MinHeight=32 clipping/overlap!).
+        _miniSeekHost.Children.Add(_miniSeekTrack);
+        _miniSeekHost.Children.Add(_miniSeekFill);
+        _miniSeekHost.Children.Add(_miniSeekThumb);
+        _miniSeekHost.SizeChanged += (_, _) => RenderMiniSeekVisuals();
+        _miniSeekHost.PointerPressed += (_, e) =>
         {
+            _miniIsSeeking = true;
+            _miniSeekHost.CapturePointer(e.Pointer);
+            UpdateMiniSeekFromPointer(e.GetCurrentPoint(_miniSeekHost).Position.X);
+        };
+        _miniSeekHost.PointerMoved += (_, e) =>
+        {
+            if (!_miniIsSeeking) return;
+            UpdateMiniSeekFromPointer(e.GetCurrentPoint(_miniSeekHost).Position.X);
+        };
+        _miniSeekHost.PointerReleased += (_, e) =>
+        {
+            if (!_miniIsSeeking) return;
             _miniIsSeeking = false;
+            _miniSeekHost.ReleasePointerCapture(e.Pointer);
+            UpdateMiniSeekFromPointer(e.GetCurrentPoint(_miniSeekHost).Position.X);
             if (_miniDurationSec > 0)
-                NowPlayingManager.Shared.Seek(_miniSeekSlider.Value / 100.0 * _miniDurationSec);
-        }), handledEventsToo: true);
-        _miniSeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => _miniIsSeeking = false), handledEventsToo: true);
-        Grid.SetRow(_miniSeekSlider, 1);
-        cardGrid.Children.Add(_miniSeekSlider);
+                NowPlayingManager.Shared.Seek(_miniProgressFraction * _miniDurationSec);
+        };
+        _miniSeekHost.PointerCaptureLost += (_, _) => _miniIsSeeking = false;
+        Grid.SetRow(_miniSeekHost, 1);
+        cardGrid.Children.Add(_miniSeekHost);
 
         var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 14 };
         _miniPrevBtn.Content = new FontIcon { Glyph = "\uE892", FontSize = 10 };
@@ -576,13 +598,29 @@ public sealed class MooziacHubWindow : WindowEx
         UpdateMiniSeekProgress();
     }
 
+    private void UpdateMiniSeekFromPointer(double x)
+    {
+        double w = Math.Max(1.0, _miniSeekHost.ActualWidth);
+        _miniProgressFraction = Math.Clamp(x / w, 0.0, 1.0);
+        RenderMiniSeekVisuals();
+    }
+
+    private void RenderMiniSeekVisuals()
+    {
+        double w = Math.Max(0.0, _miniSeekHost.ActualWidth);
+        double fillW = w * Math.Clamp(_miniProgressFraction, 0.0, 1.0);
+        _miniSeekFill.Width = fillW;
+        double thumbX = Math.Clamp(fillW - 4.0, 0.0, Math.Max(0.0, w - 8.0));
+        _miniSeekThumb.Margin = new Thickness(thumbX, 0, 0, 0);
+    }
+
     private void UpdateMiniSeekProgress()
     {
         if (_miniIsSeeking) return;
         var st = NowPlayingManager.Shared.CurrentState;
         _miniDurationSec = st.Duration;
-        double pct = st.Duration > 0 ? Math.Clamp(st.GetAccurateTime() / st.Duration * 100.0, 0, 100) : 0;
-        _miniSeekSlider.Value = pct;
+        _miniProgressFraction = st.Duration > 0 ? Math.Clamp(st.GetAccurateTime() / st.Duration, 0.0, 1.0) : 0.0;
+        RenderMiniSeekVisuals();
     }
 
     // ─── EMBEDDED YOUTUBE MODE (Same Screen, Exact macOS Sidebar) ──────────────
@@ -878,6 +916,9 @@ public sealed class MooziacHubWindow : WindowEx
         _miniArtistTb.Foreground = new SolidColorBrush(_tokens.TextSecondary);
         _miniPlayBtn.Background = new SolidColorBrush(_tokens.Accent);
         _miniPlayIcon.Foreground = new SolidColorBrush(_tokens.OnAccent);
+        _miniSeekTrack.Background = new SolidColorBrush(_tokens.IsLight ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(48, 255, 255, 255));
+        _miniSeekFill.Background = new SolidColorBrush(_tokens.Accent);
+        _miniSeekThumb.Background = new SolidColorBrush(_tokens.Accent);
         if (_miniPrevBtn.Content is FontIcon pi) pi.Foreground = new SolidColorBrush(_tokens.TextPrimary);
         if (_miniNextBtn.Content is FontIcon ni) ni.Foreground = new SolidColorBrush(_tokens.TextPrimary);
 

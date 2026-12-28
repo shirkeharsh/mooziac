@@ -26,9 +26,14 @@ public sealed class InnerTubeStreamProvider
     public static InnerTubeStreamProvider Shared { get; } = new();
 
     private const string AppleKey = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc";
+    private const string KidsKey = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
     private const string DefaultKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
     private const string WebKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30";
     private const string ConsentCookie = "CONSENT=YES+cb.20210328-17-p0.en+FX+100; SOCS=CAISEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg";
+    private const string KidsUa = "com.google.android.apps.youtube.kids/7.36.1 (Linux; U; Android 11) gzip";
+    private const string ProducerUa = "com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 18_6_2 like Mac OS X;)";
+    private string? _cachedVisitorData;
+    private DateTimeOffset _visitorFetchedAt = DateTimeOffset.MinValue;
 
     public sealed record ClientProfile(
         string Id,
@@ -55,14 +60,22 @@ public sealed class InnerTubeStreamProvider
             "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             false, false,
             new() { ["clientName"] = "ANDROID_VR", ["clientVersion"] = "1.65.10", ["deviceMake"] = "Oculus", ["deviceModel"] = "Quest 3", ["androidSdkVersion"] = 32, ["osName"] = "Android", ["osVersion"] = "12L", ["hl"] = "en", ["gl"] = "US" }),
-        new("IOS_MUSIC", "IOS_MUSIC", "26", "7.08.3", DefaultKey,
-            "com.google.ios.youtubemusic/7.08.3 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)",
-            true, false,
-            new() { ["clientName"] = "IOS_MUSIC", ["clientVersion"] = "7.08.3", ["deviceMake"] = "Apple", ["deviceModel"] = "iPhone16,2", ["osName"] = "iPhone", ["osVersion"] = "18.1.0.22B83", ["hl"] = "en", ["gl"] = "US" }),
-        new("WEB_REMIX", "WEB_REMIX", "67", "1.20250317.01.00", WebKey,
+        new("ANDROID_KIDS", "ANDROID_KIDS", "18", "7.36.1", KidsKey,
+            KidsUa,
+            false, false,
+            new() { ["clientName"] = "ANDROID_KIDS", ["clientVersion"] = "7.36.1", ["osName"] = "Android", ["osVersion"] = "11", ["androidSdkVersion"] = 30, ["userAgent"] = KidsUa, ["hl"] = "en", ["gl"] = "US" }),
+        new("IOS_21_26", "IOS", "5", "21.26.4", AppleKey,
+            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            false, false,
+            new() { ["clientName"] = "IOS", ["clientVersion"] = "21.26.4", ["deviceMake"] = "Apple", ["deviceModel"] = "iPhone16,2", ["osName"] = "iPhone", ["osVersion"] = "18.3.2.22D82", ["hl"] = "en", ["gl"] = "US" }),
+        new("IOS_PRODUCER", "IOS_PRODUCER", "92", "0.10", AppleKey,
+            ProducerUa,
+            false, false,
+            new() { ["clientName"] = "IOS_PRODUCER", ["clientVersion"] = "0.10", ["osName"] = "iPhone", ["osVersion"] = "18.6.2.22G100", ["deviceMake"] = "Apple", ["deviceModel"] = "iPhone16,2", ["userAgent"] = ProducerUa, ["hl"] = "en", ["gl"] = "US" }),
+        new("WEB_REMIX", "WEB_REMIX", "67", "1.20260707.12.00", WebKey,
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
             true, true,
-            new() { ["clientName"] = "WEB_REMIX", ["clientVersion"] = "1.20250317.01.00", ["hl"] = "en", ["gl"] = "US" })
+            new() { ["clientName"] = "WEB_REMIX", ["clientVersion"] = "1.20260707.12.00", ["hl"] = "en", ["gl"] = "US" })
     ];
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
@@ -185,6 +198,36 @@ public sealed class InnerTubeStreamProvider
         return $"SAPISIDHASH {ts}_{hex}";
     }
 
+    private async Task<string?> GetFreshVisitorDataAsync(CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(_cachedVisitorData) && DateTimeOffset.UtcNow - _visitorFetchedAt < TimeSpan.FromMinutes(30))
+            return _cachedVisitorData;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false&key={WebKey}")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    context = new { client = new { clientName = "WEB_REMIX", clientVersion = "1.20260707.12.00", hl = "en", gl = "US" } }
+                }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.TryAddWithoutValidation("Origin", "https://music.youtube.com");
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (doc.RootElement.TryGetProperty("responseContext", out var rc)
+                && rc.TryGetProperty("visitorData", out var vd)
+                && vd.GetString() is { Length: > 0 } visitor)
+            {
+                _cachedVisitorData = visitor;
+                _visitorFetchedAt = DateTimeOffset.UtcNow;
+                return visitor;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     private async Task<ResolvedStream?> FetchWithProfileAsync(
         string videoId,
         ClientProfile profile,
@@ -195,7 +238,9 @@ public sealed class InnerTubeStreamProvider
         string url = $"{origin}/youtubei/v1/player?prettyPrint=false&key={profile.ApiKey}";
 
         var clientContext = new Dictionary<string, object>(profile.ContextClient);
-        string? visitorData = auth?.VisitorData;
+        string? visitorData = !string.IsNullOrWhiteSpace(auth?.VisitorData)
+            ? auth!.VisitorData
+            : await GetFreshVisitorDataAsync(ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(visitorData))
             clientContext["visitorData"] = visitorData;
 
@@ -239,7 +284,9 @@ public sealed class InnerTubeStreamProvider
         if (!string.IsNullOrWhiteSpace(visitorData))
             req.Headers.TryAddWithoutValidation("X-Goog-Visitor-Id", visitorData);
 
-        if (auth is { HasAuth: true })
+        // Only attach web Cookie/SAPISID auth to web clients (`RequiresAuth`) so signing in
+        // never poisons anonymous mobile profiles (matches macOS InnerTubeStreamProvider.swift).
+        if (profile.RequiresAuth && auth is { HasAuth: true })
         {
             req.Headers.TryAddWithoutValidation("Cookie", auth.CookieHeader);
             req.Headers.TryAddWithoutValidation("Authorization", BuildSapiSidHashHeader(auth.SapiSid, origin));
