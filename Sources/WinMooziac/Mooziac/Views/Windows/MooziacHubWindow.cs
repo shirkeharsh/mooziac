@@ -1,9 +1,16 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Web.WebView2.Core;
+using Mooziac.Controls.Custom;
 using Mooziac.Core.Models;
 using Mooziac.Core.Services;
 using Mooziac.Core.Services.Bridge;
@@ -20,24 +27,27 @@ using Mooziac.Services.Integrations;
 using Mooziac.Services.Library;
 using Mooziac.Services.Playback;
 using Mooziac.Services.System;
+using Mooziac.Services.Trimmer;
 using Mooziac.Services.UI;
-using Mooziac.Controls.Custom;
+using Mooziac.Services.Web;
+using Mooziac.Services.YouTube;
 using Mooziac.Views.Components;
 using Mooziac.Views.YouTube;
 using Windows.Graphics;
 using Windows.UI;
 using WinUIEx;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Mooziac.Views.Windows;
 
 /// <summary>
 /// Full macOS-parity standalone Liquid Glass / OLED Black (#000000) Mooziac Hub window
 /// mirroring LiquidGlassDockWindowController.swift:
-/// - Exact GlassPalette tokens (contrast-safe >= 4.2:1)
-/// - 5 Tabs: Home, Playlists, Downloads, Settings (10 colored squircle categories + fuzzy keyword search), Quick Apps
-/// - Live NowPlayingSourceBadge (full source + quality + cache detail pill)
-/// - Async deduped artwork thumbnails via AppArtworkHelper
-/// - Zero YTMusic WebView (WebView2 strictly for one-shot login capture & YouTube Video Mode)
+/// - Hides the floating miniplayer while open and restores it on close / bottom-left card click
+/// - Bottom-left SquareMiniPlayerCard (artwork, title/artist, interactive seekbar, Prev/Play-Pause/Next)
+/// - Embedded YouTube Mode inside the same right pane with exact macOS left-panel sections
+/// - Cached shelves, debounced search, ImageBrush hardware clipping & zero full-page rebuild on play/type
+/// - Speed Dial (exponential recency decay), Recently Played, Suggested, Music Videos & Mood pills
 /// </summary>
 public sealed class MooziacHubWindow : WindowEx
 {
@@ -60,7 +70,8 @@ public sealed class MooziacHubWindow : WindowEx
         Color TextPrimary,
         Color TextSecondary,
         Color TextTertiary,
-        Color Accent);
+        Color Accent,
+        Color OnAccent);
 
     private sealed record SettingEntry(
         SettingsCategory Category,
@@ -70,52 +81,135 @@ public sealed class MooziacHubWindow : WindowEx
         string Keywords,
         Func<FrameworkElement> MakeView);
 
+    private sealed record SpeedDialItem(
+        string VideoId,
+        string Title,
+        string Artist,
+        string ArtworkUrl,
+        string Duration,
+        Action Play);
+
     private static MooziacHubWindow? _instance;
 
-    public static void ShowInstance()
+    public static void ShowInstance(string? openYouTubeUrl = null)
     {
+        // Hide the floating miniplayer while Hub is docked (exact macOS behavior).
+        (Application.Current as App)?.TrayIconManager?.HideFlyout();
+
         if (_instance is not null)
         {
             _instance.Activate();
+            if (!string.IsNullOrEmpty(openYouTubeUrl))
+                _instance.EnterYouTubeMode(openYouTubeUrl);
             return;
         }
         _instance = new MooziacHubWindow();
-        _instance.Closed += (_, _) => _instance = null;
+        _instance.Closed += (_, _) =>
+        {
+            _instance = null;
+            (Application.Current as App)?.TrayIconManager?.ShowFlyout(useCursorAnchor: false);
+        };
         _instance.Activate();
+        if (!string.IsNullOrEmpty(openYouTubeUrl))
+            _instance.EnterYouTubeMode(openYouTubeUrl);
     }
 
+    // Shell layout
     private readonly Grid _root = new();
     private readonly Border _sidebar = new();
     private readonly Border _mainPane = new();
     private readonly TextBlock _headerTitle = new() { FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold };
     private readonly TextBlock _headerSubtitle = new() { FontSize = 11.5 };
     private readonly TextBox _searchBox = new() { Width = 280, VerticalAlignment = VerticalAlignment.Center };
-    private readonly ScrollViewer _mainScroll = new();
-    private readonly StackPanel _mainContent = new() { Spacing = 12, Padding = new Thickness(24, 10, 24, 24) };
+    private readonly ScrollViewer _mainScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly StackPanel _mainContent = new() { Spacing = 14, Padding = new Thickness(24, 10, 24, 24) };
+    private readonly StackPanel _musicNavStack = new() { Spacing = 3 };
+    private readonly StackPanel _youtubeNavStack = new() { Spacing = 2, Visibility = Visibility.Collapsed };
     private readonly Dictionary<HubTab, Button> _navButtons = [];
     private readonly TextBlock _loginStatusTb = new();
     private readonly Button _loginBtn = new();
-    private readonly TextBlock _nowPlayingTitle = new() { FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _nowPlayingArtist = new() { FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+
+    // Embedded YouTube host (same screen, lazy single WebView2)
+    private readonly Border _ytHost = new() { CornerRadius = new CornerRadius(14), Visibility = Visibility.Collapsed, Margin = new Thickness(16, 4, 16, 16) };
+    private readonly Grid _ytGrid = new();
+    private readonly WebView2 _ytWebView = new();
+    private readonly Grid _ytCinemaDim = new() { Background = new SolidColorBrush(Color.FromArgb(145, 0, 0, 0)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    private bool _ytInitialized;
+    private bool _isYouTubeMode;
+    private bool _ytDimOn;
+    private string _ytHeaderTitle = "YouTube";
+    private string _ytHeaderSubtitle = "Watch, Shorts, Playlists & Subscriptions";
+
+    // Bottom-left SquareMiniPlayerCard (exact macOS layout)
+    private readonly Border _miniCard = new() { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(10) };
+    private readonly Border _miniArtBox = new() { Width = 44, Height = 44, CornerRadius = new CornerRadius(9) };
+    private readonly FontIcon _miniArtFallback = new() { Glyph = "\uE8D6", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _miniTitleTb = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly TextBlock _miniArtistTb = new() { FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly Slider _miniSeekSlider = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 18, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly Button _miniPrevBtn = new();
+    private readonly Button _miniPlayBtn = new();
+    private readonly Button _miniNextBtn = new();
+    private readonly FontIcon _miniPlayIcon = new() { Glyph = "\uE768", FontSize = 10 };
+    private string _miniLastArtworkUrl = "";
+    private double _miniDurationSec;
+    private bool _miniIsSeeking;
+    private readonly DispatcherQueueTimer _miniProgressTimer;
+
+    // Performance caches & debounce
+    private readonly DispatcherQueueTimer _searchDebounceTimer;
+    private readonly Dictionary<string, List<YtmTrackRef>> _trackCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ImageSource> _hubArtCache = new(StringComparer.Ordinal);
+    private List<YtmTrackRef> _suggestedTracks = [];
+    private List<YtmTrackRef> _musicVideos = [];
+    private bool _discoverLoaded;
+    private bool _discoverLoading;
+    private int _activeMoodIndex;
+    private string _searchQuery = "";
+    private int _searchGen;
+    private bool _suppressSearchChange;
+    private bool _isUndocking;
 
     private HubTab _activeTab = HubTab.Home;
     private SettingsCategory? _selectedCategory;
-    private string _searchQuery = "";
-    private string _lastHomeQuery = "Trending songs";
-    private int _searchGen;
+    private bool _showingHistory;
+    private bool _showingEqualizer;
     private GlassTokens _tokens;
+
+    private static readonly (string Label, string? Query)[] DiscoverMoods =
+    [
+        ("All", null),
+        ("Trending", "trending hits songs"),
+        ("Chill", "chill vibes music"),
+        ("Lo-Fi", "lofi beats study"),
+        ("Workout", "workout gym music"),
+        ("Focus", "deep focus instrumental"),
+        ("Podcasts", "popular podcast episodes"),
+        ("Bollywood", "bollywood hits latest"),
+    ];
 
     private MooziacHubWindow()
     {
         Title = "Mooziac Hub";
         IsResizable = true;
         IsMaximizable = true;
-        MinWidth = 780;
-        MinHeight = 560;
-        AppWindow.Resize(new SizeInt32(1100, 720));
+        MinWidth = 820;
+        MinHeight = 580;
+        AppWindow.Resize(new SizeInt32(1140, 740));
         this.CenterOnScreen();
 
         _tokens = ComputeTokens(ArtworkThemeManager.Shared.GetCurrentPalette());
+
+        _searchDebounceTimer = DispatcherQueue.CreateTimer();
+        _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(260);
+        _searchDebounceTimer.IsRepeating = false;
+        _searchDebounceTimer.Tick += (_, _) => OnSearchDebounced();
+
+        _miniProgressTimer = DispatcherQueue.CreateTimer();
+        _miniProgressTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _miniProgressTimer.IsRepeating = true;
+        _miniProgressTimer.Tick += (_, _) => UpdateMiniSeekProgress();
+
         BuildShell();
         ApplyTheme();
 
@@ -123,15 +217,19 @@ public sealed class MooziacHubWindow : WindowEx
         {
             _tokens = ComputeTokens(ArtworkThemeManager.Shared.GetCurrentPalette());
             ApplyTheme();
-            RenderActiveView();
+            if (_isYouTubeMode) ApplyEmbeddedYouTubeOledCss();
         });
-        NowPlayingManager.Shared.StateChanged += st => DispatcherQueue?.TryEnqueue(() =>
+        NowPlayingManager.Shared.StateChanged += st => DispatcherQueue?.TryEnqueue(() => UpdateMiniPlayer(st));
+        Closed += (_, _) =>
         {
-            _nowPlayingTitle.Text = string.IsNullOrWhiteSpace(st.Title) ? "Not Playing" : st.Title;
-            _nowPlayingArtist.Text = st.Artist ?? "";
-        });
+            _miniProgressTimer.Stop();
+            _searchDebounceTimer.Stop();
+        };
 
-        RenderActiveView();
+        UpdateMiniPlayer(NowPlayingManager.Shared.CurrentState);
+        _miniProgressTimer.Start();
+        RenderActiveView(animate: false);
+        EnsureDiscoverLoaded(force: false);
     }
 
     private static GlassTokens ComputeTokens(ResolvedThemePalette p)
@@ -139,8 +237,7 @@ public sealed class MooziacHubWindow : WindowEx
         if (p.Design == PlayerDesign.DarkMode)
         {
             return new GlassTokens(
-                IsLight: false,
-                IsOled: true,
+                IsLight: false, IsOled: true,
                 CanvasBg: Color.FromArgb(255, 0, 0, 0),
                 SidebarBg: Color.FromArgb(255, 9, 9, 12),
                 CardBg: Color.FromArgb(255, 16, 16, 20),
@@ -150,13 +247,13 @@ public sealed class MooziacHubWindow : WindowEx
                 TextPrimary: Colors.White,
                 TextSecondary: Color.FromArgb(184, 255, 255, 255),
                 TextTertiary: Color.FromArgb(128, 255, 255, 255),
-                Accent: Colors.White);
+                Accent: Colors.White,
+                OnAccent: Color.FromArgb(255, 14, 14, 16));
         }
         if (p.IsLightSurface)
         {
             return new GlassTokens(
-                IsLight: true,
-                IsOled: false,
+                IsLight: true, IsOled: false,
                 CanvasBg: Color.FromArgb(255, 231, 236, 233),
                 SidebarBg: Color.FromArgb(245, 239, 242, 240),
                 CardBg: Color.FromArgb(255, 247, 249, 248),
@@ -166,11 +263,11 @@ public sealed class MooziacHubWindow : WindowEx
                 TextPrimary: Color.FromArgb(255, 10, 10, 10),
                 TextSecondary: Color.FromArgb(255, 57, 62, 64),
                 TextTertiary: Color.FromArgb(255, 80, 86, 89),
-                Accent: Color.FromArgb(255, 10, 10, 10));
+                Accent: Color.FromArgb(255, 10, 10, 10),
+                OnAccent: Colors.White);
         }
         return new GlassTokens(
-            IsLight: false,
-            IsOled: false,
+            IsLight: false, IsOled: false,
             CanvasBg: Color.FromArgb(255, p.BackgroundColor.R, p.BackgroundColor.G, p.BackgroundColor.B),
             SidebarBg: Color.FromArgb(240, 16, 17, 24),
             CardBg: Color.FromArgb(22, 255, 255, 255),
@@ -180,7 +277,8 @@ public sealed class MooziacHubWindow : WindowEx
             TextPrimary: Colors.White,
             TextSecondary: Color.FromArgb(196, 255, 255, 255),
             TextTertiary: Color.FromArgb(136, 255, 255, 255),
-            Accent: p.AccentColor);
+            Accent: p.AccentColor,
+            OnAccent: Color.FromArgb(255, 14, 14, 16));
     }
 
     private void BuildShell()
@@ -188,40 +286,41 @@ public sealed class MooziacHubWindow : WindowEx
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(258) });
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Sidebar (matching macOS 258px width)
-        var sideGrid = new Grid { Padding = new Thickness(16, 18, 16, 16), RowSpacing = 12 };
+        // Sidebar (exact macOS 258px)
+        var sideGrid = new Grid { Padding = new Thickness(14, 16, 14, 12), RowSpacing = 10 };
         sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // brand
         sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // account
         sideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // nav
-        sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // live source card
+        sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // source pill
+        sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // bottom-left miniplayer
 
-        var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(4, 0, 0, 4) };
-        var brandLogoPath = AppArtworkHelper.EnsureAssetFile("MenuBarIcon.png") ?? AppArtworkHelper.EnsureAssetFile("MOOZIAC_transparent.png");
+        var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(6, 0, 0, 2) };
+        var brandLogoPath = AppArtworkHelper.EnsureAssetFile("MenuBarIcon.png");
         if (!string.IsNullOrEmpty(brandLogoPath))
         {
             brandRow.Children.Add(new Image
             {
-                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(brandLogoPath)),
-                Width = 18,
-                Height = 18,
+                Source = new BitmapImage(new Uri(brandLogoPath)),
+                Width = 16,
+                Height = 16,
                 Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
-        brandRow.Children.Add(new TextBlock { Text = "Mooziac", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = -20, VerticalAlignment = VerticalAlignment.Center });
+        brandRow.Children.Add(new TextBlock { Text = "Mooziac", FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = -20, VerticalAlignment = VerticalAlignment.Center });
+        brandRow.Tapped += (_, _) => { if (_isYouTubeMode) ExitYouTubeMode(); _activeMoodIndex = 0; SwitchTab(HubTab.Home); };
         Grid.SetRow(brandRow, 0);
         sideGrid.Children.Add(brandRow);
 
         // Login-only WebView2 account card
-        var accountCard = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10) };
-        var accStack = new StackPanel { Spacing = 5 };
-        accStack.Children.Add(new TextBlock { Text = "YouTube Music Account", FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        _loginStatusTb.FontSize = 10;
+        var accountCard = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(10, 8, 10, 8), Tag = "card" };
+        var accStack = new StackPanel { Spacing = 4 };
+        accStack.Children.Add(new TextBlock { Text = "YouTube Music Account", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        _loginStatusTb.FontSize = 9.5;
         _loginStatusTb.TextWrapping = TextWrapping.Wrap;
         RefreshLoginStatus();
-        _loginBtn.Content = WebViewTokenBridge.Shared.HasValidAuth ? "Re-authenticate" : "Sign In (Once)";
         _loginBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _loginBtn.Padding = new Thickness(8, 4, 8, 4);
+        _loginBtn.Padding = new Thickness(8, 3, 8, 3);
         _loginBtn.FontSize = 11;
         _loginBtn.Click += async (_, _) =>
         {
@@ -236,54 +335,41 @@ public sealed class MooziacHubWindow : WindowEx
         accStack.Children.Add(_loginStatusTb);
         accStack.Children.Add(_loginBtn);
         accountCard.Child = accStack;
-        accountCard.Tag = "card";
         Grid.SetRow(accountCard, 1);
         sideGrid.Children.Add(accountCard);
 
-        // 5 Exact macOS Tabs
-        var navStack = new StackPanel { Spacing = 3 };
-        AddNavButton(navStack, HubTab.Home, "Home", "\uE80F");
-        AddNavButton(navStack, HubTab.Playlists, "Playlists", "\uE8FD");
-        AddNavButton(navStack, HubTab.Downloads, "Downloads", "\uE896");
-        AddNavButton(navStack, HubTab.Settings, "Settings", "\uE713");
-        AddNavButton(navStack, HubTab.QuickApps, "Quick Apps", "\uF0E2");
+        // Navigation container (holds Music Nav OR YouTube Nav inside ScrollViewer for smaller screens)
+        var navHost = new StackPanel();
+        BuildMusicNavStack();
+        BuildYouTubeNavStack();
+        navHost.Children.Add(_musicNavStack);
+        navHost.Children.Add(_youtubeNavStack);
+        var navScroll = new ScrollViewer { Content = navHost, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        Grid.SetRow(navScroll, 2);
+        sideGrid.Children.Add(navScroll);
 
-        // Exact macOS Sidebar Quick Actions (History, YouTube, Equalizer, Support, Quit Mooziac)
-        AddSidebarAction(navStack, "History", "\uE81C", null, ShowHistoryView);
-        AddSidebarAction(navStack, "YouTube", "\uE714", null, () => YouTubeMainWindow.Shared.ShowAndInitialize());
-        AddSidebarAction(navStack, "Equalizer", "\uE9E9", null, ShowEqualizerView);
-        AddSidebarAction(navStack, "Support", "\uE897", null, () => OpenUrl("https://mooziac.pages.dev/support"));
-        AddSidebarAction(navStack, "Quit Mooziac", "\uE7E8", Color.FromArgb(255, 255, 92, 97), () => Application.Current.Exit());
+        // Subtle live stream source pill inside Hub ONLY (hidden from floating miniplayer!)
+        var sourceRow = new Grid { Margin = new Thickness(2, 0, 2, -2) };
+        sourceRow.Children.Add(new NowPlayingSourceBadge(showDetail: true));
+        Grid.SetRow(sourceRow, 3);
+        sideGrid.Children.Add(sourceRow);
 
-        Grid.SetRow(navStack, 2);
-        sideGrid.Children.Add(navStack);
-
-        // Live Source & Quality Badge Card at bottom of sidebar
-        var liveCard = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10) };
-        var liveStack = new StackPanel { Spacing = 5 };
-        liveStack.Children.Add(new TextBlock { Text = "ACTIVE STREAM SOURCE", FontSize = 9, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = 60, Opacity = 0.65 });
-        liveStack.Children.Add(new NowPlayingSourceBadge(showDetail: true));
-        var stInit = NowPlayingManager.Shared.CurrentState;
-        _nowPlayingTitle.Text = string.IsNullOrWhiteSpace(stInit.Title) ? "Not Playing" : stInit.Title;
-        _nowPlayingArtist.Text = stInit.Artist ?? "";
-        liveStack.Children.Add(_nowPlayingTitle);
-        liveStack.Children.Add(_nowPlayingArtist);
-        liveCard.Child = liveStack;
-        liveCard.Tag = "card";
-        Grid.SetRow(liveCard, 3);
-        sideGrid.Children.Add(liveCard);
+        // Bottom-left SquareMiniPlayerCard (exact macOS dock card)
+        BuildMiniPlayerCard();
+        Grid.SetRow(_miniCard, 4);
+        sideGrid.Children.Add(_miniCard);
 
         _sidebar.BorderThickness = new Thickness(0, 0, 1, 0);
         _sidebar.Child = sideGrid;
         Grid.SetColumn(_sidebar, 0);
         _root.Children.Add(_sidebar);
 
-        // Main Pane (Header + Search + Scrollable Content)
+        // Right Main Pane (Header + Search + Music Scroll OR Embedded YouTube Host)
         var mainGrid = new Grid();
         mainGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var headerBar = new Grid { Padding = new Thickness(24, 18, 24, 10), ColumnSpacing = 12 };
+        var headerBar = new Grid { Padding = new Thickness(24, 16, 24, 10), ColumnSpacing = 12 };
         headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -296,25 +382,39 @@ public sealed class MooziacHubWindow : WindowEx
 
         _searchBox.TextChanged += (_, _) =>
         {
+            if (_suppressSearchChange) return;
             _searchQuery = _searchBox.Text ?? "";
-            if (_activeTab == HubTab.Settings || _activeTab == HubTab.Downloads || _activeTab == HubTab.Playlists)
-                RenderActiveView();
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Start();
         };
         _searchBox.KeyDown += (_, e) =>
         {
-            if (e.Key == global::Windows.System.VirtualKey.Enter && _activeTab == HubTab.Home && !string.IsNullOrWhiteSpace(_searchBox.Text))
+            if (e.Key == global::Windows.System.VirtualKey.Enter)
             {
-                _lastHomeQuery = _searchBox.Text.Trim();
-                RenderActiveView();
+                _searchDebounceTimer.Stop();
+                if (_isYouTubeMode)
+                {
+                    string q = (_searchBox.Text ?? "").Trim();
+                    if (!string.IsNullOrEmpty(q))
+                        NavigateEmbeddedYouTube($"https://www.youtube.com/results?search_query={Uri.EscapeDataString(q)}");
+                }
+                else
+                {
+                    OnSearchDebounced();
+                }
             }
         };
         Grid.SetColumn(_searchBox, 1);
         headerBar.Children.Add(_searchBox);
 
         var pillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        pillRow.Children.Add(MakeHeaderIconBtn("\uE72C", "Refresh", () => RenderActiveView()));
+        pillRow.Children.Add(MakeHeaderIconBtn("\uE72C", "Refresh", () =>
+        {
+            if (_isYouTubeMode) _ytWebView.CoreWebView2?.Reload();
+            else if (_activeTab == HubTab.Home && !_showingHistory && !_showingEqualizer) EnsureDiscoverLoaded(force: true);
+            else RenderActiveView(animate: false);
+        }));
         pillRow.Children.Add(MakeHeaderIconBtn("\uE8F2", "Join Discord", () => OpenUrl("https://discord.gg/mooziac")));
-        pillRow.Children.Add(MakeHeaderIconBtn("\uE943", "GitHub", () => OpenUrl("https://github.com/shirkeharsh/mooziac")));
         pillRow.Children.Add(MakeHeaderIconBtn("\uE713", "Settings", () => SwitchTab(HubTab.Settings)));
         Grid.SetColumn(pillRow, 2);
         headerBar.Children.Add(pillRow);
@@ -326,6 +426,12 @@ public sealed class MooziacHubWindow : WindowEx
         Grid.SetRow(_mainScroll, 1);
         mainGrid.Children.Add(_mainScroll);
 
+        _ytGrid.Children.Add(_ytWebView);
+        _ytGrid.Children.Add(_ytCinemaDim);
+        _ytHost.Child = _ytGrid;
+        Grid.SetRow(_ytHost, 1);
+        mainGrid.Children.Add(_ytHost);
+
         _mainPane.Child = mainGrid;
         Grid.SetColumn(_mainPane, 1);
         _root.Children.Add(_mainPane);
@@ -333,6 +439,295 @@ public sealed class MooziacHubWindow : WindowEx
         Content = _root;
     }
 
+    private void BuildMusicNavStack()
+    {
+        AddNavButton(_musicNavStack, HubTab.Home, "Home", "\uE80F");
+        AddNavButton(_musicNavStack, HubTab.Playlists, "Playlists", "\uE8FD");
+        AddNavButton(_musicNavStack, HubTab.Downloads, "Downloads", "\uE896");
+        AddNavButton(_musicNavStack, HubTab.Settings, "Settings", "\uE713");
+        AddNavButton(_musicNavStack, HubTab.QuickApps, "Quick Apps", "\uF0E2");
+
+        AddSidebarAction(_musicNavStack, "History", "\uE81C", null, ShowHistoryView);
+        AddSidebarAction(_musicNavStack, "YouTube", "\uE714", null, () => EnterYouTubeMode());
+        AddSidebarAction(_musicNavStack, "Equalizer", "\uE9E9", null, ShowEqualizerView);
+        AddSidebarAction(_musicNavStack, "Support", "\uE897", null, () => OpenUrl("https://mooziac.pages.dev/support"));
+        AddSidebarAction(_musicNavStack, "Quit Mooziac", "\uE7E8", Color.FromArgb(255, 255, 92, 97), () => Application.Current.Exit());
+    }
+
+    private void BuildYouTubeNavStack()
+    {
+        AddSidebarAction(_youtubeNavStack, "Back to Music", "\uE72B", Color.FromArgb(255, 110, 185, 255), ExitYouTubeMode);
+
+        AddSidebarSectionLabel(_youtubeNavStack, "BROWSE");
+        AddSidebarAction(_youtubeNavStack, "Home", "\uE80F", null, () => NavigateEmbeddedYouTube("https://www.youtube.com", "YouTube", "Watch, Shorts, Playlists & Subscriptions"));
+        AddSidebarAction(_youtubeNavStack, "Shorts", "\uE714", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/shorts", "YouTube · Shorts", "Embedded YouTube Mode"));
+        AddSidebarAction(_youtubeNavStack, "Subscriptions", "\uE716", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/subscriptions", "YouTube · Subscriptions", "Embedded YouTube Mode"));
+        AddSidebarAction(_youtubeNavStack, "You", "\uE77B", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/you", "YouTube · You", "Embedded YouTube Mode"));
+
+        AddSidebarSectionLabel(_youtubeNavStack, "YOUR COLLECTION");
+        AddSidebarAction(_youtubeNavStack, "Library", "\uE8F1", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/library", "YouTube · Library", "Embedded YouTube Mode"));
+        AddSidebarAction(_youtubeNavStack, "Playlists", "\uE8FD", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/playlists", "YouTube · Playlists", "Embedded YouTube Mode"));
+        AddSidebarAction(_youtubeNavStack, "History", "\uE81C", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/history", "YouTube · History", "Embedded YouTube Mode"));
+        AddSidebarAction(_youtubeNavStack, "Downloads", "\uE896", null, () => NavigateEmbeddedYouTube("https://www.youtube.com/feed/downloads", "YouTube · Downloads", "Embedded YouTube Mode"));
+
+        AddSidebarSectionLabel(_youtubeNavStack, "TOOLS");
+        AddSidebarAction(_youtubeNavStack, "Best Part (Heatmap)", "\uE734", null, () => _ = JumpEmbeddedBestPartAsync());
+        AddSidebarAction(_youtubeNavStack, "Quality (4K / 1080p)", "\uE713", null, () => CycleEmbeddedQuality());
+        AddSidebarAction(_youtubeNavStack, "Ad Shield Toggle", "\uE72E", null, () => ToggleEmbeddedAdShield());
+        AddSidebarAction(_youtubeNavStack, "Picture in Picture", "\uE8A7", null, () => PopOutEmbeddedYouTube());
+        AddSidebarAction(_youtubeNavStack, "Theater / Dim", "\uE740", null, () => { _ytDimOn = !_ytDimOn; _ytCinemaDim.Visibility = _ytDimOn ? Visibility.Visible : Visibility.Collapsed; });
+        AddSidebarAction(_youtubeNavStack, "Mute / Unmute", "\uE767", null, () => _ = VideoPlayerCoordinator.Shared.ToggleMuteAsync());
+    }
+
+    private void BuildMiniPlayerCard()
+    {
+        var cardGrid = new Grid { RowSpacing = 4 };
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // art + text
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // seekbar
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // controls
+
+        var topRow = new Grid { ColumnSpacing = 10 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _miniArtBox.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+        _miniArtBox.Child = _miniArtFallback;
+        Grid.SetColumn(_miniArtBox, 0);
+
+        var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        textCol.Children.Add(_miniTitleTb);
+        textCol.Children.Add(_miniArtistTb);
+        Grid.SetColumn(textCol, 1);
+
+        topRow.Children.Add(_miniArtBox);
+        topRow.Children.Add(textCol);
+        topRow.Tapped += (_, _) => UndockAndRestoreMiniPlayer();
+        ToolTipService.SetToolTip(topRow, "Click to return to miniplayer");
+        Grid.SetRow(topRow, 0);
+        cardGrid.Children.Add(topRow);
+
+        _miniSeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _miniIsSeeking = true), handledEventsToo: true);
+        _miniSeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
+        {
+            _miniIsSeeking = false;
+            if (_miniDurationSec > 0)
+                NowPlayingManager.Shared.Seek(_miniSeekSlider.Value / 100.0 * _miniDurationSec);
+        }), handledEventsToo: true);
+        _miniSeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) => _miniIsSeeking = false), handledEventsToo: true);
+        Grid.SetRow(_miniSeekSlider, 1);
+        cardGrid.Children.Add(_miniSeekSlider);
+
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 14 };
+        _miniPrevBtn.Content = new FontIcon { Glyph = "\uE892", FontSize = 10 };
+        _miniPrevBtn.Width = 24; _miniPrevBtn.Height = 24; _miniPrevBtn.Padding = new Thickness(0);
+        _miniPrevBtn.CornerRadius = new CornerRadius(12); _miniPrevBtn.BorderThickness = new Thickness(0);
+        _miniPrevBtn.Background = new SolidColorBrush(Colors.Transparent);
+        _miniPrevBtn.Click += (_, _) => NowPlayingManager.Shared.PreviousTrack();
+
+        _miniPlayBtn.Content = _miniPlayIcon;
+        _miniPlayBtn.Width = 28; _miniPlayBtn.Height = 28; _miniPlayBtn.Padding = new Thickness(0);
+        _miniPlayBtn.CornerRadius = new CornerRadius(14); _miniPlayBtn.BorderThickness = new Thickness(0);
+        _miniPlayBtn.Click += (_, _) => NowPlayingManager.Shared.TogglePlayPause();
+
+        _miniNextBtn.Content = new FontIcon { Glyph = "\uE893", FontSize = 10 };
+        _miniNextBtn.Width = 24; _miniNextBtn.Height = 24; _miniNextBtn.Padding = new Thickness(0);
+        _miniNextBtn.CornerRadius = new CornerRadius(12); _miniNextBtn.BorderThickness = new Thickness(0);
+        _miniNextBtn.Background = new SolidColorBrush(Colors.Transparent);
+        _miniNextBtn.Click += (_, _) => NowPlayingManager.Shared.NextTrack();
+
+        controls.Children.Add(_miniPrevBtn);
+        controls.Children.Add(_miniPlayBtn);
+        controls.Children.Add(_miniNextBtn);
+        Grid.SetRow(controls, 2);
+        cardGrid.Children.Add(controls);
+
+        _miniCard.Child = cardGrid;
+    }
+
+    private void UndockAndRestoreMiniPlayer()
+    {
+        if (_isUndocking) return;
+        _isUndocking = true;
+        try { Close(); }
+        catch { _isUndocking = false; }
+    }
+
+    private void UpdateMiniPlayer(PlaybackState st)
+    {
+        _miniTitleTb.Text = string.IsNullOrWhiteSpace(st.Title) ? "Nothing Playing" : st.Title;
+        _miniArtistTb.Text = string.IsNullOrWhiteSpace(st.Artist) ? "Play something you love" : st.Artist;
+        _miniPlayIcon.Glyph = st.IsPlaying ? "\uE769" : "\uE768";
+        _miniDurationSec = st.Duration;
+
+        string art = st.ArtworkUrl ?? "";
+        if (art != _miniLastArtworkUrl)
+        {
+            _miniLastArtworkUrl = art;
+            if (string.IsNullOrWhiteSpace(art))
+            {
+                _miniArtBox.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+                _miniArtBox.Child = _miniArtFallback;
+            }
+            else
+            {
+                _ = ApplyArtworkBrushAsync(_miniArtBox, art, fallbackVideoId: st.VideoId, hideChild: _miniArtFallback);
+            }
+        }
+        UpdateMiniSeekProgress();
+    }
+
+    private void UpdateMiniSeekProgress()
+    {
+        if (_miniIsSeeking) return;
+        var st = NowPlayingManager.Shared.CurrentState;
+        _miniDurationSec = st.Duration;
+        double pct = st.Duration > 0 ? Math.Clamp(st.GetAccurateTime() / st.Duration * 100.0, 0, 100) : 0;
+        _miniSeekSlider.Value = pct;
+    }
+
+    // ─── EMBEDDED YOUTUBE MODE (Same Screen, Exact macOS Sidebar) ──────────────
+    private async void EnterYouTubeMode(string? url = null)
+    {
+        // Pause playing music so audio never clashes (exact macOS enterYouTubeMode).
+        NowPlayingManager.Shared.Pause();
+
+        _isYouTubeMode = true;
+        _musicNavStack.Visibility = Visibility.Collapsed;
+        _youtubeNavStack.Visibility = Visibility.Visible;
+        _mainScroll.Visibility = Visibility.Collapsed;
+        _ytHost.Visibility = Visibility.Visible;
+
+        _suppressSearchChange = true;
+        try
+        {
+            _searchBox.Text = "";
+            _searchQuery = "";
+            _searchBox.PlaceholderText = "Search YouTube (Enter)...";
+        }
+        finally { _suppressSearchChange = false; }
+
+        _headerTitle.Text = _ytHeaderTitle;
+        _headerSubtitle.Text = _ytHeaderSubtitle;
+
+        if (!_ytInitialized)
+        {
+            _ytInitialized = true;
+            await InitializeEmbeddedYouTubeAsync(url ?? "https://www.youtube.com");
+        }
+        else if (!string.IsNullOrEmpty(url))
+        {
+            _ytWebView.CoreWebView2?.Navigate(url);
+        }
+    }
+
+    private void ExitYouTubeMode()
+    {
+        if (!_isYouTubeMode) return;
+        _isYouTubeMode = false;
+        _ytHost.Visibility = Visibility.Collapsed;
+        _mainScroll.Visibility = Visibility.Visible;
+        _youtubeNavStack.Visibility = Visibility.Collapsed;
+        _musicNavStack.Visibility = Visibility.Visible;
+        UpdateSearchPlaceholder();
+        UpdateHeaderForCurrentMusicView();
+    }
+
+    private void NavigateEmbeddedYouTube(string url, string? title = null, string? subtitle = null)
+    {
+        if (title is not null) _ytHeaderTitle = title;
+        if (subtitle is not null) _ytHeaderSubtitle = subtitle;
+        _headerTitle.Text = _ytHeaderTitle;
+        _headerSubtitle.Text = _ytHeaderSubtitle;
+        if (_ytInitialized) _ytWebView.CoreWebView2?.Navigate(url);
+        else EnterYouTubeMode(url);
+    }
+
+    private async Task InitializeEmbeddedYouTubeAsync(string url)
+    {
+        if (!WebViewEnvironmentProvider.IsRuntimeAvailable(out _)) return;
+        var env = await WebViewEnvironmentProvider.GetSharedEnvironmentAsync();
+        await _ytWebView.EnsureCoreWebView2Async(env);
+
+        var core = _ytWebView.CoreWebView2;
+        core.Settings.AreDefaultScriptDialogsEnabled = false;
+        core.NavigationCompleted += (_, _) => DispatcherQueue?.TryEnqueue(ApplyEmbeddedYouTubeOledCss);
+        VideoPlayerCoordinator.Shared.EvaluateJsAsync = async js => await core.ExecuteScriptAsync(js);
+
+        await WebExtensionManager.Shared.EnsureAndAttachAsync(core);
+        var ytCfg = SettingsService.Shared.Read(d => d.YouTube);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YtmInjectedScripts.BeforeUnloadShieldScript);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildMiniEmbedCssScript());
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildBridgeShimAndObserver(ytCfg.HideShorts));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildAdBlockerAndWhitelistScript(ytCfg.AdBlockEnabled, ytCfg.WhitelistedChannels));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildSponsorBlockScript(ytCfg.SponsorBlockEnabled));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildReturnYouTubeDislikeScript(ytCfg.RydEnabled));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildQualityControlScript(ytCfg.PreferredQuality));
+
+        core.WebMessageReceived += (_, args) =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(args.WebMessageAsJson);
+                if (doc.RootElement.TryGetProperty("payload", out var payload))
+                    VideoPlayerCoordinator.Shared.HandleBridgeMessage(payload);
+            }
+            catch { }
+        };
+        core.Navigate(url);
+    }
+
+    private void ApplyEmbeddedYouTubeOledCss()
+    {
+        if (_ytWebView.CoreWebView2 is not { } core) return;
+        bool isOled = _tokens.IsOled;
+        string css = isOled
+            ? "html,body,ytd-app,ytd-masthead,#content,#page-manager,#guide-content,ytd-watch-flexy,ytd-playlist-panel-renderer,#items.ytd-playlist-panel-renderer{background:#000000!important;background-color:#000000!important;}"
+            : "";
+        string js = isOled
+            ? $"(function(){{let s=document.getElementById('mooziac-oled-css');if(!s){{s=document.createElement('style');s.id='mooziac-oled-css';document.head.appendChild(s);}}s.textContent={JsonSerializer.Serialize(css)};}})();"
+            : "document.getElementById('mooziac-oled-css')?.remove();";
+        _ = core.ExecuteScriptAsync(js);
+    }
+
+    private async Task JumpEmbeddedBestPartAsync()
+    {
+        string vid = VideoPlayerCoordinator.Shared.CurrentState.VideoId;
+        if (string.IsNullOrEmpty(vid)) return;
+        var markers = await SmartTrimmerCoordinator.Shared.FetchYouTubeHeatmapAsync(vid);
+        if (markers.Count > 0 && _ytWebView.CoreWebView2 is { } core)
+        {
+            var peak = markers.OrderByDescending(m => m.Intensity).First();
+            await core.ExecuteScriptAsync($"var v=document.querySelector('video'); if(v) v.currentTime={peak.Time.ToString(CultureInfo.InvariantCulture)};");
+            FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay("★ Jumped to Best Part");
+        }
+    }
+
+    private void CycleEmbeddedQuality()
+    {
+        var order = new[] { VideoQuality.Uhd2160, VideoQuality.Qhd1440, VideoQuality.Fhd1080, VideoQuality.Hd720, VideoQuality.Auto };
+        string cur = SettingsService.Shared.Read(d => d.YouTube.PreferredQuality);
+        int idx = Array.FindIndex(order, q => q.ToStorageString().Equals(cur, StringComparison.OrdinalIgnoreCase));
+        var next = order[(idx + 1) % order.Length];
+        SettingsService.Shared.Update(d => d.YouTube.PreferredQuality = next.ToStorageString());
+        _ = VideoPlayerCoordinator.Shared.SetQualityAsync(next);
+        FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"YouTube Quality: {next.GetDisplayName()}");
+    }
+
+    private void ToggleEmbeddedAdShield()
+    {
+        bool next = !SettingsService.Shared.Read(d => d.YouTube.AdBlockEnabled);
+        SettingsService.Shared.Update(d => d.YouTube.AdBlockEnabled = next);
+        FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay(next ? "Ad Shield: ON (reload to apply)" : "Ad Shield: OFF");
+    }
+
+    private void PopOutEmbeddedYouTube()
+    {
+        string curUrl = _ytWebView.CoreWebView2?.Source ?? "https://www.youtube.com";
+        ExitYouTubeMode();
+        YouTubeMainWindow.Shared.ShowAndInitialize(curUrl);
+    }
+
+    // ─── Sidebar Helpers ───────────────────────────────────────────────────────
     private void AddNavButton(StackPanel parent, HubTab tab, string label, string glyph)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
@@ -344,7 +739,7 @@ public sealed class MooziacHubWindow : WindowEx
             Content = row,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(12, 9, 12, 9),
+            Padding = new Thickness(12, 8, 12, 8),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(0)
         };
@@ -357,8 +752,8 @@ public sealed class MooziacHubWindow : WindowEx
     {
         var fg = new SolidColorBrush(tint ?? _tokens.TextSecondary);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 13, Foreground = fg });
-        row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12.5, Foreground = fg });
+        row.Children.Add(new TextBlock { Text = label, FontSize = 12.5, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
         var btn = new Button
         {
             Content = row,
@@ -373,8 +768,23 @@ public sealed class MooziacHubWindow : WindowEx
         parent.Children.Add(btn);
     }
 
+    private void AddSidebarSectionLabel(StackPanel parent, string text) => parent.Children.Add(new TextBlock
+    {
+        Text = text,
+        FontSize = 9.5,
+        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+        CharacterSpacing = 60,
+        Margin = new Thickness(12, 10, 0, 2),
+        Foreground = new SolidColorBrush(_tokens.TextTertiary)
+    });
+
     private void ShowHistoryView()
     {
+        if (_isYouTubeMode) ExitYouTubeMode();
+        _showingHistory = true;
+        _showingEqualizer = false;
+        _selectedCategory = null;
+        UpdateNavHighlight();
         _headerTitle.Text = "History";
         _headerSubtitle.Text = "Recently played tracks";
         _mainContent.Children.Clear();
@@ -388,7 +798,7 @@ public sealed class MooziacHubWindow : WindowEx
             for (int i = 0; i < items.Count; i++)
             {
                 var h = items[i];
-                _mainContent.Children.Add(CreateArtworkTrackRow(i + 1, h.YtVideoId ?? "", h.Title, h.Artist, h.ArtworkUrl, ""));
+                _mainContent.Children.Add(CreateCompactTrackRow(i + 1, h.YtVideoId ?? "", h.Title, h.Artist, h.ArtworkUrl, h.Duration > 0 ? FormatTime(h.Duration) : ""));
             }
         }
         AnimateContentEntrance();
@@ -396,6 +806,11 @@ public sealed class MooziacHubWindow : WindowEx
 
     private void ShowEqualizerView()
     {
+        if (_isYouTubeMode) ExitYouTubeMode();
+        _showingHistory = false;
+        _showingEqualizer = true;
+        _selectedCategory = null;
+        UpdateNavHighlight();
         _headerTitle.Text = "10-band Equalizer";
         _headerSubtitle.Text = "Parametric peaking EQ & preamp for online and local playback";
         _mainContent.Children.Clear();
@@ -405,28 +820,44 @@ public sealed class MooziacHubWindow : WindowEx
 
     private void SwitchTab(HubTab tab)
     {
+        if (_isYouTubeMode) ExitYouTubeMode();
+        _showingHistory = false;
+        _showingEqualizer = false;
         _activeTab = tab;
         if (tab != HubTab.Settings) _selectedCategory = null;
-        _searchQuery = "";
-        _searchBox.Text = "";
-        _searchBox.PlaceholderText = tab switch
+        _suppressSearchChange = true;
+        try
         {
-            HubTab.Home => "Search InnerTube (Enter)...",
-            HubTab.Playlists => "Filter playlists...",
-            HubTab.Downloads => "Filter offline tracks...",
-            HubTab.Settings => "Search all 10 settings categories...",
-            _ => "Search..."
-        };
+            _searchQuery = "";
+            _searchBox.Text = "";
+        }
+        finally { _suppressSearchChange = false; }
+        UpdateSearchPlaceholder();
         UpdateNavHighlight();
-        RenderActiveView();
+        RenderActiveView(animate: true);
+        if (tab == HubTab.Home) EnsureDiscoverLoaded(force: false);
     }
+
+    private void OnSearchDebounced()
+    {
+        if (_isYouTubeMode) return;
+        if (_showingHistory || _showingEqualizer) return;
+        RenderActiveView(animate: false);
+    }
+
+    private void UpdateSearchPlaceholder() => _searchBox.PlaceholderText = _activeTab switch
+    {
+        HubTab.Home => "Search songs, artists or videos...",
+        HubTab.Playlists => "Filter playlists...",
+        HubTab.Downloads => "Filter offline tracks...",
+        HubTab.Settings => "Search all 10 settings categories...",
+        _ => "Search..."
+    };
 
     private void RefreshLoginStatus()
     {
         bool ok = WebViewTokenBridge.Shared.HasValidAuth;
-        _loginStatusTb.Text = ok
-            ? "Signed in (DPAPI encrypted). 0 MB WebView2."
-            : "Not signed in. WebView2 runs once, then closes.";
+        _loginStatusTb.Text = ok ? "Signed in (DPAPI). 0 MB WebView2." : "Not signed in. Captures once.";
         _loginBtn.Content = ok ? "Re-authenticate" : "Sign In (Once)";
     }
 
@@ -439,19 +870,25 @@ public sealed class MooziacHubWindow : WindowEx
         _sidebar.BorderBrush = new SolidColorBrush(_tokens.Divider);
         _headerTitle.Foreground = new SolidColorBrush(_tokens.TextPrimary);
         _headerSubtitle.Foreground = new SolidColorBrush(_tokens.TextSecondary);
-        _nowPlayingTitle.Foreground = new SolidColorBrush(_tokens.TextPrimary);
-        _nowPlayingArtist.Foreground = new SolidColorBrush(_tokens.TextSecondary);
         _loginStatusTb.Foreground = new SolidColorBrush(_tokens.TextSecondary);
+
+        _miniCard.Background = new SolidColorBrush(_tokens.CardBg);
+        _miniCard.BorderBrush = new SolidColorBrush(_tokens.Divider);
+        _miniTitleTb.Foreground = new SolidColorBrush(_tokens.TextPrimary);
+        _miniArtistTb.Foreground = new SolidColorBrush(_tokens.TextSecondary);
+        _miniPlayBtn.Background = new SolidColorBrush(_tokens.Accent);
+        _miniPlayIcon.Foreground = new SolidColorBrush(_tokens.OnAccent);
+        if (_miniPrevBtn.Content is FontIcon pi) pi.Foreground = new SolidColorBrush(_tokens.TextPrimary);
+        if (_miniNextBtn.Content is FontIcon ni) ni.Foreground = new SolidColorBrush(_tokens.TextPrimary);
+
         if (_sidebar.Child is Grid sg)
         {
             foreach (var child in sg.Children)
-            {
                 if (child is Border b && Equals(b.Tag, "card"))
                 {
                     b.Background = new SolidColorBrush(_tokens.CardBg);
                     b.BorderBrush = new SolidColorBrush(_tokens.Divider);
                 }
-            }
         }
         UpdateNavHighlight();
     }
@@ -460,64 +897,71 @@ public sealed class MooziacHubWindow : WindowEx
     {
         foreach (var (tab, btn) in _navButtons)
         {
-            bool active = tab == _activeTab;
+            bool active = !_showingHistory && !_showingEqualizer && !_isYouTubeMode && tab == _activeTab;
             btn.Background = new SolidColorBrush(active ? _tokens.SelectedBg : Colors.Transparent);
             btn.Foreground = new SolidColorBrush(active ? _tokens.TextPrimary : _tokens.TextSecondary);
         }
     }
 
-    private void RenderActiveView()
+    private void UpdateHeaderForCurrentMusicView()
     {
-        _mainContent.Children.Clear();
         switch (_activeTab)
         {
             case HubTab.Home:
-                _headerTitle.Text = "Home";
-                _headerSubtitle.Text = "Discover music, moods & live InnerTube results (no WebView2)";
-                BuildHomeTab();
+                _headerTitle.Text = TimeOfDayGreeting();
+                _headerSubtitle.Text = "Speed Dial, fresh music & videos — zero WebView2 playback";
                 break;
             case HubTab.Playlists:
                 _headerTitle.Text = "Playlists";
                 _headerSubtitle.Text = "Your library, smart mixes & Spotify import";
-                BuildPlaylistsTab();
                 break;
             case HubTab.Downloads:
                 _headerTitle.Text = "Downloads";
                 _headerSubtitle.Text = $"Offline library · Cache: {StreamAudioCache.Shared.FormattedSummary}";
-                BuildDownloadsTab();
                 break;
             case HubTab.Settings:
-                _headerTitle.Text = _selectedCategory is { } cat && string.IsNullOrWhiteSpace(_searchQuery)
-                    ? CategoryTitle(cat)
-                    : "Settings";
+                _headerTitle.Text = _selectedCategory is { } cat && string.IsNullOrWhiteSpace(_searchQuery) ? CategoryTitle(cat) : "Settings";
                 _headerSubtitle.Text = string.IsNullOrWhiteSpace(_searchQuery)
                     ? "Every Mooziac preference in 10 organized categories"
                     : $"Filtering settings for \"{_searchQuery}\"";
-                BuildSettingsTab();
                 break;
             case HubTab.QuickApps:
                 _headerTitle.Text = "Quick Apps";
-                _headerSubtitle.Text = "Fast access to YouTube Video Mode, Equalizer, Connect, Cast & tools";
-                BuildQuickAppsTab();
+                _headerSubtitle.Text = "Fast access to YouTube, Connect, Cast & tools";
                 break;
         }
-        AnimateContentEntrance();
+    }
+
+    private void RenderActiveView(bool animate)
+    {
+        if (_isYouTubeMode) return;
+        UpdateHeaderForCurrentMusicView();
+        _mainContent.Children.Clear();
+        switch (_activeTab)
+        {
+            case HubTab.Home: BuildHomeTab(); break;
+            case HubTab.Playlists: BuildPlaylistsTab(); break;
+            case HubTab.Downloads: BuildDownloadsTab(); break;
+            case HubTab.Settings: BuildSettingsTab(); break;
+            case HubTab.QuickApps: BuildQuickAppsTab(); break;
+        }
+        if (animate) AnimateContentEntrance();
     }
 
     private void AnimateContentEntrance()
     {
         try
         {
-            var tt = new TranslateTransform { Y = 10 };
+            var tt = new TranslateTransform { Y = 8 };
             _mainContent.RenderTransform = tt;
             _mainContent.Opacity = 0.0;
 
             var sb = new Storyboard();
-            var fade = new DoubleAnimation { From = 0.0, To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(220)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            var fade = new DoubleAnimation { From = 0.0, To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(160)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             Storyboard.SetTarget(fade, _mainContent);
             Storyboard.SetTargetProperty(fade, "Opacity");
 
-            var slide = new DoubleAnimation { From = 10.0, To = 0.0, Duration = new Duration(TimeSpan.FromMilliseconds(240)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            var slide = new DoubleAnimation { From = 8.0, To = 0.0, Duration = new Duration(TimeSpan.FromMilliseconds(180)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             Storyboard.SetTarget(slide, tt);
             Storyboard.SetTargetProperty(slide, "Y");
 
@@ -528,127 +972,403 @@ public sealed class MooziacHubWindow : WindowEx
         catch { _mainContent.Opacity = 1.0; }
     }
 
-    // ─── TAB 1: HOME (InnerTube + Async Rounded Artwork) ───────────────────────
-    private void BuildHomeTab()
+    // ─── TAB 1: HOME (macOS Cards + Speed Dial + Cached Shelves) ───────────────
+    private void EnsureDiscoverLoaded(bool force)
     {
-        var moodRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (string mood in new[] { "Trending", "Chill", "Lo-Fi", "Workout", "Focus", "Podcasts", "Bollywood" })
-        {
-            var chip = new Button { Content = mood, CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 5, 12, 5), FontSize = 11.5 };
-            chip.Click += (_, _) => { _lastHomeQuery = mood + " music"; _searchBox.Text = _lastHomeQuery; RenderActiveView(); };
-            moodRow.Children.Add(chip);
-        }
-        _mainContent.Children.Add(moodRow);
-
-        var statusTb = new TextBlock { FontSize = 11.5, Foreground = new SolidColorBrush(_tokens.TextTertiary), Text = $"Loading \"{_lastHomeQuery}\"..." };
-        var list = new StackPanel { Spacing = 6 };
-        _mainContent.Children.Add(statusTb);
-        _mainContent.Children.Add(list);
-
-        int gen = ++_searchGen;
-        string q = _lastHomeQuery;
+        if (_discoverLoading || (_discoverLoaded && !force)) return;
+        _discoverLoading = true;
         _ = Task.Run(async () =>
         {
             try
             {
-                var tracks = await YtmClient.Shared.SearchTracksAsync(q, YtmSearchFilter.Songs, 20).ConfigureAwait(false);
+                var songsTask = YtmClient.Shared.SearchTracksAsync("top hits trending songs", YtmSearchFilter.Songs, 16);
+                var videosTask = YtmClient.Shared.SearchTracksAsync("official music video 2025", YtmSearchFilter.Videos, 12);
+                await Task.WhenAll(songsTask, videosTask).ConfigureAwait(false);
+                var songs = songsTask.Result;
+                var videos = videosTask.Result;
                 DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (gen != _searchGen || _activeTab != HubTab.Home) return;
-                    statusTb.Text = $"{tracks.Count} results for \"{q}\"";
-                    list.Children.Clear();
-                    for (int i = 0; i < tracks.Count; i++)
-                        list.Children.Add(CreateArtworkTrackRow(i + 1, tracks[i].VideoId, tracks[i].Title, tracks[i].Artist, tracks[i].ArtworkUrl, tracks[i].Duration));
+                    _suggestedTracks = songs;
+                    _musicVideos = videos;
+                    _discoverLoaded = true;
+                    _discoverLoading = false;
+                    if (!_isYouTubeMode && !_showingHistory && !_showingEqualizer && _activeTab == HubTab.Home && string.IsNullOrWhiteSpace(_searchQuery) && _activeMoodIndex == 0)
+                        RenderActiveView(animate: false);
                 });
             }
-            catch (Exception ex)
+            catch
             {
-                DispatcherQueue?.TryEnqueue(() =>
-                {
-                    if (gen != _searchGen) return;
-                    statusTb.Text = $"InnerTube search failed: {ex.Message}";
-                });
+                DispatcherQueue?.TryEnqueue(() => _discoverLoading = false);
             }
         });
     }
 
-    private Border CreateArtworkTrackRow(int index, string videoId, string title, string artist, string artworkUrl, string duration)
+    private void BuildHomeTab()
     {
-        var card = MakeCard(new Thickness(10, 8, 12, 8));
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        // Scrollable mood chips
+        var moodScroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var moodRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        for (int i = 0; i < DiscoverMoods.Length; i++)
+        {
+            int idx = i;
+            var (label, query) = DiscoverMoods[i];
+            bool selected = idx == _activeMoodIndex && string.IsNullOrWhiteSpace(_searchQuery);
+            var chip = new Button
+            {
+                Content = label,
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 5, 14, 5),
+                FontSize = 11.5,
+                FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Background = new SolidColorBrush(selected ? _tokens.Accent : _tokens.PillBg),
+                Foreground = new SolidColorBrush(selected ? _tokens.OnAccent : _tokens.TextPrimary),
+                BorderThickness = new Thickness(0)
+            };
+            chip.Click += (_, _) =>
+            {
+                _activeMoodIndex = idx;
+                _suppressSearchChange = true;
+                try { _searchBox.Text = ""; _searchQuery = ""; } finally { _suppressSearchChange = false; }
+                RenderActiveView(animate: false);
+            };
+            moodRow.Children.Add(chip);
+        }
+        moodScroll.Content = moodRow;
+        _mainContent.Children.Add(moodScroll);
+
+        // Search Results Mode (cached + debounced)
+        string q = _searchQuery.Trim();
+        if (!string.IsNullOrEmpty(q))
+        {
+            RenderCachedOrFetchSearch(q, YtmSearchFilter.Songs, isMood: false);
+            return;
+        }
+
+        // Mood chip selection
+        if (_activeMoodIndex > 0 && DiscoverMoods[_activeMoodIndex].Query is { } moodQuery)
+        {
+            RenderCachedOrFetchSearch(moodQuery, YtmSearchFilter.Songs, isMood: true);
+            return;
+        }
+
+        // 1. Music Videos (16:9 shelf — click opens embedded YouTube mode directly!)
+        if (_musicVideos.Count > 0)
+        {
+            _mainContent.Children.Add(MakeSectionHeader("MUSIC VIDEOS"));
+            _mainContent.Children.Add(MakeVideoShelf(_musicVideos));
+        }
+
+        // 2. Recently Played (instant from SQLite at t = 0ms)
+        var recent = HistoryManager.Shared.FetchHistory(14);
+        if (recent.Count > 0)
+        {
+            _mainContent.Children.Add(MakeSectionHeader("RECENTLY PLAYED"));
+            _mainContent.Children.Add(MakeSquareShelf(recent.Select(h => new SpeedDialItem(
+                h.YtVideoId ?? "", h.Title, string.IsNullOrEmpty(h.Artist) ? "Recently Played" : h.Artist,
+                h.ArtworkUrl, h.Duration > 0 ? FormatTime(h.Duration) : "",
+                () => { if (!string.IsNullOrEmpty(h.YtVideoId)) _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(h.YtVideoId, h.Title, h.Artist, h.ArtworkUrl, true); })).ToList(), 126));
+        }
+
+        // 3. Speed Dial 9-grid (3 columns × 3 rows, exact macOS YouTubeTasteStore decay algorithm)
+        var speedDial = ComputeSpeedDial(HistoryManager.Shared.FetchHistory(120), _suggestedTracks, 9);
+        if (speedDial.Count > 0)
+        {
+            _mainContent.Children.Add(MakeSectionHeader("SPEED DIAL"));
+            var sdGrid = new Grid { ColumnSpacing = 12, RowSpacing = 6 };
+            for (int c = 0; c < 3; c++) sdGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            int rows = (int)Math.Ceiling(speedDial.Count / 3.0);
+            for (int r = 0; r < rows; r++) sdGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            for (int i = 0; i < speedDial.Count; i++)
+            {
+                var item = speedDial[i];
+                var rowCard = CreateCompactTrackRow(i + 1, item.VideoId, item.Title, item.Artist, item.ArtworkUrl, item.Duration, compact: true);
+                Grid.SetColumn(rowCard, i % 3);
+                Grid.SetRow(rowCard, i / 3);
+                sdGrid.Children.Add(rowCard);
+            }
+            _mainContent.Children.Add(sdGrid);
+        }
+
+        // 4. Suggested For You (square artwork cards)
+        if (_suggestedTracks.Count > 0)
+        {
+            _mainContent.Children.Add(MakeSectionHeader("SUGGESTED FOR YOU"));
+            _mainContent.Children.Add(MakeSquareShelf(_suggestedTracks.Select(t => new SpeedDialItem(
+                t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration,
+                () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true))).ToList(), 144));
+        }
+        else if (_discoverLoading)
+        {
+            _mainContent.Children.Add(new TextBlock { Text = "Loading fresh music from InnerTube…", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+        }
+    }
+
+    private void RenderCachedOrFetchSearch(string query, YtmSearchFilter filter, bool isMood)
+    {
+        if (_trackCache.TryGetValue(query, out var cached))
+        {
+            RenderTrackResults(query, cached, isMood);
+            return;
+        }
+        var status = new TextBlock { Text = isMood ? $"Discovering {DiscoverMoods[_activeMoodIndex].Label}…" : $"Searching \"{query}\"…", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
+        var host = new StackPanel { Spacing = 10 };
+        _mainContent.Children.Add(status);
+        _mainContent.Children.Add(host);
+
+        int gen = ++_searchGen;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var hits = await YtmClient.Shared.SearchTracksAsync(query, filter, 18).ConfigureAwait(false);
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    _trackCache[query] = hits;
+                    if (gen != _searchGen || _isYouTubeMode || _activeTab != HubTab.Home) return;
+                    status.Visibility = Visibility.Collapsed;
+                    RenderTrackResultsInto(host, query, hits, isMood);
+                });
+            }
+            catch (Exception ex)
+            {
+                DispatcherQueue?.TryEnqueue(() => { if (gen == _searchGen) status.Text = $"Search failed: {ex.Message}"; });
+            }
+        });
+    }
+
+    private void RenderTrackResults(string query, List<YtmTrackRef> hits, bool isMood)
+    {
+        var host = new StackPanel { Spacing = 12 };
+        RenderTrackResultsInto(host, query, hits, isMood);
+        _mainContent.Children.Add(host);
+    }
+
+    private void RenderTrackResultsInto(StackPanel host, string query, List<YtmTrackRef> hits, bool isMood)
+    {
+        if (hits.Count == 0)
+        {
+            host.Children.Add(new TextBlock { Text = "No results found.", FontSize = 12.5, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+            return;
+        }
+        if (!isMood)
+        {
+            var top = hits[0];
+            host.Children.Add(MakeSectionHeader("TOP RESULT"));
+            host.Children.Add(MakeTopResultCard(top));
+            host.Children.Add(MakeSectionHeader("TOP SONGS"));
+            var twoCol = new Grid { ColumnSpacing = 12, RowSpacing = 6 };
+            twoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            twoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var rest = hits.Skip(1).Take(12).ToList();
+            for (int r = 0; r < (rest.Count + 1) / 2; r++) twoCol.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < rest.Count; i++)
+            {
+                var t = rest[i];
+                var card = CreateCompactTrackRow(i + 1, t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration, compact: true);
+                Grid.SetColumn(card, i % 2);
+                Grid.SetRow(card, i / 2);
+                twoCol.Children.Add(card);
+            }
+            host.Children.Add(twoCol);
+        }
+        else
+        {
+            host.Children.Add(MakeSectionHeader(DiscoverMoods[_activeMoodIndex].Label.ToUpperInvariant()));
+            host.Children.Add(MakeSquareShelf(hits.Select(t => new SpeedDialItem(
+                t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration,
+                () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true))).ToList(), 144));
+        }
+    }
+
+    private Border MakeTopResultCard(YtmTrackRef t)
+    {
+        var card = MakeCard(new Thickness(16));
+        var grid = new Grid { ColumnSpacing = 16 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var num = new TextBlock { Text = index.ToString(), FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
-        Grid.SetColumn(num, 0);
+        var art = CreateArtworkTile(82, 82, 10, t.ArtworkUrl, fallbackVideoId: t.VideoId);
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
+        info.Children.Add(new TextBlock { Text = t.Title, FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+        info.Children.Add(new TextBlock { Text = $"Song · {t.Artist}", FontSize = 12.5, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
 
-        var art = CreateRoundedArtworkTile(44, artworkUrl, fallbackVideoId: videoId);
-        Grid.SetColumn(art, 1);
+        var playBtn = new Button { Content = "Play", Padding = new Thickness(18, 8, 18, 8), CornerRadius = new CornerRadius(18), Background = new SolidColorBrush(_tokens.Accent), Foreground = new SolidColorBrush(_tokens.OnAccent), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        playBtn.Click += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
 
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
-        text.Children.Add(new TextBlock { Text = artist, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-        Grid.SetColumn(text, 2);
-
-        var durTb = new TextBlock { Text = duration, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
-        Grid.SetColumn(durTb, 3);
-
-        var playBtn = new Button { Content = "Play", Padding = new Thickness(12, 4, 12, 4), FontSize = 11.5 };
-        playBtn.Click += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(videoId, title, artist, artworkUrl, autoplay: true);
-        Grid.SetColumn(playBtn, 4);
-
-        var saveBtn = new Button { Content = "Save", Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5 };
-        saveBtn.Click += (_, _) => DownloadManager.Shared.DownloadTrack(videoId, title, artist, artworkUrl);
-        Grid.SetColumn(saveBtn, 5);
-
-        grid.Children.Add(num);
-        grid.Children.Add(art);
-        grid.Children.Add(text);
-        grid.Children.Add(durTb);
-        grid.Children.Add(playBtn);
-        grid.Children.Add(saveBtn);
+        Grid.SetColumn(art, 0); Grid.SetColumn(info, 1); Grid.SetColumn(playBtn, 2);
+        grid.Children.Add(art); grid.Children.Add(info); grid.Children.Add(playBtn);
         card.Child = grid;
+        card.Tapped += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
         return card;
     }
 
-    private Border CreateRoundedArtworkTile(double size, string? urlOrPath, string? localFile = null, string? fallbackVideoId = null)
+    private ScrollViewer MakeSquareShelf(List<SpeedDialItem> items, double tileWidth)
     {
-        var img = new Image { Stretch = Stretch.UniformToFill, Width = size, Height = size };
-        var frame = new Border
+        var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var item in items)
         {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
-            Child = img
-        };
-        UiClipHelper.ApplyRoundedClip(frame, 8f, 8f);
-        _ = LoadArtworkIntoImageAsync(img, urlOrPath, localFile, fallbackVideoId);
-        return frame;
+            var card = new Border { Width = tileWidth + 12, CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Background = new SolidColorBrush(_tokens.CardBg), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(_tokens.Divider) };
+            var stack = new StackPanel { Spacing = 6 };
+            stack.Children.Add(CreateArtworkTile(tileWidth, tileWidth, 9, item.ArtworkUrl, fallbackVideoId: item.VideoId));
+            stack.Children.Add(new TextBlock { Text = item.Title, FontSize = 12.2, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+            stack.Children.Add(new TextBlock { Text = item.Artist, FontSize = 10.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+            card.Child = stack;
+            var play = item.Play;
+            card.Tapped += (_, _) => play();
+            row.Children.Add(card);
+        }
+        scroller.Content = row;
+        return scroller;
     }
 
-    private async Task LoadArtworkIntoImageAsync(Image target, string? urlOrPath, string? localFile, string? fallbackVideoId)
+    private ScrollViewer MakeVideoShelf(List<YtmTrackRef> videos)
+    {
+        var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var v in videos)
+        {
+            var card = new Border { Width = 224, CornerRadius = new CornerRadius(12), Padding = new Thickness(6), Background = new SolidColorBrush(_tokens.CardBg), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(_tokens.Divider) };
+            var stack = new StackPanel { Spacing = 6 };
+            stack.Children.Add(CreateArtworkTile(212, 119, 9, v.ArtworkUrl, fallbackVideoId: v.VideoId));
+            stack.Children.Add(new TextBlock { Text = v.Title, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+            stack.Children.Add(new TextBlock { Text = v.Artist, FontSize = 10.5, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+            card.Child = stack;
+            string vid = v.VideoId;
+            card.Tapped += (_, _) => EnterYouTubeMode($"https://www.youtube.com/watch?v={vid}");
+            row.Children.Add(card);
+        }
+        scroller.Content = row;
+        return scroller;
+    }
+
+    private Border CreateCompactTrackRow(int index, string videoId, string title, string artist, string artworkUrl, string duration, bool compact = false)
+    {
+        var card = MakeCard(compact ? new Thickness(8, 6, 10, 6) : new Thickness(10, 8, 12, 8));
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 18 : 22) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 38 : 44) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        double sz = compact ? 38 : 44;
+        var num = new TextBlock { Text = index.ToString(), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
+        var art = CreateArtworkTile(sz, sz, 7, artworkUrl, fallbackVideoId: videoId);
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        text.Children.Add(new TextBlock { Text = title, FontSize = compact ? 12.2 : 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+        text.Children.Add(new TextBlock { Text = artist, FontSize = compact ? 10.5 : 11, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+        var durTb = new TextBlock { Text = duration, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
+
+        Grid.SetColumn(num, 0); Grid.SetColumn(art, 1); Grid.SetColumn(text, 2); Grid.SetColumn(durTb, 3);
+        grid.Children.Add(num); grid.Children.Add(art); grid.Children.Add(text); grid.Children.Add(durTb);
+        card.Child = grid;
+        card.Tapped += (_, _) => { if (!string.IsNullOrEmpty(videoId)) _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(videoId, title, artist, artworkUrl, true); };
+        return card;
+    }
+
+    private Border CreateArtworkTile(double width, double height, double radius, string? urlOrPath, string? localFile = null, string? fallbackVideoId = null)
+    {
+        var border = new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
+            Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255))
+        };
+        if (!string.IsNullOrWhiteSpace(urlOrPath) && _hubArtCache.TryGetValue(urlOrPath, out var cached))
+        {
+            border.Background = new ImageBrush { ImageSource = cached, Stretch = Stretch.UniformToFill };
+            return border;
+        }
+        _ = ApplyArtworkBrushAsync(border, urlOrPath, localFile, fallbackVideoId);
+        return border;
+    }
+
+    private async Task ApplyArtworkBrushAsync(Border target, string? urlOrPath, string? localFile = null, string? fallbackVideoId = null, UIElement? hideChild = null)
     {
         try
         {
             var res = await AppArtworkHelper.Shared.LoadArtworkAsync(urlOrPath, localFile, fallbackVideoId: fallbackVideoId);
             if (!res.IsDefaultPlaceholder && res.ImageSource is not null)
-                DispatcherQueue?.TryEnqueue(() => target.Source = res.ImageSource);
+            {
+                if (!string.IsNullOrWhiteSpace(urlOrPath) && _hubArtCache.Count < 220)
+                    _hubArtCache[urlOrPath] = res.ImageSource;
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    target.Background = new ImageBrush { ImageSource = res.ImageSource, Stretch = Stretch.UniformToFill };
+                    if (hideChild is not null) hideChild.Visibility = Visibility.Collapsed;
+                });
+            }
         }
         catch { }
     }
 
-    // ─── TAB 2: PLAYLISTS (New Playlist + Spotify Import + Artwork Grid) ───────
+    private static List<SpeedDialItem> ComputeSpeedDial(List<HistoryRecord> history, List<YtmTrackRef> discover, int limit)
+    {
+        var scored = new Dictionary<string, (SpeedDialItem Item, string ArtistKey, double Score)>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < history.Count; i++)
+        {
+            var h = history[i];
+            if (string.IsNullOrWhiteSpace(h.YtVideoId)) continue;
+            double recency = Math.Pow(0.93, i);
+            string key = h.YtVideoId;
+            if (scored.TryGetValue(key, out var existing))
+            {
+                scored[key] = (existing.Item, existing.ArtistKey, existing.Score + recency + 0.35);
+            }
+            else
+            {
+                var item = new SpeedDialItem(
+                    h.YtVideoId, h.Title, h.Artist, h.ArtworkUrl, h.Duration > 0 ? FormatTime(h.Duration) : "",
+                    () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(h.YtVideoId, h.Title, h.Artist, h.ArtworkUrl, true));
+                scored[key] = (item, h.Artist.Trim().ToLowerInvariant(), recency);
+            }
+        }
+
+        var result = new List<SpeedDialItem>();
+        var perArtist = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in scored.Values.OrderByDescending(v => v.Score))
+        {
+            if (result.Count >= limit) break;
+            if (!string.IsNullOrEmpty(entry.ArtistKey) && perArtist.GetValueOrDefault(entry.ArtistKey) >= 2) continue;
+            result.Add(entry.Item);
+            if (!string.IsNullOrEmpty(entry.ArtistKey)) perArtist[entry.ArtistKey] = perArtist.GetValueOrDefault(entry.ArtistKey) + 1;
+        }
+
+        foreach (var t in discover)
+        {
+            if (result.Count >= limit) break;
+            if (result.Any(r => r.VideoId == t.VideoId)) continue;
+            result.Add(new SpeedDialItem(
+                t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration,
+                () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true)));
+        }
+        return result;
+    }
+
+    private static string TimeOfDayGreeting() => DateTime.Now.Hour switch
+    {
+        >= 5 and <= 11 => "Good morning",
+        >= 12 and <= 16 => "Good afternoon",
+        >= 17 and <= 21 => "Good evening",
+        _ => "Good night"
+    };
+
+    private static string FormatTime(double sec)
+    {
+        if (double.IsNaN(sec) || sec <= 0) return "";
+        int total = (int)Math.Round(sec);
+        return $"{total / 60}:{total % 60:00}";
+    }
+
+    // ─── TAB 2: PLAYLISTS (New Playlist + Spotify Import + Artwork List) ────────
     private void BuildPlaylistsTab()
     {
         var toolsCard = MakeCard(new Thickness(14, 12, 14, 12));
         var toolsStack = new StackPanel { Spacing = 10 };
 
-        // Create playlist row
         var createRow = new Grid { ColumnSpacing = 8 };
         createRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         createRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -659,15 +1379,12 @@ public sealed class MooziacHubWindow : WindowEx
             if (string.IsNullOrWhiteSpace(nameBox.Text)) return;
             PlaylistManager.Shared.CreatePlaylist(nameBox.Text.Trim());
             nameBox.Text = "";
-            RenderActiveView();
+            RenderActiveView(animate: false);
         };
-        Grid.SetColumn(nameBox, 0);
-        Grid.SetColumn(createBtn, 1);
-        createRow.Children.Add(nameBox);
-        createRow.Children.Add(createBtn);
+        Grid.SetColumn(nameBox, 0); Grid.SetColumn(createBtn, 1);
+        createRow.Children.Add(nameBox); createRow.Children.Add(createBtn);
         toolsStack.Children.Add(createRow);
 
-        // Spotify import row
         var spRow = new Grid { ColumnSpacing = 8 };
         spRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         spRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -695,46 +1412,31 @@ public sealed class MooziacHubWindow : WindowEx
                         if (hit is not null)
                         {
                             PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
-                                Id: Guid.NewGuid().ToString(),
-                                PlaylistId: newPlId,
-                                SortOrder: matched,
-                                RefType: "online",
-                                RefId: hit.VideoId,
-                                YtVideoId: hit.VideoId,
-                                YtSetVideoId: null,
-                                Title: hit.Title,
-                                Artist: hit.Artist,
-                                ArtworkUrl: hit.ArtworkUrl,
-                                Duration: hit.Duration,
+                                Id: Guid.NewGuid().ToString(), PlaylistId: newPlId, SortOrder: matched,
+                                RefType: "online", RefId: hit.VideoId, YtVideoId: hit.VideoId, YtSetVideoId: null,
+                                Title: hit.Title, Artist: hit.Artist, ArtworkUrl: hit.ArtworkUrl, Duration: hit.Duration,
                                 DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                             matched++;
                         }
                     }
                 }
                 spStatus.Text = $"Saved \"{data.Name}\" — matched {matched}/{data.Tracks.Count} tracks{(data.Truncated ? " (partial)" : "")}.";
-                RenderActiveView();
+                RenderActiveView(animate: false);
             }
-            catch (Exception ex)
-            {
-                spStatus.Text = $"Import failed: {ex.Message}";
-            }
+            catch (Exception ex) { spStatus.Text = $"Import failed: {ex.Message}"; }
             finally { spBtn.IsEnabled = true; }
         };
-        Grid.SetColumn(spBox, 0);
-        Grid.SetColumn(spBtn, 1);
-        spRow.Children.Add(spBox);
-        spRow.Children.Add(spBtn);
+        Grid.SetColumn(spBox, 0); Grid.SetColumn(spBtn, 1);
+        spRow.Children.Add(spBox); spRow.Children.Add(spBtn);
         toolsStack.Children.Add(spRow);
         toolsStack.Children.Add(spStatus);
         toolsCard.Child = toolsStack;
         _mainContent.Children.Add(toolsCard);
 
-        // Playlist cards
         string filter = _searchQuery.Trim();
         var playlists = PlaylistManager.Shared.FetchPlaylists()
             .Where(pl => string.IsNullOrEmpty(filter) || pl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
             .ToList();
-
         if (playlists.Count == 0)
         {
             _mainContent.Children.Add(new TextBlock { Text = "No playlists match.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
@@ -746,14 +1448,12 @@ public sealed class MooziacHubWindow : WindowEx
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var art = CreateRoundedArtworkTile(48, pl.ArtworkPath);
+            var art = CreateArtworkTile(48, 48, 8, pl.ArtworkPath);
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
             info.Children.Add(new TextBlock { Text = pl.Name, FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
             info.Children.Add(new TextBlock { Text = $"{pl.ItemCount} tracks{(pl.Synced ? " · Synced" : "")}", FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-            Grid.SetColumn(art, 0);
-            Grid.SetColumn(info, 1);
-            grid.Children.Add(art);
-            grid.Children.Add(info);
+            Grid.SetColumn(art, 0); Grid.SetColumn(info, 1);
+            grid.Children.Add(art); grid.Children.Add(info);
             card.Child = grid;
             _mainContent.Children.Add(card);
         }
@@ -766,28 +1466,17 @@ public sealed class MooziacHubWindow : WindowEx
         var cr = new Grid { ColumnSpacing = 10 };
         cr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         cr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        cr.Children.Add(new TextBlock
-        {
-            Text = $"Stream Disk Cache: {StreamAudioCache.Shared.FormattedSummary}",
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(_tokens.TextSecondary)
-        });
+        cr.Children.Add(new TextBlock { Text = $"Stream Disk Cache: {StreamAudioCache.Shared.FormattedSummary}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
         var clearBtn = new Button { Content = "Clear Cache", FontSize = 11.5 };
-        clearBtn.Click += (_, _) => { StreamAudioCache.Shared.Clear(); RenderActiveView(); };
-        Grid.SetColumn(clearBtn, 1);
-        cr.Children.Add(clearBtn);
+        clearBtn.Click += (_, _) => { StreamAudioCache.Shared.Clear(); RenderActiveView(animate: false); };
+        Grid.SetColumn(clearBtn, 1); cr.Children.Add(clearBtn);
         cacheCard.Child = cr;
         _mainContent.Children.Add(cacheCard);
 
         string filter = _searchQuery.Trim();
         var tracks = LocalLibraryManager.Shared.AllTracks
-            .Where(t => string.IsNullOrEmpty(filter)
-                || t.Title.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || t.Artist.Contains(filter, StringComparison.OrdinalIgnoreCase))
-            .Take(120)
-            .ToList();
-
+            .Where(t => string.IsNullOrEmpty(filter) || t.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) || t.Artist.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .Take(120).ToList();
         if (tracks.Count == 0)
         {
             _mainContent.Children.Add(new TextBlock { Text = "No offline tracks yet.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
@@ -799,38 +1488,26 @@ public sealed class MooziacHubWindow : WindowEx
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var art = CreateRoundedArtworkTile(44, t.ArtworkPath, t.FilePath, t.YtVideoId);
+            var art = CreateArtworkTile(44, 44, 8, t.ArtworkPath, t.FilePath, t.YtVideoId);
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
             info.Children.Add(new TextBlock { Text = t.Title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
             info.Children.Add(new TextBlock { Text = t.Artist, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-            var playBtn = new Button { Content = "Play", Padding = new Thickness(12, 4, 12, 4) };
-            playBtn.Click += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(t, tracks);
-            Grid.SetColumn(art, 0);
-            Grid.SetColumn(info, 1);
-            Grid.SetColumn(playBtn, 2);
-            grid.Children.Add(art);
-            grid.Children.Add(info);
-            grid.Children.Add(playBtn);
+            Grid.SetColumn(art, 0); Grid.SetColumn(info, 1);
+            grid.Children.Add(art); grid.Children.Add(info);
             card.Child = grid;
+            card.Tapped += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(t, tracks);
             _mainContent.Children.Add(card);
         }
     }
 
-    // ─── TAB 4: SETTINGS (10 Colored Squircle Categories + Fuzzy Keyword Search) ─
+    // ─── TAB 4: SETTINGS (10 Colored Squircle Categories + Debounced Search) ───
     private void BuildSettingsTab()
     {
         var entries = BuildAllSettingEntries();
         string q = _searchQuery.Trim();
-
         if (!string.IsNullOrEmpty(q))
         {
-            var matches = entries.Where(e =>
-                e.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || e.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || e.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-
+            var matches = entries.Where(e => e.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
             if (matches.Count == 0)
             {
                 _mainContent.Children.Add(new TextBlock { Text = $"No settings match \"{q}\".", FontSize = 12.5, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
@@ -843,20 +1520,16 @@ public sealed class MooziacHubWindow : WindowEx
             }
             return;
         }
-
         if (_selectedCategory is null)
         {
             foreach (SettingsCategory cat in Enum.GetValues<SettingsCategory>())
                 _mainContent.Children.Add(MakeCategoryRow(cat));
             return;
         }
-
         var backBtn = new Button { Content = "← All Settings", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 0, 4) };
-        backBtn.Click += (_, _) => { _selectedCategory = null; RenderActiveView(); };
+        backBtn.Click += (_, _) => { _selectedCategory = null; RenderActiveView(animate: false); };
         _mainContent.Children.Add(backBtn);
-
-        var catEntries = entries.Where(e => e.Category == _selectedCategory.Value);
-        foreach (var grp in catEntries.GroupBy(e => e.SectionTitle))
+        foreach (var grp in entries.Where(e => e.Category == _selectedCategory.Value).GroupBy(e => e.SectionTitle))
         {
             _mainContent.Children.Add(MakeSectionHeader(grp.Key));
             foreach (var item in grp) _mainContent.Children.Add(item.MakeView());
@@ -870,30 +1543,15 @@ public sealed class MooziacHubWindow : WindowEx
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var squircle = new Border
-        {
-            Width = 34,
-            Height = 34,
-            CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(CategoryTint(cat)),
-            Child = new FontIcon { Glyph = CategoryGlyph(cat), FontSize = 15, Foreground = new SolidColorBrush(Colors.White) }
-        };
-        Grid.SetColumn(squircle, 0);
-
+        var squircle = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(CategoryTint(cat)), Child = new FontIcon { Glyph = CategoryGlyph(cat), FontSize = 15, Foreground = new SolidColorBrush(Colors.White) } };
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         text.Children.Add(new TextBlock { Text = CategoryTitle(cat), FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
         text.Children.Add(new TextBlock { Text = CategorySubtitle(cat), FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-        Grid.SetColumn(text, 1);
-
         var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextTertiary), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(chevron, 2);
-
-        grid.Children.Add(squircle);
-        grid.Children.Add(text);
-        grid.Children.Add(chevron);
+        Grid.SetColumn(squircle, 0); Grid.SetColumn(text, 1); Grid.SetColumn(chevron, 2);
+        grid.Children.Add(squircle); grid.Children.Add(text); grid.Children.Add(chevron);
         card.Child = grid;
-        card.Tapped += (_, _) => { _selectedCategory = cat; RenderActiveView(); };
+        card.Tapped += (_, _) => { _selectedCategory = cat; RenderActiveView(animate: false); };
         return card;
     }
 
@@ -902,53 +1560,32 @@ public sealed class MooziacHubWindow : WindowEx
         var list = new List<SettingEntry>();
         bool signedIn = WebViewTokenBridge.Shared.HasValidAuth;
 
-        // 1. Account & Sync
         list.Add(new(SettingsCategory.Account, "GOOGLE ACCOUNT (LOGIN ONLY)", signedIn ? "Google Account Signed In" : "Sign In with Google", "One-shot WebView2 cookie capture, disposed right after", "google login signin signout account cookies", () =>
-            MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(); RefreshLoginStatus(); RenderActiveView(); })));
+            MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(); RefreshLoginStatus(); RenderActiveView(animate: false); })));
         list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Sync Playlists & Likes", "Pull latest library from YouTube Music", "sync playlists likes refresh", () =>
             MakeActionRow("Sync Library", "Update synced playlists and liked songs", "Sync Now", () => { PlaylistSyncManager.Shared.Schedule(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Auto-Sync Playlists & Likes", "Keep playlists synced automatically in background", "auto sync playlists likes background", () =>
-            MakeToggleRow("Auto-Sync Library", "Sync automatically when signed in", SettingsService.Shared.Read(d => d.AutoLibrarySync), on =>
-            {
-                SettingsService.Shared.Update(d => d.AutoLibrarySync = on);
-                PlaylistSyncManager.Shared.Schedule();
-            })));
+            MakeToggleRow("Auto-Sync Library", "Sync automatically when signed in", SettingsService.Shared.Read(d => d.AutoLibrarySync), on => { SettingsService.Shared.Update(d => d.AutoLibrarySync = on); PlaylistSyncManager.Shared.Schedule(); })));
         foreach (var prov in Enum.GetValues<ScrobbleProvider>())
         {
             bool conn = ScrobbleManager.Shared.IsConnected(prov);
             string pName = prov == ScrobbleProvider.LastFm ? "Last.fm" : "ListenBrainz";
             list.Add(new(SettingsCategory.Account, "SCROBBLING", $"{pName} Scrobbling", conn ? "Connected" : "Tap to connect", $"scrobble {pName.ToLowerInvariant()}", () =>
-                MakeToggleRow($"Scrobble to {pName}", conn ? "Active" : "Connect below first", ScrobbleManager.Shared.IsEnabled(prov), on =>
-                {
-                    if (on && !ScrobbleManager.Shared.IsConnected(prov)) { ScrobbleConnectWindow.ShowConnect(prov); return; }
-                    ScrobbleManager.Shared.SetEnabled(prov, on);
-                })));
+                MakeToggleRow($"Scrobble to {pName}", conn ? "Active" : "Connect below first", ScrobbleManager.Shared.IsEnabled(prov), on => { if (on && !ScrobbleManager.Shared.IsConnected(prov)) { ScrobbleConnectWindow.ShowConnect(prov); return; } ScrobbleManager.Shared.SetEnabled(prov, on); })));
             list.Add(new(SettingsCategory.Account, "SCROBBLING", conn ? $"Disconnect {pName}" : $"Connect {pName}", conn ? "Unlink account" : "Open sign-in dialog", $"connect disconnect {pName.ToLowerInvariant()}", () =>
-                MakeActionRow(pName, conn ? "Linked account" : "Not connected", conn ? "Disconnect" : "Connect", () =>
-                {
-                    if (conn) ScrobbleManager.Shared.Disconnect(prov);
-                    else ScrobbleConnectWindow.ShowConnect(prov);
-                    RenderActiveView();
-                    return Task.CompletedTask;
-                })));
+                MakeActionRow(pName, conn ? "Linked account" : "Not connected", conn ? "Disconnect" : "Connect", () => { if (conn) ScrobbleManager.Shared.Disconnect(prov); else ScrobbleConnectWindow.ShowConnect(prov); RenderActiveView(animate: false); return Task.CompletedTask; })));
         }
 
-        // 2. Audio & Playback (+ EQ + Cache + Addons + AutoMix + Smart Radio)
-        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source Routing", "Auto, InnerTube First, or JioSaavn First", "stream source routing jiosaavn innertube bridge", () => MakeRoutingRow()));
+        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source Routing", "Auto, InnerTube First, or JioSaavn First", "stream source routing jiosaavn innertube bridge", MakeRoutingRow));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Enable JioSaavn (320k Audio)", "Optional 320 kbps DES-decrypted fallback", "jiosaavn saavn 320 audio", () =>
-            MakeToggleRow("Enable JioSaavn 320k", "OFF by default (uses InnerTube primary)", SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled), on =>
-            {
-                SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = on, "bridgeJioSaavnEnabled");
-                StreamBridgeResolver.Shared.IsJioSaavnEnabled = on;
-                StreamBridgeResolver.Shared.ClearCaches();
-            })));
+            MakeToggleRow("Enable JioSaavn 320k", "OFF by default (uses InnerTube primary)", SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled), on => { SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = on, "bridgeJioSaavnEnabled"); StreamBridgeResolver.Shared.IsJioSaavnEnabled = on; StreamBridgeResolver.Shared.ClearCaches(); })));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "AutoMix (5s Equal-Power Crossfade)", "Cosine/sine blend between tracks", "automix crossfade transition blend", () =>
             MakeToggleRow("AutoMix (5s Crossfade)", "Smooth equal-power transitions", AutoMixEngine.Shared.IsEnabled, on => AutoMixEngine.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Auto-Suggest Next (Smart Radio)", "Keep playing matching tracks via WatchNext", "smart radio autosuggest queue next", () =>
             MakeToggleRow("Smart Radio", "Auto-suggests matching next songs", SmartRadioService.Shared.IsEnabled, on => SmartRadioService.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "EQUALIZER", "10-Band Equalizer", $"Preset: {EqualizerEngine.Shared.ActivePresetName}", "equalizer eq bass treble autoeq presets", MakeEqualizerInlinePanel));
         list.Add(new(SettingsCategory.Audio, "STREAM AUDIO CACHE", "Audio Cache Storage", StreamAudioCache.Shared.FormattedSummary, "cache disk storage limit clear", () =>
-            MakeActionRow("Stream Audio Cache", StreamAudioCache.Shared.FormattedSummary, "Clear Cache", () => { StreamAudioCache.Shared.Clear(); RenderActiveView(); return Task.CompletedTask; })));
+            MakeActionRow("Stream Audio Cache", StreamAudioCache.Shared.FormattedSummary, "Clear Cache", () => { StreamAudioCache.Shared.Clear(); RenderActiveView(animate: false); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Audio, "STREAMING ADDONS", "Custom Audio Addons (Muzo Data)", "Add HTTPS addon URLs & DPAPI keys", "addons muzo lossless flac kouzu", MakeAddonsInlinePanel));
         list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Focus Audio (App-Only Volume)", "Control Mooziac independently of Windows volume", "volume focus app only", () =>
             MakeToggleRow("Focus Audio", "Independent app volume", AppVolumeManager.Shared.IsAppVolumeOnly, on => AppVolumeManager.Shared.IsAppVolumeOnly = on)));
@@ -958,33 +1595,23 @@ public sealed class MooziacHubWindow : WindowEx
             MakeToggleRow("Loudness Leveling", "Consistent perceived loudness", AppVolumeManager.Shared.IsLoudnessNormalizationEnabled, on => AppVolumeManager.Shared.IsLoudnessNormalizationEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Prevent Wake Auto-Play", "Block automatic resume after sleep/unlock", "wake sleep autoplay prevent", () =>
             MakeToggleRow("Prevent Wake Auto-Play", "Suppresses spurious media keys", NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled, on => NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled = on)));
-        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Gamer Mode (Low-CPU)", "Reduce CPU usage when minimized or in games", "gamer low cpu mode fps", () =>
-            MakeToggleRow("Gamer Mode (Low-CPU)", "Minimal background resource use", SettingsService.Shared.Read(d => d.GamerLowCpuMode), on => SettingsService.Shared.Update(d => d.GamerLowCpuMode = on, "gamerLowCpuMode"))));
-        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Streamer Mode (DMCA Lock)", "Protect live streams from copyrighted audio", "streamer dmca lock obs", () =>
-            MakeToggleRow("Streamer Mode (DMCA Lock)", "DMCA-safe playback guard", SettingsService.Shared.Read(d => d.StreamerModeEnabled), on => SettingsService.Shared.Update(d => d.StreamerModeEnabled = on))));
-        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Auto-Duck Game Volume", "Lower volume smoothly during voice activity", "auto duck game voice volume", () =>
-            MakeToggleRow("Auto-Duck Volume", "Smart ducking during calls/games", SettingsService.Shared.Read(d => d.AutoDuckEnabled), on => SettingsService.Shared.Update(d => d.AutoDuckEnabled = on))));
 
-        // 3. Video & Hero Mode (Zero-WebView Fullscreen Video + WebView2 YouTube Window)
         list.Add(new(SettingsCategory.Video, "FULLSCREEN VIDEO STAGE", "Open Zero-WebView Video Stage", "MP4 muted video synced to NativeAudioPlayer (Z = crop)", "fullscreen video hero stage mp4 crop", () =>
             MakeActionRow("Fullscreen Video Stage", "Fill / Crop 1.2× / Crop 1.4× / Fit (press Z)", "Launch Stage", () => { FullscreenVideoWindow.ShowInstance(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Video, "FULLSCREEN VIDEO STAGE", "Hero Video Quality Cap", $"{SettingsService.Shared.Read(d => d.HeroVideoMaxHeight)}p", "hero video quality cap 480 720 1080", MakeHeroVideoCapRow));
-        list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "Open YouTube Video Window", "WebView2 kept strictly for watching YouTube videos", "youtube video mode window", () =>
-            MakeActionRow("YouTube Video Mode", "Opens the dedicated video window", "Open YouTube", () => { YouTubeMainWindow.Shared.ShowAndInitialize(); return Task.CompletedTask; })));
-        list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "YouTube Preferred Quality", SettingsService.Shared.Read(d => d.YouTube.PreferredQuality), "quality 4k 1080 720 resolution", () => MakeYtQualityRow()));
+        list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "Open Embedded YouTube Mode", "Watch YouTube inside this Mooziac Hub window", "youtube video mode embedded", () =>
+            MakeActionRow("YouTube Video Mode", "Embedded inside Hub with full sidebar tools", "Open YouTube", () => { EnterYouTubeMode(); return Task.CompletedTask; })));
+        list.Add(new(SettingsCategory.Video, "YOUTUBE VIDEO MODE", "YouTube Preferred Quality", SettingsService.Shared.Read(d => d.YouTube.PreferredQuality), "quality 4k 1080 720 resolution", MakeYtQualityRow));
 
-        // 4. Lyrics
         list.Add(new(SettingsCategory.Lyrics, "LIVE LYRICS", "Fullscreen Lyrics Stage", "Apple Music-style blurred poster + word-synced lyrics", "fullscreen lyrics stage word ttml", () =>
             MakeActionRow("Fullscreen Lyrics Stage", "BetterLyrics TTML word sync + click-to-seek", "Launch Lyrics", () => { FullscreenLyricsStageWindow.ShowInstance(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Lyrics, "LIVE LYRICS", "Live Lyric Flow (Floating Bar)", "Always-on-top synced lyrics HUD", "lyrics floating bar hud", () =>
             MakeToggleRow("Live Lyric Flow", "Synced lyric strip on desktop", FloatingLyricsBarWindow.Shared.IsEnabled, on => FloatingLyricsBarWindow.Shared.IsEnabled = on)));
 
-        // 5. Appearance & Window
         list.Add(new(SettingsCategory.Appearance, "THEME", "Player Design", ArtworkThemeManager.Shared.CurrentDesign.ToStorageString(), "theme oled dark glass liquid adaptive", MakeThemeRow));
         list.Add(new(SettingsCategory.Appearance, "WINDOW", "Launch at Login", "Start Mooziac automatically in tray", "startup login launch boot", () =>
             MakeToggleRow("Launch at Login", "Auto-start with Windows", LaunchAtLoginManager.IsEnabled, on => _ = LaunchAtLoginManager.SetEnabled(on))));
 
-        // 6. Ad Block & Privacy
         list.Add(new(SettingsCategory.Privacy, "YOUTUBE PROTECTION", "Ad Blocker", "Block YouTube video ads in Video Mode", "adblock ads privacy", () =>
             MakeToggleRow("Ad Blocker", "Enabled for YouTube Video Mode", SettingsService.Shared.Read(d => d.YouTube.AdBlockEnabled), on => SettingsService.Shared.Update(d => d.YouTube.AdBlockEnabled = on))));
         list.Add(new(SettingsCategory.Privacy, "YOUTUBE PROTECTION", "SponsorBlock Auto-Skip", "Skip sponsored video segments automatically", "sponsorblock skip sponsor", () =>
@@ -992,7 +1619,6 @@ public sealed class MooziacHubWindow : WindowEx
         list.Add(new(SettingsCategory.Privacy, "YOUTUBE PROTECTION", "Hide YouTube Shorts", "Clean video feed without Shorts shelves", "shorts hide privacy", () =>
             MakeToggleRow("Hide Shorts", "Hide Shorts in YouTube Video Mode", SettingsService.Shared.Read(d => d.YouTube.HideShorts), on => SettingsService.Shared.Update(d => d.YouTube.HideShorts = on))));
 
-        // 7. Shortcuts & Connect
         list.Add(new(SettingsCategory.Shortcuts, "GLOBAL HOTKEYS", "Global Media Hotkeys", "Ctrl+Alt & Win+Shift media shortcuts", "hotkeys shortcuts keyboard", () =>
             MakeToggleRow("Global Hotkeys", "Works inside games & fullscreen apps", GlobalHotKeyManager.Shared.IsEnabled, on => GlobalHotKeyManager.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Shortcuts, "GLOBAL HOTKEYS", "Keyboard Shortcuts Guide", "View all active hotkeys", "shortcuts keys list", () =>
@@ -1002,17 +1628,14 @@ public sealed class MooziacHubWindow : WindowEx
         list.Add(new(SettingsCategory.Shortcuts, "DEVICES & CAST", "Cast to Device", "Stream playback to Chromecast on Wi-Fi", "cast chromecast tv speaker", () =>
             MakeActionRow("Cast to Device", "Enter Chromecast IP on LAN", "Open Cast", () => { new MooziacCastWindow().Activate(); return Task.CompletedTask; })));
 
-        // 8. Gestures
         list.Add(new(SettingsCategory.Gestures, "CONTROLS", "Edge Scroll Volume", "Scroll tray icon / edge for volume", "gesture scroll volume edge", () =>
             MakeToggleRow("Edge Scroll Volume", "Smooth wheel volume adjustment", EdgeWheelController.Shared.IsRightEdgeEnabled, on => EdgeWheelController.Shared.IsRightEdgeEnabled = on)));
         list.Add(new(SettingsCategory.Gestures, "CONTROLS", "Gesture Guide", "Visual guide to drag, drop & swipe actions", "gesture guide tutorial", () =>
             MakeActionRow("Gesture Guide", "Open visual guide", "Open", () => { GestureTutorialWindow.ShowInstance(); return Task.CompletedTask; })));
 
-        // 9. Library & Downloads
         list.Add(new(SettingsCategory.Library, "HISTORY", "Clear Listening History", "Remove recently played items", "history clear reset", () =>
-            MakeActionRow("Listening History", $"{HistoryManager.Shared.FetchHistoryCount()} items saved", "Clear", () => { HistoryManager.Shared.ClearHistory(); RenderActiveView(); return Task.CompletedTask; })));
+            MakeActionRow("Listening History", $"{HistoryManager.Shared.FetchHistoryCount()} items saved", "Clear", () => { HistoryManager.Shared.ClearHistory(); RenderActiveView(animate: false); return Task.CompletedTask; })));
 
-        // 10. Updates & Support (NO "Open YTMusic"!)
         list.Add(new(SettingsCategory.Updates, "DISCORD PRESENCE", "Discord Status", "Broadcast live playing track on Discord", "discord rpc status presence", () =>
             MakeToggleRow("Discord Rich Presence", "Show active song on Discord", DiscordRPCManager.Shared.IsEnabled, on => DiscordRPCManager.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Updates, "DISCORD PRESENCE", "Hide Mooziac Branding (Discord)", "Show only song title without Mooziac tag", "discord hide branding privacy", () =>
@@ -1023,8 +1646,6 @@ public sealed class MooziacHubWindow : WindowEx
             MakeActionRow($"Mooziac v{UpdateManager.Shared.CurrentVersion}", "Check GitHub for newer Windows builds", "Check Now", async () => { await UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: true); })));
         list.Add(new(SettingsCategory.Updates, "UPDATES & HELP", "Join Discord", "Community support & bug reports", "discord community help", () =>
             MakeActionRow("Discord Server", "Join the Mooziac community", "Open", () => { OpenUrl("https://discord.gg/mooziac"); return Task.CompletedTask; })));
-        list.Add(new(SettingsCategory.Updates, "APPS", "Open YouTube (Video Mode)", "Watch YouTube videos in dedicated window", "youtube video mode", () =>
-            MakeActionRow("YouTube Video Mode", "Dedicated WebView2 video window", "Open", () => { YouTubeMainWindow.Shared.ShowAndInitialize(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Updates, "APP", "Quit Mooziac", "Close Mooziac completely", "quit exit close", () =>
             MakeActionRow("Quit Mooziac", "Stop playback and exit", "Quit", () => { Application.Current.Exit(); return Task.CompletedTask; })));
 
@@ -1036,13 +1657,11 @@ public sealed class MooziacHubWindow : WindowEx
     {
         var items = new (string Group, string Glyph, string Title, string Sub, Color? Tint, Action OnClick)[]
         {
-            ("APPS & MODES", "\uE714", "YouTube Mode", "Open dedicated YouTube Video window", null, () => YouTubeMainWindow.Shared.ShowAndInitialize()),
-
+            ("APPS & MODES", "\uE714", "YouTube Mode", "Open embedded YouTube inside this window", null, () => EnterYouTubeMode()),
             ("DEVICES & CONTROLS", "\uE8EA", "Remote Control", "Control Mooziac from your phone (Connect)", null, () => MooziacConnectWindow.ShowSingleton()),
             ("DEVICES & CONTROLS", "\uEC15", "Cast to Device", "Stream playback to speakers or TVs", null, () => new MooziacCastWindow().Activate()),
             ("DEVICES & CONTROLS", "\uE765", "Customize Shortcuts", "Edit global media & lyrics hotkeys", null, () => KeyboardShortcutsWindow.ShowInstance()),
             ("DEVICES & CONTROLS", "\uE8B0", "Gesture Tutorial", "Visual guide for edge gestures & controls", null, () => GestureTutorialWindow.ShowInstance()),
-
             ("SYSTEM & COMMUNITY", "\uE896", "Check for Updates", "Look for newer Mooziac builds", null, () => _ = UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: true)),
             ("SYSTEM & COMMUNITY", "\uE897", "Support", "Open Mooziac documentation & help", null, () => OpenUrl("https://mooziac.pages.dev/support")),
             ("SYSTEM & COMMUNITY", "\uE8F2", "Join Discord", "Community updates & feedback", null, () => OpenUrl("https://discord.gg/mooziac")),
@@ -1050,18 +1669,12 @@ public sealed class MooziacHubWindow : WindowEx
         };
 
         string q = _searchQuery.Trim();
-        var filtered = string.IsNullOrEmpty(q)
-            ? items
-            : items.Where(it => it.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                             || it.Sub.Contains(q, StringComparison.OrdinalIgnoreCase)
-                             || it.Group.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
-
+        var filtered = string.IsNullOrEmpty(q) ? items : items.Where(it => it.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || it.Sub.Contains(q, StringComparison.OrdinalIgnoreCase) || it.Group.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (filtered.Length == 0)
         {
             _mainContent.Children.Add(new TextBlock { Text = "No matching quick apps.", FontSize = 12.5, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
             return;
         }
-
         foreach (var grp in filtered.GroupBy(it => it.Group))
         {
             _mainContent.Children.Add(MakeSectionHeader(grp.Key));
@@ -1072,27 +1685,14 @@ public sealed class MooziacHubWindow : WindowEx
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
                 var accent = item.Tint ?? _tokens.Accent;
-                var iconBox = new Border
-                {
-                    Width = 30,
-                    Height = 30,
-                    CornerRadius = new CornerRadius(8),
-                    Background = new SolidColorBrush(Color.FromArgb(40, accent.R, accent.G, accent.B)),
-                    Child = new FontIcon { Glyph = item.Glyph, FontSize = 14, Foreground = new SolidColorBrush(accent) }
-                };
+                var iconBox = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromArgb(40, accent.R, accent.G, accent.B)), Child = new FontIcon { Glyph = item.Glyph, FontSize = 14, Foreground = new SolidColorBrush(accent) } };
                 var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
                 text.Children.Add(new TextBlock { Text = item.Title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(item.Tint ?? _tokens.TextPrimary) });
                 text.Children.Add(new TextBlock { Text = item.Sub, FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
                 var chevron = new FontIcon { Glyph = "\uE76C", FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextTertiary), VerticalAlignment = VerticalAlignment.Center };
-
-                Grid.SetColumn(iconBox, 0);
-                Grid.SetColumn(text, 1);
-                Grid.SetColumn(chevron, 2);
-                row.Children.Add(iconBox);
-                row.Children.Add(text);
-                row.Children.Add(chevron);
+                Grid.SetColumn(iconBox, 0); Grid.SetColumn(text, 1); Grid.SetColumn(chevron, 2);
+                row.Children.Add(iconBox); row.Children.Add(text); row.Children.Add(chevron);
                 card.Child = row;
                 var action = item.OnClick;
                 card.Tapped += (_, _) => action();
@@ -1104,11 +1704,8 @@ public sealed class MooziacHubWindow : WindowEx
     // ─── Inline Setting Row Builders ───────────────────────────────────────────
     private FrameworkElement MakeSectionHeader(string text) => new TextBlock
     {
-        Text = text,
-        FontSize = 10,
-        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-        CharacterSpacing = 70,
-        Margin = new Thickness(4, 8, 0, 2),
+        Text = text, FontSize = 10, FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+        CharacterSpacing = 70, Margin = new Thickness(4, 6, 0, 0),
         Foreground = new SolidColorBrush(_tokens.TextTertiary)
     };
 
@@ -1123,10 +1720,8 @@ public sealed class MooziacHubWindow : WindowEx
         t.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
         var sw = new ToggleSwitch { IsOn = initial, OnContent = "", OffContent = "", MinWidth = 44 };
         sw.Toggled += (_, _) => onChanged(sw.IsOn);
-        Grid.SetColumn(t, 0);
-        Grid.SetColumn(sw, 1);
-        grid.Children.Add(t);
-        grid.Children.Add(sw);
+        Grid.SetColumn(t, 0); Grid.SetColumn(sw, 1);
+        grid.Children.Add(t); grid.Children.Add(sw);
         card.Child = grid;
         return card;
     }
@@ -1142,10 +1737,8 @@ public sealed class MooziacHubWindow : WindowEx
         t.Children.Add(new TextBlock { Text = sub, FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
         var btn = new Button { Content = btnText, Padding = new Thickness(12, 4, 12, 4) };
         btn.Click += async (_, _) => { btn.IsEnabled = false; try { await onClick(); } finally { btn.IsEnabled = true; } };
-        Grid.SetColumn(t, 0);
-        Grid.SetColumn(btn, 1);
-        grid.Children.Add(t);
-        grid.Children.Add(btn);
+        Grid.SetColumn(t, 0); Grid.SetColumn(btn, 1);
+        grid.Children.Add(t); grid.Children.Add(btn);
         card.Child = grid;
         return card;
     }
@@ -1154,8 +1747,7 @@ public sealed class MooziacHubWindow : WindowEx
     {
         var card = MakeCard(new Thickness(14, 10, 14, 10));
         var combo = new ComboBox { Header = "Stream Routing Mode", Width = 240 };
-        foreach (var mode in new[] { StreamRoutingMode.Auto, StreamRoutingMode.InnerTubeFirst, StreamRoutingMode.JioSaavnFirst })
-            combo.Items.Add(mode.DisplayName());
+        foreach (var mode in new[] { StreamRoutingMode.Auto, StreamRoutingMode.InnerTubeFirst, StreamRoutingMode.JioSaavnFirst }) combo.Items.Add(mode.DisplayName());
         var cur = StreamRoutingModeExtensions.Parse(SettingsService.Shared.Read(d => d.BridgeRoutingMode));
         combo.SelectedIndex = cur switch { StreamRoutingMode.InnerTubeFirst => 1, StreamRoutingMode.JioSaavnFirst => 2, _ => 0 };
         combo.SelectionChanged += (_, _) =>
@@ -1188,13 +1780,8 @@ public sealed class MooziacHubWindow : WindowEx
         var combo = new ComboBox { Header = "Hero Video Max Resolution", Width = 200 };
         int[] caps = [480, 720, 1080];
         foreach (int h in caps) combo.Items.Add($"{h}p");
-        int cur = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
-        combo.SelectedIndex = Math.Max(0, Array.IndexOf(caps, cur));
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (combo.SelectedIndex >= 0 && combo.SelectedIndex < caps.Length)
-                SettingsService.Shared.Update(d => d.HeroVideoMaxHeight = caps[combo.SelectedIndex], "heroVideoMaxHeight");
-        };
+        combo.SelectedIndex = Math.Max(0, Array.IndexOf(caps, SettingsService.Shared.Read(d => d.HeroVideoMaxHeight)));
+        combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0 && combo.SelectedIndex < caps.Length) SettingsService.Shared.Update(d => d.HeroVideoMaxHeight = caps[combo.SelectedIndex], "heroVideoMaxHeight"); };
         card.Child = combo;
         return card;
     }
@@ -1205,10 +1792,7 @@ public sealed class MooziacHubWindow : WindowEx
         var combo = new ComboBox { Header = "Preferred Video Quality", Width = 200 };
         foreach (string q in new[] { "hd2160", "hd1440", "hd1080", "hd720", "auto" }) combo.Items.Add(q);
         combo.SelectedItem = SettingsService.Shared.Read(d => d.YouTube.PreferredQuality);
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (combo.SelectedItem is string s) SettingsService.Shared.Update(d => d.YouTube.PreferredQuality = s);
-        };
+        combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is string s) SettingsService.Shared.Update(d => d.YouTube.PreferredQuality = s); };
         card.Child = combo;
         return card;
     }
@@ -1223,10 +1807,8 @@ public sealed class MooziacHubWindow : WindowEx
         var ah = new ToggleSwitch { Header = "Auto Headroom", IsOn = EqualizerEngine.Shared.AutoHeadroom };
         ah.Toggled += (_, _) => EqualizerEngine.Shared.AutoHeadroom = ah.IsOn;
         var reset = new Button { Content = "Reset", VerticalAlignment = VerticalAlignment.Bottom };
-        reset.Click += (_, _) => { EqualizerEngine.Shared.Reset(); RenderActiveView(); };
-        top.Children.Add(en);
-        top.Children.Add(ah);
-        top.Children.Add(reset);
+        reset.Click += (_, _) => { EqualizerEngine.Shared.Reset(); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+        top.Children.Add(en); top.Children.Add(ah); top.Children.Add(reset);
         stack.Children.Add(top);
         stack.Children.Add(new EqCurveCanvas());
 
@@ -1240,21 +1822,15 @@ public sealed class MooziacHubWindow : WindowEx
             var valTb = new TextBlock { Text = $"{gains[i]:+0;-0;0}", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center };
             var sl = new Slider { Orientation = Orientation.Vertical, Height = 120, Minimum = -EqualizerEngine.MaxDb, Maximum = EqualizerEngine.MaxDb, StepFrequency = 0.5, Value = gains[i] };
             sl.ValueChanged += (_, e) => { EqualizerEngine.Shared.SetBandGain(idx, (float)e.NewValue); valTb.Text = $"{e.NewValue:+0.0;-0.0;0}"; };
-            col.Children.Add(valTb);
-            col.Children.Add(sl);
-            col.Children.Add(new TextBlock { Text = EqualizerEngine.Labels[i], FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center });
-            Grid.SetColumn(col, i);
-            bands.Children.Add(col);
+            col.Children.Add(valTb); col.Children.Add(sl); col.Children.Add(new TextBlock { Text = EqualizerEngine.Labels[i], FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center });
+            Grid.SetColumn(col, i); bands.Children.Add(col);
         }
         stack.Children.Add(bands);
 
         var presets = new ComboBox { Header = "Preset", Width = 200 };
         foreach (var pr in EqualizerEngine.Presets) presets.Items.Add(pr.Name);
         presets.SelectedItem = EqualizerEngine.Shared.ActivePresetName;
-        presets.SelectionChanged += (_, _) =>
-        {
-            if (presets.SelectedItem is string s) { EqualizerEngine.Shared.ApplyPreset(s); RenderActiveView(); }
-        };
+        presets.SelectionChanged += (_, _) => { if (presets.SelectedItem is string s) { EqualizerEngine.Shared.ApplyPreset(s); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); } };
         stack.Children.Add(presets);
         card.Child = stack;
         return card;
@@ -1274,12 +1850,9 @@ public sealed class MooziacHubWindow : WindowEx
             if (string.IsNullOrWhiteSpace(urlBox.Text)) return;
             AddonStreamProvider.Shared.Add(new AudioAddon { Name = urlBox.Text.Trim(), Url = urlBox.Text.Trim() }, keyBox.Password);
             WebViewTokenBridge.Shared.PersistAddons();
-            RenderActiveView();
+            RenderActiveView(animate: false);
         };
-        st.Children.Add(en);
-        st.Children.Add(urlBox);
-        st.Children.Add(keyBox);
-        st.Children.Add(addBtn);
+        st.Children.Add(en); st.Children.Add(urlBox); st.Children.Add(keyBox); st.Children.Add(addBtn);
         foreach (var a in AddonStreamProvider.Shared.Addons)
         {
             var r = new Grid();
@@ -1288,9 +1861,8 @@ public sealed class MooziacHubWindow : WindowEx
             r.Children.Add(new TextBlock { Text = a.Url, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
             var rem = new Button { Content = "Remove", FontSize = 10.5 };
             string id = a.Id;
-            rem.Click += (_, _) => { AddonStreamProvider.Shared.Remove(id); WebViewTokenBridge.Shared.PersistAddons(); RenderActiveView(); };
-            Grid.SetColumn(rem, 1);
-            r.Children.Add(rem);
+            rem.Click += (_, _) => { AddonStreamProvider.Shared.Remove(id); WebViewTokenBridge.Shared.PersistAddons(); RenderActiveView(animate: false); };
+            Grid.SetColumn(rem, 1); r.Children.Add(rem);
             st.Children.Add(r);
         }
         card.Child = st;
@@ -1308,14 +1880,7 @@ public sealed class MooziacHubWindow : WindowEx
 
     private static Button MakeHeaderIconBtn(string glyph, string tooltip, Action onClick)
     {
-        var btn = new Button
-        {
-            Width = 32,
-            Height = 32,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(16),
-            Content = new FontIcon { Glyph = glyph, FontSize = 13 }
-        };
+        var btn = new Button { Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16), Content = new FontIcon { Glyph = glyph, FontSize = 13 } };
         ToolTipService.SetToolTip(btn, tooltip);
         btn.Click += (_, _) => onClick();
         return btn;
@@ -1340,8 +1905,8 @@ public sealed class MooziacHubWindow : WindowEx
     {
         SettingsCategory.Account => "Google sign-in, YTM sync, Last.fm & ListenBrainz",
         SettingsCategory.Audio => "Routing, JioSaavn 320k, 10-Band EQ, Addons & Cache",
-        SettingsCategory.Video => "YouTube Video Mode quality & launcher",
-        SettingsCategory.Lyrics => "Live Lyric Flow floating desktop HUD",
+        SettingsCategory.Video => "Embedded YouTube Video Mode & Hero stage",
+        SettingsCategory.Lyrics => "Live Lyric Flow & Fullscreen TTML Stage",
         SettingsCategory.Appearance => "Themes, OLED Black & Launch at Login",
         SettingsCategory.Privacy => "Ad Blocker, SponsorBlock & Hide Shorts",
         SettingsCategory.Shortcuts => "Global hotkeys, Android LAN handoff & Cast",

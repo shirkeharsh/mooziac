@@ -76,16 +76,21 @@ public sealed class MooziacConnectServer
         {
             _cts = new CancellationTokenSource();
             _listener = new TcpListener(IPAddress.Any, ControlPort);
+            _listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             _listener.Start();
-            _beacon = new UdpClient { EnableBroadcast = true };
+            _beacon = new UdpClient();
+            _beacon.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            _beacon.EnableBroadcast = true;
             IsRunning = true;
+            Program.LogStartup($"MooziacConnectServer started on {GetLocalIp()}:{ControlPort} (UDP beacon {DiscoveryPort}, ZeroPIN={SettingsService.Shared.Read(d => d.ConnectZeroPinLan)})");
             _ = AcceptLoopAsync(_cts.Token);
             _ = BeaconLoopAsync(_cts.Token);
             _ = BroadcastStateLoopAsync(_cts.Token);
             StatusChanged?.Invoke();
         }
-        catch
+        catch (Exception ex)
         {
+            Program.LogStartup($"MooziacConnectServer.Start failed: {ex.Message}");
             Stop();
         }
     }
@@ -191,6 +196,7 @@ public sealed class MooziacConnectServer
                 {
                     authenticated = true;
                     lock (_lock) _clients.Add(client);
+                    Program.LogStartup($"MooziacConnectServer client authenticated: {client.Client.RemoteEndPoint}");
                     StatusChanged?.Invoke();
                     await SendStateToAsync(stream, ct).ConfigureAwait(false);
                 }

@@ -20,6 +20,7 @@ public sealed class MooziacConnectWindow : WindowEx
     private readonly TextBlock _pinText = new();
     private readonly TextBlock _endpointText = new();
     private readonly TextBlock _clientsText = new();
+    private bool _suppressToggle;
 
     public static void ShowSingleton()
     {
@@ -85,7 +86,11 @@ public sealed class MooziacConnectWindow : WindowEx
 
         _enableToggle.Header = "Enable Remote Control";
         _enableToggle.IsOn = MooziacConnectServer.Shared.IsRunning;
-        _enableToggle.Toggled += (_, _) => MooziacConnectServer.Shared.SetEnabled(_enableToggle.IsOn);
+        _enableToggle.Toggled += (_, _) =>
+        {
+            if (_suppressToggle) return;
+            MooziacConnectServer.Shared.SetEnabled(_enableToggle.IsOn);
+        };
         root.Children.Add(_enableToggle);
 
         var pinCard = new Border
@@ -151,13 +156,16 @@ public sealed class MooziacConnectWindow : WindowEx
     private void Refresh()
     {
         var srv = MooziacConnectServer.Shared;
-        _enableToggle.IsOn = srv.IsRunning;
+        _suppressToggle = true;
+        try { _enableToggle.IsOn = srv.IsRunning; }
+        finally { _suppressToggle = false; }
         _pinText.Text = srv.Pin;
+        bool zeroPin = Core.Settings.SettingsService.Shared.Read(d => d.ConnectZeroPinLan);
         _endpointText.Text = srv.IsRunning
-            ? $"{srv.GetLocalIp()}:{MooziacConnectServer.ControlPort} · {srv.DeviceName}"
+            ? $"{srv.GetLocalIp()}:{MooziacConnectServer.ControlPort} · {srv.DeviceName}{(zeroPin ? " · Auto-discover ON" : "")}"
             : "Server is stopped";
         _clientsText.Text = srv.ConnectedCount == 0
-            ? "No phones connected"
+            ? "Listening on Wi-Fi — open Mooziac on Android to auto-connect"
             : $"{srv.ConnectedCount} phone(s) connected";
     }
 }

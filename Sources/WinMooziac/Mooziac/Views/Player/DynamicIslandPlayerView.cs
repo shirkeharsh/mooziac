@@ -397,13 +397,13 @@ public sealed class DynamicIslandPlayerView : Grid
             _hubLogoImage = new Image
             {
                 Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(logoPath)),
-                Width = 15,
-                Height = 15,
+                Width = 12,
+                Height = 12,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                // Optically lift 1px to center with adjacent Jam & '...' icons (exact macOS Core.swift)
-                Margin = new Thickness(0, -1, 0, 1)
+                // Match adjacent Jam & '...' optical weight (slightly smaller than 15px)
+                Margin = new Thickness(0, -0.5, 0, 0.5)
             };
             _hubWindowBtn.Content = _hubLogoImage;
         }
@@ -424,7 +424,8 @@ public sealed class DynamicIslandPlayerView : Grid
 
         ConfigureBtn(_settingsBtn, "\uE712", 11.5, "Player Preferences", 18, AppIcons.MoreDots);
 
-        _topRightStack.Children.Add(_sourceBadge);
+        // Source badge intentionally hidden on miniplayer (lives inside Mooziac Hub only).
+        _sourceBadge.Visibility = Visibility.Collapsed;
         _topRightStack.Children.Add(_hqBadge);
         _topRightStack.Children.Add(_hubWindowBtn);
         _topRightStack.Children.Add(_jamBtnHost);

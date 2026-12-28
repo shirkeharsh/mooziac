@@ -171,6 +171,11 @@ public sealed class TrayIconManager : IDisposable
         _flyoutWindow.ShowAnimated(anchor);
     }
 
+    public void HideFlyout()
+    {
+        _flyoutWindow?.HideAnimated();
+    }
+
     private void OnReconnected() => _flyoutWindow?.DispatcherQueue.TryEnqueue(PlaylistSyncManager.Shared.Schedule);
 
     private bool _showingInvite;
