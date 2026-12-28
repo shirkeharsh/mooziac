@@ -94,7 +94,7 @@ public sealed class InnerTubeStreamProvider
                 if (stream is not null)
                 {
                     results.Add(stream);
-                    if (stream.BitrateKbps >= 128)
+                    if (stream.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase) && stream.BitrateKbps >= 96)
                         break;
                 }
             }
@@ -108,7 +108,10 @@ public sealed class InnerTubeStreamProvider
         if (results.Count == 0)
             throw new StreamBridgeException(lastError);
 
-        return results.OrderByDescending(s => s.QualityScore).ToList();
+        return results
+            .OrderByDescending(s => s.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(s => s.QualityScore)
+            .ToList();
     }
 
     /// <summary>Resolves a direct muted MP4 video stream URL for native zero-WebView Hero/Fullscreen Video Mode.</summary>
@@ -273,7 +276,12 @@ public sealed class InnerTubeStreamProvider
         if (candidates.Count == 0 && sd.TryGetProperty("formats", out var pf) && pf.ValueKind == JsonValueKind.Array)
             CollectAudioFormats(pf, profile, videoId, root, candidates);
 
-        return candidates.OrderByDescending(c => c.QualityScore).FirstOrDefault();
+        // Prefer audio/mp4 (AAC/M4A) over audio/webm (Opus) because Windows MediaFoundationReader
+        // decodes AAC/M4A natively everywhere without extra codec packs or stalling.
+        return candidates
+            .OrderByDescending(c => c.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(c => c.QualityScore)
+            .FirstOrDefault();
     }
 
     private static void CollectAudioFormats(

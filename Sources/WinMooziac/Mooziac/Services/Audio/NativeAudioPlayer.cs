@@ -730,8 +730,10 @@ public sealed class NativeAudioPlayer : IDisposable
                 _waveOut = waveOut;
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                string host = isHttp && Uri.TryCreate(filePath, UriKind.Absolute, out var u) ? u.Host : Path.GetExtension(filePath);
+                Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Error("AUDIO", $"OpenAudioFile failed ({host}): {ex.GetType().Name}: {ex.Message}");
                 DisposePlayer();
                 return false;
             }

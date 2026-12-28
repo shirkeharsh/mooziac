@@ -232,22 +232,29 @@ public sealed class BridgePlayerEngine
 
             if (result.Stream is null)
             {
+                BridgeIssueLogger.Shared.Error("BRIDGE_ENGINE", $"No stream resolved for vid={videoId} title='{title}'");
                 ClearActive(notify: true);
                 return false;
             }
 
+            BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"Resolved vid={videoId} -> {result.Stream.Provider.Badge()} {result.Stream.MimeType} {result.Stream.BitrateKbps}kbps ({result.Stream.Detail})");
             _pendingFallbacks = result.FallbackStreams;
             if (await TryStartStreamOnUiThreadAsync(result.Stream, query, artworkUrl, autoplay).ConfigureAwait(false))
                 return true;
 
-            // Try lower-ranked fallback streams before falling back to WebView2.
+            BridgeIssueLogger.Shared.Warn("BRIDGE_ENGINE", $"Primary failed to start for vid={videoId} ({result.Stream.Provider.Badge()} {result.Stream.MimeType}), trying {_pendingFallbacks.Count} fallback(s)");
+            // Try lower-ranked fallback streams before falling back.
             foreach (var fb in _pendingFallbacks)
             {
                 if (cts.IsCancellationRequested) return true;
                 if (await TryStartStreamOnUiThreadAsync(fb, query, artworkUrl, autoplay).ConfigureAwait(false))
+                {
+                    BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"Fallback started for vid={videoId} -> {fb.Provider.Badge()} {fb.MimeType}");
                     return true;
+                }
             }
 
+            BridgeIssueLogger.Shared.Error("BRIDGE_ENGINE", $"All candidates failed to start for vid={videoId}");
             ClearActive(notify: true);
             return false;
         }
@@ -312,8 +319,9 @@ public sealed class BridgePlayerEngine
             {
                 tcs.TrySetResult(TryStartStream(stream, query, artworkUrl, autoplay));
             }
-            catch
+            catch (Exception ex)
             {
+                BridgeIssueLogger.Shared.Error("BRIDGE_ENGINE", $"TryStartStream threw: {ex.GetType().Name}: {ex.Message}");
                 tcs.TrySetResult(false);
             }
         });
