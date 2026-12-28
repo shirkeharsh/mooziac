@@ -75,6 +75,7 @@ public sealed class FullscreenVideoWindow : WindowEx
 
     private AspectMode _aspectMode = AspectMode.Fill;
     private bool _showLyrics;
+    private bool _isClosing;
     private string _loadedVideoId = "";
     private DispatcherQueueTimer? _syncTimer;
     private DispatcherQueueTimer? _hudHideTimer;
@@ -84,9 +85,7 @@ public sealed class FullscreenVideoWindow : WindowEx
         Title = "Mooziac — Video Stage";
         IsResizable = true;
         IsMaximizable = true;
-        this.Maximize();
 
-        _playerEl.SetMediaPlayer(_mediaPlayer);
         BuildUi();
         HookEvents();
 
@@ -98,8 +97,16 @@ public sealed class FullscreenVideoWindow : WindowEx
         _playBtn.Content = st.IsPlaying ? "Pause" : "Play";
 
         string? targetVid = !string.IsNullOrWhiteSpace(initialVideoId) ? initialVideoId : st.VideoId;
-        if (!string.IsNullOrWhiteSpace(targetVid))
-            _ = LoadVideoAsync(targetVid);
+        _root.Loaded += (_, _) =>
+        {
+            if (_isClosing) return;
+            try { AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen); }
+            catch { try { this.Maximize(); } catch { } }
+
+            try { _playerEl.SetMediaPlayer(_mediaPlayer); } catch { }
+            if (!string.IsNullOrWhiteSpace(targetVid))
+                _ = LoadVideoAsync(targetVid);
+        };
     }
 
     private void BuildUi()
@@ -180,9 +187,9 @@ public sealed class FullscreenVideoWindow : WindowEx
         _qualityBtn.Click += (_, _) => CycleQuality();
         _lyricToggleBtn.Click += (_, _) => ToggleLyricsOverlay();
         var stageBtn = new Button { Content = "Full Lyrics", Padding = new Thickness(10, 4, 10, 4) };
-        stageBtn.Click += (_, _) => { FullscreenLyricsStageWindow.ShowInstance(); Close(); };
+        stageBtn.Click += (_, _) => { FullscreenLyricsStageWindow.ShowInstance(); SafeClose(); };
         var closeBtn = new Button { Content = "Close", Padding = new Thickness(10, 4, 10, 4) };
-        closeBtn.Click += (_, _) => Close();
+        closeBtn.Click += (_, _) => SafeClose();
 
         right.Children.Add(_timeTb);
         right.Children.Add(prevBtn);
@@ -204,16 +211,54 @@ public sealed class FullscreenVideoWindow : WindowEx
         Content = _root;
     }
 
-    private void HookEvents()
+    private void OnPlaybackStateChanged(PlaybackState st)
     {
-        NowPlayingManager.Shared.StateChanged += st => DispatcherQueue?.TryEnqueue(() =>
+        if (_isClosing) return;
+        DispatcherQueue?.TryEnqueue(() =>
         {
+            if (_isClosing) return;
             _titleTb.Text = string.IsNullOrWhiteSpace(st.Title) ? "Not Playing" : st.Title;
             _playBtn.Content = st.IsPlaying ? "Pause" : "Play";
             _timeTb.Text = $"{FormatTime(st.GetAccurateTime())} / {FormatTime(st.Duration)}";
             if (!string.IsNullOrWhiteSpace(st.VideoId) && st.VideoId != _loadedVideoId)
                 _ = LoadVideoAsync(st.VideoId);
         });
+    }
+
+    private void SafeClose()
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+        CleanupMedia();
+        try { AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default); } catch { }
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            try { Close(); } catch { }
+        });
+    }
+
+    private void CleanupMedia()
+    {
+        NowPlayingManager.Shared.StateChanged -= OnPlaybackStateChanged;
+        _syncTimer?.Stop();
+        _hudHideTimer?.Stop();
+        try { _playerEl.SetMediaPlayer(null); } catch { }
+        try { _mediaPlayer.Pause(); } catch { }
+        try { _mediaPlayer.Dispose(); } catch { }
+    }
+
+    private void HookEvents()
+    {
+        _mediaPlayer.MediaFailed += (_, args) =>
+        {
+            BridgeIssueLogger.Shared.Error("HERO_VIDEO", $"MediaFailed: {args.Error} ({args.ErrorMessage})");
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!_isClosing) _metaTb.Text = "Video playback unavailable for this track";
+            });
+        };
+
+        NowPlayingManager.Shared.StateChanged += OnPlaybackStateChanged;
 
         _syncTimer = DispatcherQueue.CreateTimer();
         _syncTimer.Interval = TimeSpan.FromMilliseconds(350);
@@ -223,14 +268,13 @@ public sealed class FullscreenVideoWindow : WindowEx
         _hudHideTimer = DispatcherQueue.CreateTimer();
         _hudHideTimer.Interval = TimeSpan.FromSeconds(3.5);
         _hudHideTimer.IsRepeating = false;
-        _hudHideTimer.Tick += (_, _) => _hud.Visibility = Visibility.Collapsed;
+        _hudHideTimer.Tick += (_, _) => { if (!_isClosing) _hud.Visibility = Visibility.Collapsed; };
         _hudHideTimer.Start();
 
         Closed += (_, _) =>
         {
-            _syncTimer?.Stop();
-            _hudHideTimer?.Stop();
-            try { _mediaPlayer.Pause(); _mediaPlayer.Dispose(); } catch { }
+            _isClosing = true;
+            CleanupMedia();
         };
     }
 
@@ -261,6 +305,7 @@ public sealed class FullscreenVideoWindow : WindowEx
 
     private void SyncVideoAndLyrics()
     {
+        if (_isClosing) return;
         var st = NowPlayingManager.Shared.CurrentState;
         double cur = st.GetAccurateTime();
         _timeTb.Text = $"{FormatTime(cur)} / {FormatTime(st.Duration)}";
@@ -387,7 +432,7 @@ public sealed class FullscreenVideoWindow : WindowEx
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Escape) { Close(); e.Handled = true; }
+        if (e.Key == VirtualKey.Escape) { SafeClose(); e.Handled = true; }
         else if (e.Key == VirtualKey.Z) { CycleAspectMode(); e.Handled = true; }
         else if (e.Key == VirtualKey.L) { ToggleLyricsOverlay(); e.Handled = true; }
         else if (e.Key == VirtualKey.Space) { NowPlayingManager.Shared.TogglePlayPause(); e.Handled = true; }

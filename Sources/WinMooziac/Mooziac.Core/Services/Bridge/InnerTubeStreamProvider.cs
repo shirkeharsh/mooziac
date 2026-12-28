@@ -154,7 +154,7 @@ public sealed class InnerTubeStreamProvider
                 req.Headers.TryAddWithoutValidation("Origin", origin);
                 req.Headers.TryAddWithoutValidation("X-YouTube-Client-Name", profile.ClientNameHeader);
                 req.Headers.TryAddWithoutValidation("X-YouTube-Client-Version", profile.ClientVersion);
-                req.Headers.TryAddWithoutValidation("Cookie", auth is { HasAuth: true } ? auth.CookieHeader : ConsentCookie);
+                req.Headers.TryAddWithoutValidation("Cookie", ConsentCookie);
 
                 using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) continue;

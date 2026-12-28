@@ -50,6 +50,8 @@ public sealed class PoTokenGenerator
         if (_disabledDueToFailure || string.IsNullOrWhiteSpace(visitorData))
             return null;
 
+        if (_cachedVisitorData == "__UNAVAILABLE__" && DateTimeOffset.UtcNow < _expiresAt)
+            return null;
         if (_cachedVisitorData == visitorData && !string.IsNullOrEmpty(_cachedStreamingPot) && DateTimeOffset.UtcNow < _expiresAt)
             return _cachedStreamingPot;
 
@@ -131,6 +133,39 @@ public sealed class PoTokenGenerator
 
         string challengeJson = bg.GetRawText();
         string integrityPlaceholder = bg.TryGetProperty("program", out var p) ? p.GetString() ?? "" : "";
+        bool hasInlineJs = (bg.TryGetProperty("interpreterJavascript", out var ij)
+                && ij.TryGetProperty("privateDoNotAccessOrElseSafeScriptWrappedValue", out var sv)
+                && !string.IsNullOrEmpty(sv.GetString()))
+            || (bg.TryGetProperty("interpreterScript", out var isc) && !string.IsNullOrEmpty(isc.GetString()));
+
+        if (!hasInlineJs && bg.TryGetProperty("interpreterUrl", out var iu))
+        {
+            string? jsUrl = iu.ValueKind == JsonValueKind.Object && iu.TryGetProperty("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", out var uv)
+                ? uv.GetString()
+                : iu.GetString();
+            if (!string.IsNullOrWhiteSpace(jsUrl))
+            {
+                if (jsUrl.StartsWith("//")) jsUrl = "https:" + jsUrl;
+                try
+                {
+                    string fetchedJs = await _http.GetStringAsync(jsUrl, ct).ConfigureAwait(false);
+                    var dict = JsonSerializer.Deserialize<Dictionary<string, object?>>(challengeJson) ?? [];
+                    dict["interpreterJavascript"] = new { privateDoNotAccessOrElseSafeScriptWrappedValue = fetchedJs };
+                    challengeJson = JsonSerializer.Serialize(dict);
+                    hasInlineJs = !string.IsNullOrEmpty(fetchedJs);
+                }
+                catch { }
+            }
+        }
+
+        if (!hasInlineJs)
+        {
+            // Back off so we don't spawn a temp WebView2 on every song click when Google omits inline JS.
+            _expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
+            _cachedVisitorData = "__UNAVAILABLE__";
+            BridgeIssueLogger.Shared.Warn("POTOKEN", "att/get returned no usable BotGuard JS — cooling down 15m");
+            return null;
+        }
         return string.IsNullOrEmpty(challengeJson) ? null : (challengeJson, integrityPlaceholder);
     }
 
@@ -324,7 +359,9 @@ function snapshot(botguard, args) {
   });
 }
 function runBotGuard(challengeData) {
-  var js = challengeData.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;
+  var js = (challengeData.interpreterJavascript && challengeData.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue)
+    || challengeData.interpreterScript
+    || '';
   if (!js) throw new Error('[BotGuardClient]: No interpreter JS');
   new Function(js)();
   var webPoSignalOutput = [];
