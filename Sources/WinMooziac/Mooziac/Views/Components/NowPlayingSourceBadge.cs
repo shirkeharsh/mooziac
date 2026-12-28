@@ -12,8 +12,9 @@ namespace Mooziac.Views.Components;
 /// Compact pill badge showing active playback source (INNERTUBE / SAAVN / ADDON / LOSSLESS / LOCAL).
 /// Mirrors macOS NowPlayingSourceBadge.swift.
 /// </summary>
-public sealed class NowPlayingSourceBadge : Border
+public sealed class NowPlayingSourceBadge : Grid
 {
+    private readonly Border _pill = new();
     private readonly TextBlock _label = new()
     {
         FontSize = 8.5,
@@ -24,9 +25,10 @@ public sealed class NowPlayingSourceBadge : Border
 
     public NowPlayingSourceBadge()
     {
-        CornerRadius = new CornerRadius(5);
-        Padding = new Thickness(5, 1, 5, 1);
-        Child = _label;
+        _pill.CornerRadius = new CornerRadius(5);
+        _pill.Padding = new Thickness(5, 1, 5, 1);
+        _pill.Child = _label;
+        Children.Add(_pill);
         Visibility = Visibility.Collapsed;
 
         BridgePlayerEngine.Shared.SourceBadgeChanged += (text, kind) =>
@@ -62,9 +64,9 @@ public sealed class NowPlayingSourceBadge : Border
             StreamProviderKind.InnerTube => p.AccentColor,
             _ => p.SecondaryTextColor
         };
-        Background = new SolidColorBrush(Color.FromArgb(36, accent.R, accent.G, accent.B));
-        BorderThickness = new Thickness(1);
-        BorderBrush = new SolidColorBrush(Color.FromArgb(72, accent.R, accent.G, accent.B));
+        _pill.Background = new SolidColorBrush(Color.FromArgb(36, accent.R, accent.G, accent.B));
+        _pill.BorderThickness = new Thickness(1);
+        _pill.BorderBrush = new SolidColorBrush(Color.FromArgb(72, accent.R, accent.G, accent.B));
         _label.Foreground = new SolidColorBrush(accent);
     }
 }
