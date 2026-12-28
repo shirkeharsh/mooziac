@@ -48,6 +48,7 @@ public partial class App : Application
         _ = PlaylistManager.Shared;
         _ = HistoryManager.Shared;
         NetworkMonitor.Shared.StartMonitoring();
+        Mooziac.Services.Connect.MooziacConnectServer.Shared.Start();
         Program.LogStartup("Core singletons initialized");
 
         var displayManager = new DisplayManager();

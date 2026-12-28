@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -337,7 +338,7 @@ public sealed class MooziacConnectServer
 
     private async Task BeaconLoopAsync(CancellationToken ct)
     {
-        var broadcastEp = new IPEndPoint(IPAddress.Broadcast, DiscoveryPort);
+        var globalBroadcastEp = new IPEndPoint(IPAddress.Broadcast, DiscoveryPort);
         while (!ct.IsCancellationRequested && _beacon is not null)
         {
             try
@@ -353,11 +354,48 @@ public sealed class MooziacConnectServer
                     pin = advertisePin ? Pin : ""
                 });
                 byte[] bytes = Encoding.UTF8.GetBytes(beaconJson);
-                await _beacon.SendAsync(bytes, bytes.Length, broadcastEp).ConfigureAwait(false);
+                try { await _beacon.SendAsync(bytes, bytes.Length, globalBroadcastEp).ConfigureAwait(false); } catch { }
+
+                // Also send subnet-directed broadcasts on every active IPv4 interface
+                // (fixes laptops with WSL/Hyper-V/VPN virtual adapters dropping 255.255.255.255).
+                foreach (var targetIp in GetDirectedBroadcastAddresses())
+                {
+                    try
+                    {
+                        await _beacon.SendAsync(bytes, bytes.Length, new IPEndPoint(targetIp, DiscoveryPort)).ConfigureAwait(false);
+                    }
+                    catch { }
+                }
             }
             catch { }
             try { await Task.Delay(2000, ct).ConfigureAwait(false); } catch { break; }
         }
+    }
+
+    private static List<IPAddress> GetDirectedBroadcastAddresses()
+    {
+        var list = new List<IPAddress>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var ipBytes = ua.Address.GetAddressBytes();
+                    var maskBytes = ua.IPv4Mask?.GetAddressBytes();
+                    if (maskBytes is null || maskBytes.Length != 4) continue;
+                    byte[] bcast = new byte[4];
+                    for (int i = 0; i < 4; i++) bcast[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+                    var addr = new IPAddress(bcast);
+                    if (!list.Contains(addr)) list.Add(addr);
+                }
+            }
+        }
+        catch { }
+        return list;
     }
 
     private async Task BroadcastStateLoopAsync(CancellationToken ct)
@@ -410,6 +448,16 @@ public sealed class MooziacConnectServer
         var st = NowPlayingManager.Shared.CurrentState;
         float vol = 1.0f;
         try { vol = Math.Clamp(AppVolumeManager.Shared.GetEffectiveVolume(), 0.0f, 1.0f); } catch { }
+        bool isPlaying = st.IsPlaying;
+        long posMs = (long)Math.Max(0, st.CurrentTime * 1000);
+        long durMs = (long)Math.Max(0, st.Duration * 1000);
+        // While loading a handoff, report the target instead of 0 or the previous song's timing (matches macOS).
+        if (_pendingTransfer is { } pending && pending.VideoId == st.VideoId)
+        {
+            posMs = (long)Math.Max(0, pending.PositionSec * 1000);
+            durMs = 0;
+            isPlaying = pending.ShouldPlay;
+        }
         return JsonSerializer.Serialize(new
         {
             type = "state",
@@ -419,9 +467,9 @@ public sealed class MooziacConnectServer
             artist = st.Artist ?? "",
             artworkUrl = st.ArtworkUrl ?? "",
             videoId = st.VideoId ?? "",
-            isPlaying = st.IsPlaying,
-            positionMs = (long)Math.Max(0, st.CurrentTime * 1000),
-            durationMs = (long)Math.Max(0, st.Duration * 1000),
+            isPlaying,
+            positionMs = posMs,
+            durationMs = durMs,
             volume = Math.Round(vol, 3)
         });
     }
