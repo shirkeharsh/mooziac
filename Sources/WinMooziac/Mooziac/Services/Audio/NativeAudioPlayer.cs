@@ -67,9 +67,22 @@ public sealed class NativeAudioPlayer : IDisposable
         {
             if (!IsPlaying) return;
             double rawSec;
+            double totalSec;
             lock (_playerLock)
             {
                 rawSec = _reader?.CurrentTime.TotalSeconds ?? 0.0;
+                totalSec = _reader?.TotalTime.TotalSeconds ?? 0.0;
+            }
+            // Equal-power AutoMix cosine fade-out during the final 5 seconds
+            if (AutoMixEngine.Shared.ShouldTriggerCrossfade(rawSec, totalSec))
+            {
+                double t = 1.0 - Math.Clamp((totalSec - rawSec) / AutoMixEngine.CrossfadeSeconds, 0.0, 1.0);
+                var (outGain, _) = AutoMixEngine.ComputeEqualPowerGains(t);
+                lock (_playerLock)
+                {
+                    if (_volumeProvider is not null)
+                        _volumeProvider.Volume = _currentVolume * outGain;
+                }
             }
             if (ActiveDisplayTrack is { } t && t.CueEndTime > t.CueStartTime && rawSec >= t.CueEndTime)
             {
@@ -811,6 +824,26 @@ public sealed class NativeAudioPlayer : IDisposable
 
             if (HasActivePlaylistContext())
                 PlaylistNextRequested?.Invoke();
+            else if (CurrentIndex >= (IsShuffleActive ? ShuffledQueue.Count : CurrentQueue.Count) - 1
+                     && Mooziac.Services.Playback.SmartRadioService.Shared.IsEnabled
+                     && ActiveDisplayTrack?.YtVideoId is { Length: > 0 } vid)
+            {
+                _ = Task.Run(async () =>
+                {
+                    var next = await Mooziac.Services.Playback.SmartRadioService.Shared.FetchSuggestionsAsync(vid);
+                    var pick = next.FirstOrDefault();
+                    if (pick is not null)
+                    {
+                        Mooziac.Services.Playback.NowPlayingManager.Shared.Enqueue(() =>
+                            _ = Mooziac.Services.Playback.NowPlayingManager.Shared.PlayOnlineVideoIdAsync(
+                                pick.VideoId, pick.Title, pick.Artist, pick.ArtworkUrl, autoplay: true));
+                    }
+                    else
+                    {
+                        _dispatcher?.TryEnqueue(NextTrack);
+                    }
+                });
+            }
             else
                 NextTrack();
         }

@@ -231,7 +231,7 @@ public sealed class NowPlayingManager
     public void PlayOfflineTrackDirect(LocalTrack track, IReadOnlyList<LocalTrack>? queue = null)
     {
         BridgePlayerEngine.Shared.CancelPending();
-        BridgePlayerEngine.Shared.ClearActive(notify: true);
+        BridgePlayerEngine.Shared.SetLocalSourceActive(Path.GetExtension(track.FilePath));
         EngineMode = PlaybackEngineMode.Offline;
         ObserverBridge.Shared.EngineMode = PlaybackEngineMode.Offline;
         _ = PauseOnlinePlayerJsAsync();

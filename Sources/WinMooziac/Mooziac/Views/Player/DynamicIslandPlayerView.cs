@@ -388,6 +388,21 @@ public sealed class DynamicIslandPlayerView : Grid
         ToolTipService.SetToolTip(_downloadBtn, "Download Song");
         _downloadBtn.Visibility = Visibility.Collapsed;
         ConfigureBtn(_hubWindowBtn, "\uE8D6", 11.5, "Open Mooziac Hub (Liquid Glass)", 18, AppIcons.MusicNote);
+        var logoPath = AppArtworkHelper.EnsureAssetFile("MOOZIAC_transparent.png");
+        if (!string.IsNullOrEmpty(logoPath))
+        {
+            _hubWindowBtn.Content = new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(logoPath)),
+                Width = 15,
+                Height = 15,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                // Optically lift 1px so the transparent bottom margin aligns with Jam & '...' icons (matches macOS Core.swift)
+                Margin = new Thickness(0, -1, 0, 1)
+            };
+        }
         _hubWindowBtn.Click += (_, _) => MooziacHubWindow.ShowInstance();
         ConfigureBtn(_jamTopBtn, "\uE7F6", 11.5, "Listen Together (Lounge)", 18, AppIcons.Headphones);
         _jamActiveDot.Width = 5;

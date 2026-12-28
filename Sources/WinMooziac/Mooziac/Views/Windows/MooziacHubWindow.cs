@@ -3,6 +3,7 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Mooziac.Core.Models;
 using Mooziac.Core.Services;
 using Mooziac.Core.Services.Bridge;
@@ -195,8 +196,19 @@ public sealed class MooziacHubWindow : WindowEx
         sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // live source card
 
         var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(4, 0, 0, 4) };
-        brandRow.Children.Add(new TextBlock { Text = "MOOZIAC", FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = 130, VerticalAlignment = VerticalAlignment.Center });
-        brandRow.Children.Add(new TextBlock { Text = "HUB", FontSize = 10, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center });
+        var brandLogoPath = AppArtworkHelper.EnsureAssetFile("MOOZIAC_transparent.png");
+        if (!string.IsNullOrEmpty(brandLogoPath))
+        {
+            brandRow.Children.Add(new Image
+            {
+                Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(brandLogoPath)),
+                Width = 20,
+                Height = 20,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        brandRow.Children.Add(new TextBlock { Text = "Mooziac", FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.Bold, CharacterSpacing = -20, VerticalAlignment = VerticalAlignment.Center });
         Grid.SetRow(brandRow, 0);
         sideGrid.Children.Add(brandRow);
 
@@ -431,6 +443,31 @@ public sealed class MooziacHubWindow : WindowEx
                 BuildQuickAppsTab();
                 break;
         }
+        AnimateContentEntrance();
+    }
+
+    private void AnimateContentEntrance()
+    {
+        try
+        {
+            var tt = new TranslateTransform { Y = 10 };
+            _mainContent.RenderTransform = tt;
+            _mainContent.Opacity = 0.0;
+
+            var sb = new Storyboard();
+            var fade = new DoubleAnimation { From = 0.0, To = 1.0, Duration = new Duration(TimeSpan.FromMilliseconds(220)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            Storyboard.SetTarget(fade, _mainContent);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+
+            var slide = new DoubleAnimation { From = 10.0, To = 0.0, Duration = new Duration(TimeSpan.FromMilliseconds(240)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            Storyboard.SetTarget(slide, tt);
+            Storyboard.SetTargetProperty(slide, "Y");
+
+            sb.Children.Add(fade);
+            sb.Children.Add(slide);
+            sb.Begin();
+        }
+        catch { _mainContent.Opacity = 1.0; }
     }
 
     // ─── TAB 1: HOME (InnerTube + Async Rounded Artwork) ───────────────────────
@@ -587,8 +624,36 @@ public sealed class MooziacHubWindow : WindowEx
             try
             {
                 var data = await SpotifyPlaylistImporter.FetchPlaylistAsync(spBox.Text.Trim());
-                PlaylistManager.Shared.CreatePlaylist(data.Name);
-                spStatus.Text = $"Created \"{data.Name}\" — loaded {data.Tracks.Count} tracks{(data.Truncated ? " (partial)" : "")}.";
+                string? newPlId = PlaylistManager.Shared.CreatePlaylist(data.Name);
+                int matched = 0;
+                if (!string.IsNullOrEmpty(newPlId))
+                {
+                    for (int i = 0; i < data.Tracks.Count; i++)
+                    {
+                        var st = data.Tracks[i];
+                        string q = $"{st.Title} {string.Join(' ', st.Artists)}".Trim();
+                        spStatus.Text = $"Matching {i + 1}/{data.Tracks.Count}: {st.Title}...";
+                        var hit = await YtmClient.Shared.SearchTopTrackAsync(q, YtmSearchFilter.Songs);
+                        if (hit is not null)
+                        {
+                            PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
+                                Id: Guid.NewGuid().ToString(),
+                                PlaylistId: newPlId,
+                                SortOrder: matched,
+                                RefType: "online",
+                                RefId: hit.VideoId,
+                                YtVideoId: hit.VideoId,
+                                YtSetVideoId: null,
+                                Title: hit.Title,
+                                Artist: hit.Artist,
+                                ArtworkUrl: hit.ArtworkUrl,
+                                Duration: hit.Duration,
+                                DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                            matched++;
+                        }
+                    }
+                }
+                spStatus.Text = $"Saved \"{data.Name}\" — matched {matched}/{data.Tracks.Count} tracks{(data.Truncated ? " (partial)" : "")}.";
                 RenderActiveView();
             }
             catch (Exception ex)
@@ -784,6 +849,12 @@ public sealed class MooziacHubWindow : WindowEx
             MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(); RefreshLoginStatus(); RenderActiveView(); })));
         list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Sync Playlists & Likes", "Pull latest library from YouTube Music", "sync playlists likes refresh", () =>
             MakeActionRow("Sync Library", "Update synced playlists and liked songs", "Sync Now", () => { PlaylistSyncManager.Shared.Schedule(); return Task.CompletedTask; })));
+        list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Auto-Sync Playlists & Likes", "Keep playlists synced automatically in background", "auto sync playlists likes background", () =>
+            MakeToggleRow("Auto-Sync Library", "Sync automatically when signed in", SettingsService.Shared.Read(d => d.AutoLibrarySync), on =>
+            {
+                SettingsService.Shared.Update(d => d.AutoLibrarySync = on);
+                PlaylistSyncManager.Shared.Schedule();
+            })));
         foreach (var prov in Enum.GetValues<ScrobbleProvider>())
         {
             bool conn = ScrobbleManager.Shared.IsConnected(prov);
@@ -825,8 +896,16 @@ public sealed class MooziacHubWindow : WindowEx
             MakeToggleRow("Focus Audio", "Independent app volume", AppVolumeManager.Shared.IsAppVolumeOnly, on => AppVolumeManager.Shared.IsAppVolumeOnly = on)));
         list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Auto-Pause on Output Disconnect", "Pause when headphones disconnect", "auto pause headphones disconnect", () =>
             MakeToggleRow("Auto-Pause on Disconnect", "Protects speakers when unplugging", AudioRouteMonitor.Shared.IsAutoPauseOnDisconnectEnabled, on => AudioRouteMonitor.Shared.IsAutoPauseOnDisconnectEnabled = on)));
+        list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Loudness Leveling", "Consistent volume across tracks (-14 LUFS)", "loudness leveling normalization volume", () =>
+            MakeToggleRow("Loudness Leveling", "Consistent perceived loudness", AppVolumeManager.Shared.IsLoudnessNormalizationEnabled, on => AppVolumeManager.Shared.IsLoudnessNormalizationEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "PLAYBACK BEHAVIOR", "Prevent Wake Auto-Play", "Block automatic resume after sleep/unlock", "wake sleep autoplay prevent", () =>
             MakeToggleRow("Prevent Wake Auto-Play", "Suppresses spurious media keys", NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled, on => NowPlayingManager.Shared.IsPreventAutoplayOnWakeEnabled = on)));
+        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Gamer Mode (Low-CPU)", "Reduce CPU usage when minimized or in games", "gamer low cpu mode fps", () =>
+            MakeToggleRow("Gamer Mode (Low-CPU)", "Minimal background resource use", SettingsService.Shared.Read(d => d.GamerLowCpuMode), on => SettingsService.Shared.Update(d => d.GamerLowCpuMode = on, "gamerLowCpuMode"))));
+        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Streamer Mode (DMCA Lock)", "Protect live streams from copyrighted audio", "streamer dmca lock obs", () =>
+            MakeToggleRow("Streamer Mode (DMCA Lock)", "DMCA-safe playback guard", SettingsService.Shared.Read(d => d.StreamerModeEnabled), on => SettingsService.Shared.Update(d => d.StreamerModeEnabled = on))));
+        list.Add(new(SettingsCategory.Audio, "GAMER & STREAMER", "Auto-Duck Game Volume", "Lower volume smoothly during voice activity", "auto duck game voice volume", () =>
+            MakeToggleRow("Auto-Duck Volume", "Smart ducking during calls/games", SettingsService.Shared.Read(d => d.AutoDuckEnabled), on => SettingsService.Shared.Update(d => d.AutoDuckEnabled = on))));
 
         // 3. Video & Hero Mode (Zero-WebView Fullscreen Video + WebView2 YouTube Window)
         list.Add(new(SettingsCategory.Video, "FULLSCREEN VIDEO STAGE", "Open Zero-WebView Video Stage", "MP4 muted video synced to NativeAudioPlayer (Z = crop)", "fullscreen video hero stage mp4 crop", () =>
@@ -876,6 +955,12 @@ public sealed class MooziacHubWindow : WindowEx
             MakeActionRow("Listening History", $"{HistoryManager.Shared.FetchHistoryCount()} items saved", "Clear", () => { HistoryManager.Shared.ClearHistory(); RenderActiveView(); return Task.CompletedTask; })));
 
         // 10. Updates & Support (NO "Open YTMusic"!)
+        list.Add(new(SettingsCategory.Updates, "DISCORD PRESENCE", "Discord Status", "Broadcast live playing track on Discord", "discord rpc status presence", () =>
+            MakeToggleRow("Discord Rich Presence", "Show active song on Discord", DiscordRPCManager.Shared.IsEnabled, on => DiscordRPCManager.Shared.IsEnabled = on)));
+        list.Add(new(SettingsCategory.Updates, "DISCORD PRESENCE", "Hide Mooziac Branding (Discord)", "Show only song title without Mooziac tag", "discord hide branding privacy", () =>
+            MakeToggleRow("Hide Discord Branding", "Cleaner Discord status card", DiscordRPCManager.Shared.IsBrandingHidden, on => DiscordRPCManager.Shared.IsBrandingHidden = on)));
+        list.Add(new(SettingsCategory.Updates, "UPDATES & HELP", "Auto-Update Mooziac", "Check for newer releases automatically", "auto update version", () =>
+            MakeToggleRow("Auto-Update", "Check automatically on launch", SettingsService.Shared.Read(d => d.AutoUpdateEnabled), on => SettingsService.Shared.Update(d => d.AutoUpdateEnabled = on, "autoUpdateEnabled"))));
         list.Add(new(SettingsCategory.Updates, "UPDATES & HELP", "Check for Updates", $"Current version v{UpdateManager.Shared.CurrentVersion}", "update version check", () =>
             MakeActionRow($"Mooziac v{UpdateManager.Shared.CurrentVersion}", "Check GitHub for newer Windows builds", "Check Now", async () => { await UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: true); })));
         list.Add(new(SettingsCategory.Updates, "UPDATES & HELP", "Join Discord", "Community support & bug reports", "discord community help", () =>

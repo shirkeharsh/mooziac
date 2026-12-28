@@ -2,6 +2,7 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mooziac.Core.Models;
@@ -55,6 +56,7 @@ public sealed class FullscreenLyricsStageWindow : WindowEx
     private IReadOnlyList<LrcLine> _lines = [];
     private readonly List<TextBlock> _lineBlocks = [];
     private int _activeIndex = -999;
+    private int _activeWordIndex = -999;
     private string _lastArtKey = "";
     private bool _isScrubbing;
     private DispatcherQueueTimer? _syncTimer;
@@ -282,8 +284,35 @@ public sealed class FullscreenLyricsStageWindow : WindowEx
             else break;
         }
 
+        if (idx >= 0 && idx < _lines.Count && _lines[idx].Words is { Count: > 0 } words)
+        {
+            int wIdx = -1;
+            for (int w = 0; w < words.Count; w++)
+            {
+                if (words[w].StartTime <= now + 0.08) wIdx = w;
+                else break;
+            }
+            if (idx != _activeIndex || wIdx != _activeWordIndex)
+            {
+                _activeWordIndex = wIdx;
+                var activeTb = _lineBlocks[idx];
+                activeTb.Inlines.Clear();
+                for (int w = 0; w < words.Count; w++)
+                {
+                    bool lit = w <= wIdx;
+                    var run = new Run
+                    {
+                        Text = w < words.Count - 1 ? words[w].Text + " " : words[w].Text,
+                        Foreground = new SolidColorBrush(lit ? Colors.White : Color.FromArgb(135, 255, 255, 255))
+                    };
+                    activeTb.Inlines.Add(run);
+                }
+            }
+        }
+
         if (idx == _activeIndex) return;
         _activeIndex = idx;
+        _activeWordIndex = -999;
 
         for (int i = 0; i < _lineBlocks.Count; i++)
         {
@@ -291,7 +320,8 @@ public sealed class FullscreenLyricsStageWindow : WindowEx
             _lineBlocks[i].FontSize = active ? 34 : 26;
             _lineBlocks[i].FontWeight = active ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
             _lineBlocks[i].Opacity = active ? 1.0 : (Math.Abs(i - idx) <= 1 ? 0.52 : 0.30);
-            _lineBlocks[i].Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(200, 255, 255, 255));
+            if (!active || _lines[i].Words is not { Count: > 0 })
+                _lineBlocks[i].Foreground = new SolidColorBrush(active ? Colors.White : Color.FromArgb(200, 255, 255, 255));
         }
 
         if (idx >= 0 && idx < _lineBlocks.Count)

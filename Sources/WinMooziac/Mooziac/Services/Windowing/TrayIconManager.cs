@@ -60,58 +60,22 @@ public sealed class TrayIconManager : IDisposable
         {
             GetIsPinnedOnTop = () => _flyoutWindow.IsPinnedOnTop,
             GetIsDraggedFromDock = () => _flyoutWindow.IsDraggedFromDock,
-            GetIsLaunchAtLoginEnabled = () => LaunchAtLoginManager.IsEnabled,
-            GetIsFloatingLyricsEnabled = () => FloatingLyricsBarWindow.Shared.IsEnabled,
             GetIsUpdateReady = () => UpdateManager.Shared.Stage == UpdateStage.ReadyToRestart
         };
 
         _contextMenu.ShowPlayerRequested += ShowFlyout;
         _contextMenu.OpenHubRequested += () => MooziacHubWindow.ShowInstance();
         _contextMenu.OpenYouTubeRequested += () => YouTubeMainWindow.Shared.ShowAndInitialize();
-        _contextMenu.FloatingLyricsToggled += en => FloatingLyricsBarWindow.Shared.IsEnabled = en;
         _contextMenu.SleepTimerMinutesRequested += m => SleepTimerService.Shared.StartMinutes(m);
         _contextMenu.SleepTimerEndTrackRequested += () => SleepTimerService.Shared.StopAfterCurrentTrack();
         _contextMenu.SleepTimerCancelRequested += () => SleepTimerService.Shared.Cancel();
         _contextMenu.PinOnTopToggled += pinned => _flyoutWindow.SetPinnedOnTop(pinned);
         _contextMenu.DockPlayerRequested += () => _flyoutWindow.DockBack();
-        _contextMenu.LaunchAtLoginToggled += enabled => LaunchAtLoginManager.SetEnabled(enabled);
-        _contextMenu.ScrobbleToggled += (provider, enabled) =>
-        {
-            if (enabled && !ScrobbleManager.Shared.IsConnected(provider))
-            {
-                FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"Connect {provider.GetDisplayName()} first");
-                ScrobbleConnectWindow.ShowConnect(provider, msg => FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay(msg));
-                return;
-            }
-            ScrobbleManager.Shared.SetEnabled(provider, enabled);
-            FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay(
-                enabled ? $"✓ {provider.GetDisplayName()} Scrobbling: On" : $"{provider.GetDisplayName()} Scrobbling: Off");
-        };
-        _contextMenu.ScrobbleConnectRequested += provider =>
-            ScrobbleConnectWindow.ShowConnect(provider, msg => FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay(msg));
-        _contextMenu.ScrobbleDisconnectRequested += provider =>
-        {
-            ScrobbleManager.Shared.Disconnect(provider);
-            FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"{provider.GetDisplayName()} disconnected");
-        };
-        _contextMenu.GoogleSignInRequested += () =>
-        {
-            ShowFlyout();
-            _flyoutWindow?.Shell.OpenGoogleSignIn();
-        };
-        _contextMenu.SyncRequested += async () =>
-        {
-            FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay("Syncing YouTube Music…");
-            var (count, error) = await PlaylistSyncManager.Shared.SyncNowAsync();
-            if (!_isQuitting) FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay(error is null
-                ? $"Synced likes and {count} playlists" : "Sync incomplete. Check sign-in and retry.");
-        };
         LikedSongsManager.Shared.SignInStatusChanged += PlaylistSyncManager.Shared.SignInChanged;
         NetworkMonitor.Shared.Reconnected += OnReconnected;
         Core.Services.PlaylistManager.Shared.TracksEdited += PlaylistSyncManager.Shared.Schedule;
         if (LikedSongsManager.Shared.IsSignedIn) PlaylistSyncManager.Shared.Schedule();
         _contextMenu.AboutRequested += () => new RatingPromptWindow().Activate();
-        _contextMenu.ConnectRequested += () => MooziacConnectWindow.ShowSingleton();
         _contextMenu.SupportRequested += () =>
         {
             try { Process.Start(new ProcessStartInfo("https://mooziac.pages.dev/support.html") { UseShellExecute = true }); } catch { }

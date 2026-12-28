@@ -123,6 +123,23 @@ public sealed class BridgePlayerEngine
             });
     }
 
+    public void SetLocalSourceActive(string? fileExt = null)
+    {
+        ActiveStream = null;
+        _pendingFallbacks = [];
+        _activeQuery = null;
+        IsActive = false;
+        ActiveBadgeText = "LOCAL";
+        ActiveDetailText = string.IsNullOrWhiteSpace(fileExt)
+            ? "LOCAL · OFFLINE FILE"
+            : $"LOCAL · {fileExt.TrimStart('.').ToUpperInvariant()}";
+        NowPlayingManager.Shared.Enqueue(() =>
+        {
+            SourceBadgeChanged?.Invoke(ActiveBadgeText, null);
+            SourceDetailChanged?.Invoke(ActiveBadgeText, ActiveDetailText, null);
+        });
+    }
+
     private Task<bool> TryStartStreamOnUiThreadAsync(ResolvedStream stream, StreamQuery query, string artworkUrl, bool autoplay)
     {
         var tcs = new TaskCompletionSource<bool>();

@@ -7,46 +7,8 @@
     <MenuFlyoutItem x:Name="OpenYouTubeItem" Text="Open YouTube (Video Mode)" Click="OnOpenYouTubeClick" />
     <MenuFlyoutSeparator />
 
-    <MenuFlyoutSubItem Text="Quick Controls">
-        <ToggleMenuFlyoutItem x:Name="PinOnTopItem" Text="Pin Player on Top" Click="OnPinOnTopClick" />
-        <MenuFlyoutItem x:Name="DockPlayerItem" Text="Dock Player to Tray" Click="OnDockPlayerClick" />
-        <ToggleMenuFlyoutItem x:Name="FloatingLyricsItem" Text="Live Lyric Flow (Floating)" Click="OnFloatingLyricsClick" />
-        <MenuFlyoutSeparator />
-        <ToggleMenuFlyoutItem x:Name="LastFmToggleItem" Text="Last.fm Scrobble" Click="OnLastFmToggleClick" />
-        <ToggleMenuFlyoutItem x:Name="ListenBrainzToggleItem" Text="ListenBrainz Scrobble" Click="OnListenBrainzToggleClick" />
-        <MenuFlyoutSeparator />
-        <ToggleMenuFlyoutItem x:Name="FocusAudioItem" Text="Separate App Volume" Click="OnFocusAudioClick" />
-        <ToggleMenuFlyoutItem x:Name="AutoPauseItem" Text="Auto-Pause on Disconnect" Click="OnAutoPauseClick" />
-        <ToggleMenuFlyoutItem x:Name="ShortcutsItem" Text="Global Media Hotkeys" Click="OnShortcutsClick" />
-        <MenuFlyoutItem x:Name="ConnectItem" Text="Remote Control (Connect)…" Click="OnConnectClick" />
-        <MenuFlyoutItem x:Name="CastItem" Text="Cast to Device…" Click="OnCastClick" />
-        <ToggleMenuFlyoutItem x:Name="PreventWakeItem" Text="Prevent Wake Auto-Play" Click="OnPreventWakeClick" />
-        <ToggleMenuFlyoutItem x:Name="EdgeScrollItem" Text="Edge Scroll Volume" Click="OnEdgeScrollClick" />
-        <ToggleMenuFlyoutItem x:Name="LaunchAtLoginItem" Text="Launch at Login" Click="OnLaunchAtLoginClick" />
-        <MenuFlyoutSeparator />
-        <MenuFlyoutSubItem Text="Playback &amp; Gamer Options">
-            <ToggleMenuFlyoutItem x:Name="DiscordBrandingHideItem" Text="Hide Mooziac Branding (Discord)" Click="OnDiscordBrandingHideClick" />
-            <ToggleMenuFlyoutItem x:Name="GamerModeItem" Text="Gamer Mode (Low-CPU)" Click="OnGamerModeClick" />
-            <ToggleMenuFlyoutItem x:Name="StreamerModeItem" Text="Streamer Mode (DMCA Lock)" Click="OnStreamerModeClick" />
-            <ToggleMenuFlyoutItem x:Name="AutoDuckItem" Text="Auto-Duck Game Volume" Click="OnAutoDuckClick" />
-            <ToggleMenuFlyoutItem x:Name="AutoUpdateItem" Text="Auto-Update Mooziac" Click="OnAutoUpdateClick" />
-        </MenuFlyoutSubItem>
-    </MenuFlyoutSubItem>
-
-    <MenuFlyoutSubItem Text="Account &amp; Sync">
-        <MenuFlyoutItem x:Name="GoogleStatusItem" Text="Google: Not Signed In" IsEnabled="False" />
-        <MenuFlyoutItem x:Name="GoogleSignInItem" Text="Sign In with Google…" Click="OnGoogleSignInClick" />
-        <MenuFlyoutItem x:Name="SyncItem" Text="Sync playlists and likes now" Click="OnSyncClick" />
-        <ToggleMenuFlyoutItem x:Name="AutoSyncItem" Text="Auto-sync playlists and likes" Click="OnAutoSyncClick" />
-        <MenuFlyoutSeparator />
-        <MenuFlyoutSubItem Text="Scrobbling">
-            <MenuFlyoutItem x:Name="LastFmStatusItem" Text="Last.fm: Disconnected" IsEnabled="False" />
-            <MenuFlyoutItem x:Name="LastFmConnectItem" Text="Connect Last.fm…" Click="OnLastFmAccountActionClick" />
-            <MenuFlyoutSeparator />
-            <MenuFlyoutItem x:Name="ListenBrainzStatusItem" Text="ListenBrainz: Disconnected" IsEnabled="False" />
-            <MenuFlyoutItem x:Name="ListenBrainzConnectItem" Text="Connect ListenBrainz…" Click="OnListenBrainzAccountActionClick" />
-        </MenuFlyoutSubItem>
-    </MenuFlyoutSubItem>
+    <ToggleMenuFlyoutItem x:Name="PinOnTopItem" Text="Pin Player on Top" Click="OnPinOnTopClick" />
+    <MenuFlyoutItem x:Name="DockPlayerItem" Text="Dock Player to Tray" Click="OnDockPlayerClick" />
 
     <MenuFlyoutSubItem Text="Sleep Timer">
         <MenuFlyoutItem Text="15 Minutes" Click="OnSleep15Click" />

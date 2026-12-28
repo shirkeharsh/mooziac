@@ -41,6 +41,7 @@
     <EmbeddedResource Include="Assets\AppIcon.ico" />
     <EmbeddedResource Include="Assets\TrayIcon.ico" />
     <EmbeddedResource Include="Assets\MOOZIAC.png" />
+    <EmbeddedResource Include="Assets\MOOZIAC_transparent.png" />
     <EmbeddedResource Include="Assets\launch_transparent.png" />
     <EmbeddedResource Include="Assets\uBlockOriginLite.zip" />
     <Content Include="Assets\**\*">
