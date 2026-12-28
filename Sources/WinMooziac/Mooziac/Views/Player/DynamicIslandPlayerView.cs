@@ -12,6 +12,7 @@ using Mooziac.Controls.Custom;
 using Mooziac.Core.Data;
 using Mooziac.Core.Models;
 using Mooziac.Core.Services;
+using Mooziac.Core.Services.Bridge;
 using Mooziac.Core.Services.Downloads;
 using Mooziac.Core.Settings;
 using Mooziac.Core.Support;
@@ -26,6 +27,8 @@ using Mooziac.Views.Components;
 using Mooziac.Views.Windows;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.UI;
 using PathShape = Microsoft.UI.Xaml.Shapes.Path;
 
@@ -66,10 +69,16 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly HeroLyricsView _heroLyrics = new();
     private readonly Grid _heroTapOverlay = new();
     private readonly StackPanel _heroTopActionsRow = new();
+    private readonly Button _heroFullscreenBtn = new();
     private readonly Button _heroStageToggleChip = new();
     private readonly HeroArtworkTrimmerOverlay _heroTrimmerOverlay = new();
     private readonly DispatcherTimer _heroIdleTimer = new();
     private readonly DispatcherTimer _idleWakeTimer = new();
+    private readonly DispatcherTimer _heroVideoSyncTimer = new();
+    private MediaPlayerElement? _heroVideoEl;
+    private MediaPlayer? _heroMediaPlayer;
+    private string _heroLoadedVideoId = string.Empty;
+    private bool _heroVideoReady;
     private POINT _lastIdleCursorPx;
     private bool _isHeroExpanded;
     private bool _showHeroLyrics;
@@ -198,6 +207,11 @@ public sealed class DynamicIslandPlayerView : Grid
         _idleWakeTimer.Interval = TimeSpan.FromMilliseconds(150);
         _idleWakeTimer.Tick += OnIdleWakeTimerTick;
 
+        _heroVideoSyncTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _heroVideoSyncTimer.Tick += OnHeroVideoSyncTick;
+
+        Unloaded += (_, _) => StopInlineHeroVideo();
+
         BuildLayout();
         WireEvents();
         ApplyTheme(ArtworkThemeManager.Shared.GetCurrentPalette());
@@ -292,11 +306,19 @@ public sealed class DynamicIslandPlayerView : Grid
         _heroTopActionsRow.Spacing = 6;
         _heroTopActionsRow.HorizontalAlignment = HorizontalAlignment.Right;
 
+        ConfigureHeroChip(_heroFullscreenBtn, "Fullscreen");
+        ToolTipService.SetToolTip(_heroFullscreenBtn, "Open Fullscreen Video Stage");
+        _heroFullscreenBtn.Click += (_, _) =>
+        {
+            StopInlineHeroVideo();
+            FullscreenVideoWindow.ShowInstance(_lastState.VideoId, _lastState.Title, _lastState.Artist, _lastState.ArtworkUrl);
+        };
         ConfigureHeroChip(_heroStageToggleChip, "Lyrics");
         var collapseChip = new Button { Tag = "interactive" };
         ConfigureHeroChip(collapseChip, "▾");
         ToolTipService.SetToolTip(collapseChip, "Collapse Player");
         collapseChip.Click += (_, _) => ToggleHeroExpanded(false);
+        _heroTopActionsRow.Children.Add(_heroFullscreenBtn);
         _heroTopActionsRow.Children.Add(_heroStageToggleChip);
         _heroTopActionsRow.Children.Add(collapseChip);
         _heroTopActionsRow.Margin = new Thickness(8, 0, 0, 0);
@@ -1491,32 +1513,136 @@ public sealed class DynamicIslandPlayerView : Grid
         }
 
         bool isOffline = _lastState.EngineMode == PlaybackEngineMode.Offline;
-        bool shouldShowVideo = !isOffline && _lastState.HasVideo && !_userWantsLyrics && !_isTrimmerOpen;
+        bool hasVideoId = !string.IsNullOrWhiteSpace(ResolveCurrentVideoId(_lastState));
+        bool shouldShowVideo = !isOffline && hasVideoId && !_userWantsLyrics && !_isTrimmerOpen;
         SetVisualVideoActive(shouldShowVideo);
 
         if (shouldShowVideo)
         {
             _showHeroLyrics = false;
             _heroLyrics.Visibility = Visibility.Collapsed;
-            _heroAmbientImg.Opacity = 0.0;
+            _heroAmbientImg.Opacity = _heroVideoReady ? 0.0 : 1.0;
+            _heroFullscreenBtn.Visibility = Visibility.Visible;
             SetHeroChipLabel(_heroStageToggleChip, "Lyrics");
             return;
         }
 
+        _heroFullscreenBtn.Visibility = hasVideoId && !isOffline ? Visibility.Visible : Visibility.Collapsed;
         // Automatically start/display 3D lyrics whenever lyrics exist unless user explicitly picked Art!
         bool autoShowLyrics = _userWantsLyrics || (_heroLyrics.HasLyrics && !_userForcedArtInHero);
         _showHeroLyrics = autoShowLyrics;
         _heroLyrics.Visibility = _showHeroLyrics ? Visibility.Visible : Visibility.Collapsed;
         _heroAmbientImg.Opacity = _showHeroLyrics ? 0.25 : 1.0;
-        SetHeroChipLabel(_heroStageToggleChip, _showHeroLyrics ? (_lastState.HasVideo && !isOffline ? "Video" : "Art") : "Lyrics");
+        SetHeroChipLabel(_heroStageToggleChip, _showHeroLyrics ? (hasVideoId && !isOffline ? "Video" : "Art") : (hasVideoId && !isOffline ? "Video" : "Lyrics"));
     }
 
     private void SetVisualVideoActive(bool active)
     {
-        if (_isVisualVideoActive == active) return;
-        _isVisualVideoActive = active;
-        _heroWebHost.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        VisualStageActiveChanged?.Invoke(active, active ? _heroWebHost : null);
+        if (active)
+        {
+            string vid = ResolveCurrentVideoId(_lastState);
+            if (!string.IsNullOrWhiteSpace(vid))
+            {
+                _isVisualVideoActive = true;
+                _heroWebHost.Visibility = Visibility.Visible;
+                if (vid != _heroLoadedVideoId)
+                    _ = StartInlineHeroVideoAsync(vid);
+                return;
+            }
+            active = false;
+        }
+
+        if (!_isVisualVideoActive && _heroMediaPlayer is null) return;
+        _isVisualVideoActive = false;
+        StopInlineHeroVideo();
+        _heroWebHost.Visibility = Visibility.Collapsed;
+        // Keep event unused with true so legacy YTMWebView is never reparented for songs/videos.
+        VisualStageActiveChanged?.Invoke(false, null);
+    }
+
+    private async Task StartInlineHeroVideoAsync(string videoId)
+    {
+        _heroLoadedVideoId = videoId;
+        _heroVideoReady = false;
+        int cap = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
+        var resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, Math.Min(cap, 720));
+        if (resolved is null || !_isVisualVideoActive || _heroLoadedVideoId != videoId)
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (_heroLoadedVideoId == videoId)
+                {
+                    _heroVideoReady = false;
+                    _heroAmbientImg.Opacity = _showHeroLyrics ? 0.25 : 1.0;
+                }
+            });
+            return;
+        }
+
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_isVisualVideoActive || _heroLoadedVideoId != videoId) return;
+            try
+            {
+                if (_heroMediaPlayer is null)
+                {
+                    _heroMediaPlayer = new MediaPlayer { IsMuted = true, AutoPlay = true };
+                    _heroVideoEl = new MediaPlayerElement
+                    {
+                        AreTransportControlsEnabled = false,
+                        Stretch = Stretch.UniformToFill,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        VerticalAlignment = VerticalAlignment.Stretch
+                    };
+                    _heroWebHost.Children.Clear();
+                    _heroWebHost.Children.Add(_heroVideoEl);
+                    _heroVideoEl.SetMediaPlayer(_heroMediaPlayer);
+                    _heroVideoSyncTimer.Start();
+                }
+                _heroMediaPlayer.Source = MediaSource.CreateFromUri(resolved.Value.Url);
+                double cur = _lastState.GetAccurateTime();
+                if (cur > 0.5) _heroMediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(cur);
+                if (_lastState.IsPlaying) _heroMediaPlayer.Play();
+                _heroVideoReady = true;
+                _heroAmbientImg.Opacity = 0.0;
+            }
+            catch (Exception ex)
+            {
+                BridgeIssueLogger.Shared.Error("HERO_INLINE", ex.Message);
+                StopInlineHeroVideo();
+            }
+        });
+    }
+
+    private void StopInlineHeroVideo()
+    {
+        _heroVideoSyncTimer.Stop();
+        _heroLoadedVideoId = string.Empty;
+        _heroVideoReady = false;
+        try { _heroVideoEl?.SetMediaPlayer(null); } catch { }
+        try { _heroMediaPlayer?.Pause(); } catch { }
+        try { _heroMediaPlayer?.Dispose(); } catch { }
+        _heroMediaPlayer = null;
+        _heroVideoEl = null;
+        try { _heroWebHost.Children.Clear(); } catch { }
+    }
+
+    private void OnHeroVideoSyncTick(object? sender, object e)
+    {
+        if (!_isVisualVideoActive || _heroMediaPlayer is null) return;
+        try
+        {
+            if (_lastState.IsPlaying && _heroMediaPlayer.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
+                _heroMediaPlayer.Play();
+            else if (!_lastState.IsPlaying && _heroMediaPlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+                _heroMediaPlayer.Pause();
+
+            double cur = _lastState.GetAccurateTime();
+            double drift = Math.Abs(_heroMediaPlayer.PlaybackSession.Position.TotalSeconds - cur);
+            if (drift > 0.85 && cur >= 0)
+                _heroMediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(cur);
+        }
+        catch { }
     }
 
     private void ToggleHeroTrimmer(bool open)
