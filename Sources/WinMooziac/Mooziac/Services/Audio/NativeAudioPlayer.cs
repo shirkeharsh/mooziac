@@ -76,8 +76,8 @@ public sealed class NativeAudioPlayer : IDisposable
             // Equal-power AutoMix cosine fade-out during the final 5 seconds
             if (AutoMixEngine.Shared.ShouldTriggerCrossfade(rawSec, totalSec))
             {
-                double t = 1.0 - Math.Clamp((totalSec - rawSec) / AutoMixEngine.CrossfadeSeconds, 0.0, 1.0);
-                var (outGain, _) = AutoMixEngine.ComputeEqualPowerGains(t);
+                double fadeT = 1.0 - Math.Clamp((totalSec - rawSec) / AutoMixEngine.CrossfadeSeconds, 0.0, 1.0);
+                var (outGain, _) = AutoMixEngine.ComputeEqualPowerGains(fadeT);
                 lock (_playerLock)
                 {
                     if (_volumeProvider is not null)
