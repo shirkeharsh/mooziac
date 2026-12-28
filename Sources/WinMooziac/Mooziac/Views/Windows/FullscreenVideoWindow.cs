@@ -34,6 +34,9 @@ public sealed class FullscreenVideoWindow : WindowEx
 
     public static void ShowInstance(string? videoId = null, string? title = null, string? artist = null, string? artworkUrl = null)
     {
+        // Hide the floating miniplayer while Fullscreen Video Stage is open, restore when closed.
+        (Application.Current as App)?.TrayIconManager?.HideFlyout();
+
         if (!string.IsNullOrWhiteSpace(videoId) && NowPlayingManager.Shared.CurrentState.VideoId != videoId)
         {
             _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(videoId, title ?? "", artist ?? "", artworkUrl ?? "", autoplay: true);
@@ -47,7 +50,12 @@ public sealed class FullscreenVideoWindow : WindowEx
             return;
         }
         _instance = new FullscreenVideoWindow(videoId, title);
-        _instance.Closed += (_, _) => _instance = null;
+        _instance.Closed += (_, _) =>
+        {
+            _instance = null;
+            if (!MooziacHubWindow.IsOpen)
+                (Application.Current as App)?.TrayIconManager?.ShowFlyout(useCursorAnchor: false);
+        };
         _instance.Activate();
     }
 

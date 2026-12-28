@@ -91,6 +91,7 @@ public sealed class MooziacHubWindow : WindowEx
         Action Play);
 
     private static MooziacHubWindow? _instance;
+    public static bool IsOpen => _instance is not null;
 
     public static void ShowInstance(string? openYouTubeUrl = null)
     {

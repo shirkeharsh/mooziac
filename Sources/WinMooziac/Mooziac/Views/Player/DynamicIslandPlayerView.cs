@@ -1668,6 +1668,30 @@ public sealed class DynamicIslandPlayerView : Grid
                 if (_heroMediaPlayer is null)
                 {
                     _heroMediaPlayer = new MediaPlayer { IsMuted = true, AutoPlay = true };
+                    _heroMediaPlayer.MediaOpened += (mp, _) => DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        if (!_isVisualVideoActive || !ReferenceEquals(mp, _heroMediaPlayer)) return;
+                        double pos = _lastState.GetAccurateTime();
+                        try
+                        {
+                            if (pos > 0.5) mp.PlaybackSession.Position = TimeSpan.FromSeconds(pos);
+                            if (_lastState.IsPlaying) mp.Play();
+                        }
+                        catch { }
+                        _heroVideoReady = true;
+                        _heroAmbientImg.Opacity = 0.0;
+                        BridgeIssueLogger.Shared.Info("HERO_INLINE", $"MediaOpened vid={_heroLoadedVideoId}");
+                    });
+                    _heroMediaPlayer.MediaFailed += (mp, args) =>
+                    {
+                        BridgeIssueLogger.Shared.Error("HERO_INLINE", $"MediaFailed vid={_heroLoadedVideoId}: {args.Error} ({args.ErrorMessage})");
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            if (!ReferenceEquals(mp, _heroMediaPlayer)) return;
+                            _heroVideoReady = false;
+                            _heroAmbientImg.Opacity = _showHeroLyrics ? 0.25 : 1.0;
+                        });
+                    };
                     _heroVideoEl = new MediaPlayerElement
                     {
                         AreTransportControlsEnabled = false,
@@ -1680,12 +1704,10 @@ public sealed class DynamicIslandPlayerView : Grid
                     _heroVideoEl.SetMediaPlayer(_heroMediaPlayer);
                     _heroVideoSyncTimer.Start();
                 }
+                _heroVideoReady = false;
+                _heroAmbientImg.Opacity = 1.0;
                 _heroMediaPlayer.Source = MediaSource.CreateFromUri(resolved.Value.Url);
-                double cur = _lastState.GetAccurateTime();
-                if (cur > 0.5) _heroMediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(cur);
                 if (_lastState.IsPlaying) _heroMediaPlayer.Play();
-                _heroVideoReady = true;
-                _heroAmbientImg.Opacity = 0.0;
             }
             catch (Exception ex)
             {

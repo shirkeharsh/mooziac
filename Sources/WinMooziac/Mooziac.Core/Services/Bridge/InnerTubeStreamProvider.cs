@@ -163,6 +163,8 @@ public sealed class InnerTubeStreamProvider
 
                 Uri? bestUri = null;
                 int bestHeight = 0;
+                int bestScore = -1;
+                string bestInfo = "";
                 foreach (string key in new[] { "adaptiveFormats", "formats" })
                 {
                     if (!sd.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
@@ -173,16 +175,26 @@ public sealed class InnerTubeStreamProvider
                         string uStr = fmt.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
                         if (string.IsNullOrEmpty(uStr) || !Uri.TryCreate(uStr, UriKind.Absolute, out var uri)) continue;
                         int h = fmt.TryGetProperty("height", out var hp) && hp.TryGetInt32(out int hv) ? hv : 360;
-                        if (h <= maxHeight && h > bestHeight)
+                        if (h > maxHeight) continue;
+
+                        // Windows MediaFoundation (MediaPlayerElement) reliably decodes H.264 (avc1) out of the box;
+                        // AV1 (av01) and VP9 fail silently without Microsoft Store codec extensions.
+                        bool isAvc1 = mime.Contains("avc1", StringComparison.OrdinalIgnoreCase);
+                        bool isAv01 = mime.Contains("av01", StringComparison.OrdinalIgnoreCase);
+                        bool isProgressive = key == "formats";
+                        int score = (isAvc1 ? 10000 : (isAv01 ? -10000 : 0)) + (isProgressive ? 500 : 0) + h;
+                        if (score > bestScore)
                         {
+                            bestScore = score;
                             bestHeight = h;
                             bestUri = uri;
+                            string itag = fmt.TryGetProperty("itag", out var ig) ? ig.ToString() : "?";
+                            bestInfo = $"{h}p {(isAvc1 ? "H264" : isAv01 ? "AV1" : "MP4")} itag={itag}";
                         }
                     }
-                    if (bestUri is not null) break;
                 }
-                if (bestUri is not null)
-                    return (bestUri, $"{bestHeight}p MP4");
+                if (bestUri is not null && bestScore >= 0)
+                    return (bestUri, bestInfo);
             }
             catch { }
         }
