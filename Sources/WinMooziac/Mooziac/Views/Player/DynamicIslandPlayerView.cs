@@ -1584,9 +1584,14 @@ public sealed class DynamicIslandPlayerView : Grid
             return;
         }
 
-        bool isOffline = _lastState.EngineMode == PlaybackEngineMode.Offline;
-        bool hasVideoId = !string.IsNullOrWhiteSpace(ResolveCurrentVideoId(_lastState));
-        bool shouldShowVideo = !isOffline && hasVideoId && !_userWantsLyrics && !_isTrimmerOpen;
+        string vid = ResolveCurrentVideoId(_lastState);
+        bool hasVideoId = !string.IsNullOrWhiteSpace(vid);
+        // Note: PlayOnlineVideoIdAsync sets EngineMode=Offline for Stream Bridge songs so NAudio/libmpv drives controls.
+        // Only treat it as local-file-only when Bridge isn't active AND there is no YouTube videoId.
+        bool isLocalFileOnly = _lastState.EngineMode == PlaybackEngineMode.Offline
+            && !Mooziac.Services.Bridge.BridgePlayerEngine.Shared.IsActive
+            && !hasVideoId;
+        bool shouldShowVideo = !isLocalFileOnly && hasVideoId && !_userWantsLyrics && !_isTrimmerOpen;
         SetVisualVideoActive(shouldShowVideo);
 
         if (shouldShowVideo)
@@ -1599,13 +1604,13 @@ public sealed class DynamicIslandPlayerView : Grid
             return;
         }
 
-        _heroFullscreenBtn.Visibility = hasVideoId && !isOffline ? Visibility.Visible : Visibility.Collapsed;
+        _heroFullscreenBtn.Visibility = hasVideoId && !isLocalFileOnly ? Visibility.Visible : Visibility.Collapsed;
         // Automatically start/display 3D lyrics whenever lyrics exist unless user explicitly picked Art!
         bool autoShowLyrics = _userWantsLyrics || (_heroLyrics.HasLyrics && !_userForcedArtInHero);
         _showHeroLyrics = autoShowLyrics;
         _heroLyrics.Visibility = _showHeroLyrics ? Visibility.Visible : Visibility.Collapsed;
         _heroAmbientImg.Opacity = _showHeroLyrics ? 0.25 : 1.0;
-        SetHeroChipLabel(_heroStageToggleChip, _showHeroLyrics ? (hasVideoId && !isOffline ? "Video" : "Art") : (hasVideoId && !isOffline ? "Video" : "Lyrics"));
+        SetHeroChipLabel(_heroStageToggleChip, _showHeroLyrics ? (hasVideoId && !isLocalFileOnly ? "Video" : "Art") : (hasVideoId && !isLocalFileOnly ? "Video" : "Lyrics"));
     }
 
     private void SetVisualVideoActive(bool active)
@@ -1638,8 +1643,9 @@ public sealed class DynamicIslandPlayerView : Grid
         _heroVideoReady = false;
         int cap = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
         var resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, Math.Min(cap, 720));
-        if (resolved is null || !_isVisualVideoActive || _heroLoadedVideoId != videoId)
+        if (resolved is null)
         {
+            BridgeIssueLogger.Shared.Warn("HERO_INLINE", $"No MP4 video stream resolved for vid={videoId}");
             DispatcherQueue?.TryEnqueue(() =>
             {
                 if (_heroLoadedVideoId == videoId)
@@ -1650,6 +1656,9 @@ public sealed class DynamicIslandPlayerView : Grid
             });
             return;
         }
+        if (!_isVisualVideoActive || _heroLoadedVideoId != videoId)
+            return;
+        BridgeIssueLogger.Shared.Info("HERO_INLINE", $"Playing inline {resolved.Value.QualityLabel} for vid={videoId}");
 
         DispatcherQueue?.TryEnqueue(() =>
         {

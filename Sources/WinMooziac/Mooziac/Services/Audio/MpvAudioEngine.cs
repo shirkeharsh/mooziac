@@ -153,7 +153,9 @@ public sealed class MpvAudioEngine : IDisposable
                 SetPropUnsafe("ad-lavc-threads", "1");
                 SetPropUnsafe("audio-buffer", "0.35");
                 SetPropUnsafe("stream-lavf-o", "timeout=15000000,reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
-                SetPropUnsafe("ao", "wasapi");
+                SetPropUnsafe("ao", "wasapi,winmm");
+                SetPropUnsafe("audio-device", "auto");
+                SetPropUnsafe("mute", "no");
                 SetPropUnsafe("keep-open", "no");
 
                 int rc = _mpvInitialize(_ctx);
@@ -266,7 +268,9 @@ public sealed class MpvAudioEngine : IDisposable
 
     public void SetVolume(float volume01)
     {
-        double pct = Math.Clamp(volume01, 0f, 1f) * 100.0;
+        // libmpv applies a cubic perceptual curve ((vol/100)^3); convert linear gain so low sliders stay audible.
+        float clamped = Math.Clamp(volume01, 0f, 1f);
+        double pct = Math.Cbrt(clamped) * 100.0;
         lock (_lock)
         {
             if (_ctx != IntPtr.Zero)
