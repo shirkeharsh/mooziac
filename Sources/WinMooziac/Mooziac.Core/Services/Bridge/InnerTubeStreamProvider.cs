@@ -1,0 +1,265 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Mooziac.Core.Services.Bridge;
+
+/// <summary>
+/// Auth cookie/token snapshot captured from the login-only WebView2 session.
+/// </summary>
+public sealed record InnerTubeAuthSnapshot(
+    string CookieHeader,
+    string SapiSid,
+    string VisitorData = "",
+    string PoToken = "",
+    int? SignatureTimestamp = null)
+{
+    public bool HasAuth => !string.IsNullOrWhiteSpace(SapiSid) && !string.IsNullOrWhiteSpace(CookieHeader);
+}
+
+/// <summary>
+/// Multi-client InnerTube direct stream extractor mirroring InnerTubeStreamProvider.swift.
+/// Priority rotation: VISIONOS 0.1 -> VISIONOS 1.02 -> ANDROID_VR -> IOS_MUSIC -> WEB_REMIX.
+/// </summary>
+public sealed class InnerTubeStreamProvider
+{
+    public static InnerTubeStreamProvider Shared { get; } = new();
+
+    private const string AppleKey = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc";
+    private const string DefaultKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+    private const string WebKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30";
+    private const string ConsentCookie = "CONSENT=YES+cb.20210328-17-p0.en+FX+100; SOCS=CAISEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg";
+
+    public sealed record ClientProfile(
+        string Id,
+        string Name,
+        string ClientNameHeader,
+        string ClientVersion,
+        string ApiKey,
+        string UserAgent,
+        bool UseMusicHost,
+        bool RequiresAuth,
+        Dictionary<string, object> ContextClient);
+
+    public static readonly IReadOnlyList<ClientProfile> Profiles =
+    [
+        new("VISIONOS_0_1", "VISIONOS", "101", "0.1", AppleKey,
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+            true, false,
+            new() { ["clientName"] = "VISIONOS", ["clientVersion"] = "0.1", ["osName"] = "VISION_OS", ["osVersion"] = "1.3", ["deviceMake"] = "Apple", ["deviceModel"] = "RealityDevice14,1", ["platform"] = "MOBILE", ["hl"] = "en", ["gl"] = "US" }),
+        new("VISIONOS_1_02", "VISIONOS", "101", "1.02", AppleKey,
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            true, false,
+            new() { ["clientName"] = "VISIONOS", ["clientVersion"] = "1.02", ["osName"] = "visionOS", ["osVersion"] = "26.5.23O471", ["deviceMake"] = "Apple", ["deviceModel"] = "RealityDevice17,1", ["hl"] = "en", ["gl"] = "US" }),
+        new("ANDROID_VR", "ANDROID_VR", "28", "1.65.10", DefaultKey,
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            false, false,
+            new() { ["clientName"] = "ANDROID_VR", ["clientVersion"] = "1.65.10", ["deviceMake"] = "Oculus", ["deviceModel"] = "Quest 3", ["androidSdkVersion"] = 32, ["osName"] = "Android", ["osVersion"] = "12L", ["hl"] = "en", ["gl"] = "US" }),
+        new("IOS_MUSIC", "IOS_MUSIC", "26", "7.08.3", DefaultKey,
+            "com.google.ios.youtubemusic/7.08.3 (iPhone16,2; U; CPU iOS 18_1 like Mac OS X;)",
+            true, false,
+            new() { ["clientName"] = "IOS_MUSIC", ["clientVersion"] = "7.08.3", ["deviceMake"] = "Apple", ["deviceModel"] = "iPhone16,2", ["osName"] = "iPhone", ["osVersion"] = "18.1.0.22B83", ["hl"] = "en", ["gl"] = "US" }),
+        new("WEB_REMIX", "WEB_REMIX", "67", "1.20250317.01.00", WebKey,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0",
+            true, true,
+            new() { ["clientName"] = "WEB_REMIX", ["clientVersion"] = "1.20250317.01.00", ["hl"] = "en", ["gl"] = "US" })
+    ];
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    /// <summary>Optional auth snapshot provider populated by WebViewTokenBridge after login.</summary>
+    public Func<InnerTubeAuthSnapshot?>? AuthSnapshotProvider { get; set; }
+
+    public async Task<IReadOnlyList<ResolvedStream>> ResolveCandidatesAsync(string videoId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(videoId))
+            throw new StreamBridgeException("Empty videoId");
+
+        var auth = AuthSnapshotProvider?.Invoke();
+        var results = new List<ResolvedStream>();
+        string lastError = "No playable InnerTube format";
+
+        foreach (var profile in Profiles)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (profile.RequiresAuth && auth is not { HasAuth: true })
+                continue;
+
+            try
+            {
+                var stream = await FetchWithProfileAsync(videoId, profile, auth, ct).ConfigureAwait(false);
+                if (stream is not null)
+                {
+                    results.Add(stream);
+                    if (stream.BitrateKbps >= 128)
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = $"{profile.Id}: {ex.Message}";
+                BridgeIssueLogger.Shared.Warn("INNERTUBE", lastError);
+            }
+        }
+
+        if (results.Count == 0)
+            throw new StreamBridgeException(lastError);
+
+        return results.OrderByDescending(s => s.QualityScore).ToList();
+    }
+
+    public static string BuildSapiSidHashHeader(string sapiSid, string origin, long? unixMs = null)
+    {
+        long ts = unixMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string input = $"{ts} {sapiSid} {origin}";
+        byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(input));
+        string hex = Convert.ToHexString(hash).ToLowerInvariant();
+        return $"SAPISIDHASH {ts}_{hex}";
+    }
+
+    private async Task<ResolvedStream?> FetchWithProfileAsync(
+        string videoId,
+        ClientProfile profile,
+        InnerTubeAuthSnapshot? auth,
+        CancellationToken ct)
+    {
+        string origin = profile.UseMusicHost ? "https://music.youtube.com" : "https://www.youtube.com";
+        string url = $"{origin}/youtubei/v1/player?prettyPrint=false&key={profile.ApiKey}";
+
+        var clientContext = new Dictionary<string, object>(profile.ContextClient);
+        string? visitorData = auth?.VisitorData;
+        if (!string.IsNullOrWhiteSpace(visitorData))
+            clientContext["visitorData"] = visitorData;
+
+        var payload = new Dictionary<string, object>
+        {
+            ["videoId"] = videoId,
+            ["context"] = new Dictionary<string, object> { ["client"] = clientContext },
+            ["contentCheckOk"] = true,
+            ["racyCheckOk"] = true
+        };
+
+        if (auth?.SignatureTimestamp is int sts && sts > 0)
+        {
+            payload["playbackContext"] = new
+            {
+                contentPlaybackContext = new { signatureTimestamp = sts }
+            };
+        }
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+        };
+
+        req.Headers.TryAddWithoutValidation("User-Agent", profile.UserAgent);
+        req.Headers.TryAddWithoutValidation("Origin", origin);
+        req.Headers.TryAddWithoutValidation("Referer", origin + "/");
+        req.Headers.TryAddWithoutValidation("X-YouTube-Client-Name", profile.ClientNameHeader);
+        req.Headers.TryAddWithoutValidation("X-YouTube-Client-Version", profile.ClientVersion);
+        if (!string.IsNullOrWhiteSpace(visitorData))
+            req.Headers.TryAddWithoutValidation("X-Goog-Visitor-Id", visitorData);
+
+        if (auth is { HasAuth: true })
+        {
+            req.Headers.TryAddWithoutValidation("Cookie", auth.CookieHeader);
+            req.Headers.TryAddWithoutValidation("Authorization", BuildSapiSidHashHeader(auth.SapiSid, origin));
+        }
+        else
+        {
+            req.Headers.TryAddWithoutValidation("Cookie", ConsentCookie);
+        }
+
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+            throw new StreamBridgeException($"HTTP {(int)resp.StatusCode}");
+
+        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("playabilityStatus", out var ps))
+        {
+            string status = ps.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
+            if (!status.Equals("OK", StringComparison.OrdinalIgnoreCase))
+            {
+                string reason = ps.TryGetProperty("reason", out var r) ? r.GetString() ?? status : status;
+                throw new StreamBridgeException($"Unplayable ({status}: {reason})");
+            }
+        }
+
+        if (!root.TryGetProperty("streamingData", out var sd))
+            return null;
+
+        var candidates = new List<ResolvedStream>();
+        if (sd.TryGetProperty("adaptiveFormats", out var af) && af.ValueKind == JsonValueKind.Array)
+            CollectAudioFormats(af, profile, videoId, root, candidates);
+        if (candidates.Count == 0 && sd.TryGetProperty("formats", out var pf) && pf.ValueKind == JsonValueKind.Array)
+            CollectAudioFormats(pf, profile, videoId, root, candidates);
+
+        return candidates.OrderByDescending(c => c.QualityScore).FirstOrDefault();
+    }
+
+    private static void CollectAudioFormats(
+        JsonElement formats,
+        ClientProfile profile,
+        string videoId,
+        JsonElement root,
+        List<ResolvedStream> output)
+    {
+        string title = "";
+        string author = "";
+        double duration = 0;
+        string artwork = "";
+        if (root.TryGetProperty("videoDetails", out var vd) && vd.ValueKind == JsonValueKind.Object)
+        {
+            title = vd.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
+            author = vd.TryGetProperty("author", out var a) ? a.GetString() ?? "" : "";
+            if (vd.TryGetProperty("lengthSeconds", out var ls) && double.TryParse(ls.GetString(), out double ds))
+                duration = ds;
+            if (vd.TryGetProperty("thumbnail", out var th) && th.TryGetProperty("thumbnails", out var thumbs) && thumbs.ValueKind == JsonValueKind.Array && thumbs.GetArrayLength() > 0)
+                artwork = thumbs[thumbs.GetArrayLength() - 1].TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+        }
+
+        foreach (var fmt in formats.EnumerateArray())
+        {
+            string mimeRaw = fmt.TryGetProperty("mimeType", out var mt) ? mt.GetString() ?? "" : "";
+            if (!mimeRaw.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)) continue;
+
+            // Skip ciphered formats (no inline player JS decryptor needed with unencumbered clients).
+            string urlStr = fmt.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+            if (string.IsNullOrEmpty(urlStr) || !Uri.TryCreate(urlStr, UriKind.Absolute, out var uri)) continue;
+
+            string mimeClean = mimeRaw.Split(';')[0].Trim();
+            int bps = fmt.TryGetProperty("averageBitrate", out var abr) && abr.TryGetInt32(out int ab)
+                ? ab
+                : fmt.TryGetProperty("bitrate", out var br) && br.TryGetInt32(out int b) ? b : 128_000;
+            int kbps = Math.Max(32, bps / 1000);
+            int sampleRate = fmt.TryGetProperty("audioSampleRate", out var sr) && int.TryParse(sr.GetString(), out int srVal) ? srVal : 0;
+            double? loudness = fmt.TryGetProperty("loudnessDb", out var ld) && ld.TryGetDouble(out double ldb) ? ldb : null;
+            long totalBytes = fmt.TryGetProperty("contentLength", out var cl) && long.TryParse(cl.GetString(), out long clVal) ? clVal : 0;
+
+            output.Add(new ResolvedStream
+            {
+                Url = uri,
+                Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["User-Agent"] = profile.UserAgent
+                },
+                Provider = StreamProviderKind.InnerTube,
+                Detail = $"{profile.Name} · {kbps}kbps",
+                MatchedId = videoId,
+                MatchedTitle = title,
+                MatchedArtist = author,
+                MatchedDurationSec = duration,
+                MimeType = mimeClean,
+                BitrateKbps = kbps,
+                SampleRateHz = sampleRate,
+                LoudnessDb = loudness,
+                ArtworkUrl = artwork,
+                TotalBytes = totalBytes,
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(3)
+            });
+        }
+    }
+}

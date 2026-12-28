@@ -32,6 +32,8 @@ public sealed class MooziacConnectServer
     private TcpListener? _listener;
     private UdpClient? _beacon;
     private CancellationTokenSource? _cts;
+    /// A handoff whose seek is still waiting for the new video to load (UI thread only).
+    private static (string VideoId, double PositionSec, bool ShouldPlay)? _pendingTransfer;
 
     public bool IsRunning { get; private set; }
     public string Pin { get; private set; } = GeneratePin();
@@ -230,6 +232,11 @@ public sealed class MooziacConnectServer
             string vid = root.TryGetProperty("videoId", out var vp) ? vp.GetString() ?? "" : "";
             string title = root.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "";
             string artist = root.TryGetProperty("artist", out var ap) ? ap.GetString() ?? "" : "";
+            string artworkUrl = root.TryGetProperty("artworkUrl", out var awp) ? awp.GetString() ?? "" : "";
+            bool hasIsPlaying = root.TryGetProperty("isPlaying", out var ipp) && (ipp.ValueKind == JsonValueKind.True || ipp.ValueKind == JsonValueKind.False);
+            bool isPlayingArg = hasIsPlaying ? ipp.GetBoolean() : true;
+            double? posMsArg = root.TryGetProperty("positionMs", out var pmp) && pmp.TryGetDouble(out double pmd) ? pmd : null;
+            double? volArg = root.TryGetProperty("volume", out var volp) && volp.TryGetDouble(out double vold) ? vold : null;
 
             // Always marshal onto the WinUI UI thread so CoreWebView2, SMTC, and UI observers never hit RPC_E_WRONG_THREAD.
             NowPlayingManager.Shared.Enqueue(() =>
@@ -238,10 +245,14 @@ public sealed class MooziacConnectServer
                 switch (action)
                 {
                     case "play":
-                        np.Play();
+                        if (_pendingTransfer is { } ptPlay)
+                            _pendingTransfer = (ptPlay.VideoId, ptPlay.PositionSec, true);
+                        if (!np.CurrentState.IsPlaying) np.Play();
                         break;
                     case "pause":
-                        np.Pause();
+                        if (_pendingTransfer is { } ptPause)
+                            _pendingTransfer = (ptPause.VideoId, ptPause.PositionSec, false);
+                        if (np.CurrentState.IsPlaying) np.Pause();
                         break;
                     case "toggle":
                         np.TogglePlayPause();
@@ -253,6 +264,7 @@ public sealed class MooziacConnectServer
                         np.PreviousTrack();
                         break;
                     case "seek":
+                        _pendingTransfer = null;
                         if (numericValue is double sec)
                             np.Seek(Math.Max(0, sec));
                         break;
@@ -262,12 +274,65 @@ public sealed class MooziacConnectServer
                         break;
                     case "play_video":
                         if (!string.IsNullOrEmpty(vid))
-                            _ = np.PlayOnlineVideoIdAsync(vid, title, artist, "", autoplay: true);
+                            _ = np.PlayOnlineVideoIdAsync(vid, title, artist, artworkUrl, autoplay: true);
+                        break;
+                    case "transfer_playback":
+                        if (!string.IsNullOrEmpty(vid))
+                        {
+                            double posSec = (posMsArg ?? 0.0) / 1000.0;
+                            if (volArg is double tVol)
+                                AppVolumeManager.Shared.SetEffectiveVolume((float)Math.Clamp(tVol, 0.0, 1.0));
+                            _ = np.PlayOnlineVideoIdAsync(vid, title, artist, artworkUrl, autoplay: isPlayingArg);
+                            if (posSec > 0.5)
+                            {
+                                _pendingTransfer = (vid, posSec, isPlayingArg);
+                                SeekWhenLoaded(vid, 0);
+                            }
+                            else
+                            {
+                                _pendingTransfer = null;
+                            }
+                        }
                         break;
                 }
             });
         }
         catch { }
+    }
+
+    /// <summary>Seeks once the transferred video is really loaded instead of after a fixed delay.</summary>
+    private static void SeekWhenLoaded(string videoId, int attempt)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(300).ConfigureAwait(false);
+            NowPlayingManager.Shared.Enqueue(() =>
+            {
+                if (_pendingTransfer is not { } pending || pending.VideoId != videoId)
+                    return;
+
+                var np = NowPlayingManager.Shared;
+                var st = np.CurrentState;
+                if (st.VideoId != videoId)
+                {
+                    _pendingTransfer = null;
+                    return;
+                }
+
+                bool loaded = attempt >= 3 && st.Duration > pending.PositionSec && (st.IsPlaying || !pending.ShouldPlay);
+                if (loaded || attempt >= 25)
+                {
+                    np.Seek(pending.PositionSec);
+                    if (!pending.ShouldPlay)
+                        np.Pause();
+                    _pendingTransfer = null;
+                }
+                else
+                {
+                    SeekWhenLoaded(videoId, attempt + 1);
+                }
+            });
+        });
     }
 
     private async Task BeaconLoopAsync(CancellationToken ct)
@@ -283,7 +348,8 @@ public sealed class MooziacConnectServer
                     v = 1,
                     name = DeviceName,
                     os = "Windows",
-                    port = ControlPort
+                    port = ControlPort,
+                    pin = Pin
                 });
                 byte[] bytes = Encoding.UTF8.GetBytes(beaconJson);
                 await _beacon.SendAsync(bytes, bytes.Length, broadcastEp).ConfigureAwait(false);
