@@ -23,6 +23,7 @@ using Mooziac.Services.Lyrics;
 using Mooziac.Services.Playback;
 using Mooziac.Services.UI;
 using Mooziac.Views.Components;
+using Mooziac.Views.Windows;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.UI;
@@ -90,6 +91,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private readonly TextBlock _hqLabel = new();
     private readonly NowPlayingSourceBadge _sourceBadge = new();
     private readonly CircularProgressDownloadButton _downloadBtn = new();
+    private readonly ReactiveIconButton _hubWindowBtn = new();
     private readonly Grid _jamBtnHost = new();
     private readonly ReactiveIconButton _jamTopBtn = new();
     private readonly Border _jamActiveDot = new();
@@ -384,6 +386,9 @@ public sealed class DynamicIslandPlayerView : Grid
         _hqBadge.Child = _hqLabel;
 
         ToolTipService.SetToolTip(_downloadBtn, "Download Song");
+        _downloadBtn.Visibility = Visibility.Collapsed;
+        ConfigureBtn(_hubWindowBtn, "\uE8D6", 11.5, "Open Mooziac Hub (Liquid Glass)", 18, AppIcons.MusicNote);
+        _hubWindowBtn.Click += (_, _) => MooziacHubWindow.ShowInstance();
         ConfigureBtn(_jamTopBtn, "\uE7F6", 11.5, "Listen Together (Lounge)", 18, AppIcons.Headphones);
         _jamActiveDot.Width = 5;
         _jamActiveDot.Height = 5;
@@ -402,7 +407,7 @@ public sealed class DynamicIslandPlayerView : Grid
 
         _topRightStack.Children.Add(_sourceBadge);
         _topRightStack.Children.Add(_hqBadge);
-        _topRightStack.Children.Add(_downloadBtn);
+        _topRightStack.Children.Add(_hubWindowBtn);
         _topRightStack.Children.Add(_jamBtnHost);
         _topRightStack.Children.Add(_settingsBtn);
         Grid.SetColumn(_topRightStack, 2);
@@ -1903,6 +1908,7 @@ public sealed class DynamicIslandPlayerView : Grid
         _hqLabel.Foreground = new SolidColorBrush(p.AccentColor);
 
         var tint = new SolidColorBrush(p.ButtonTintColor);
+        _hubWindowBtn.IconForeground = tint;
         _settingsBtn.IconForeground = tint;
         _addToPlaylistBtn.IconForeground = tint;
         _prevBtn.IconForeground = tint;

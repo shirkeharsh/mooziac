@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Mooziac.Controls.Web;
+using Mooziac.Services.Bridge;
 using Mooziac.Services.Integrations;
 using Mooziac.Services.Library;
 using Mooziac.Services.Playback;
@@ -73,7 +74,8 @@ public sealed class MainShellView : Grid
         BuildLayout();
         WireEvents();
         SetMode(ShellMode.Player);
-        _ = InitializeWebViewAsync();
+        // YTMWebView is NOT initialized at startup (0 MB WebView2 RAM during music playback).
+        // Music uses Stream Bridge (InnerTube / Addons / JioSaavn); WebView2 is strictly for one-shot login & YouTube video window.
         Program.LogStartup("MainShellView ctor: completed");
     }
 
@@ -137,10 +139,8 @@ public sealed class MainShellView : Grid
 
     public async void OpenGoogleSignIn()
     {
-        SetMode(ShellMode.Browser);
-        if (_ytmWebView.Core is null)
-            await InitializeWebViewAsync();
-        _ytmWebView.LoadGoogleSignIn();
+        // Login-only WebView2 capture: opens briefly to capture cookies/SAPISID into DPAPI, then disposes immediately.
+        await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync();
     }
 
     public void SetVisualStageActive(bool active, Grid? targetHost)

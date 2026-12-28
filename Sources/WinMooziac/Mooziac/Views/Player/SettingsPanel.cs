@@ -2,14 +2,11 @@ using System.Diagnostics;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Mooziac.Controls.Custom;
 using Mooziac.Core.Models;
-using Mooziac.Core.Services.Bridge;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Audio;
-using Mooziac.Services.Bridge;
 using Mooziac.Services.Integrations;
 using Mooziac.Services.System;
 using Mooziac.Services.UI;
@@ -22,7 +19,8 @@ namespace Mooziac.Views.Player;
 /// <summary>
 /// Clean, non-scrolling PLAYER PREFERENCES drawer matching macOS SettingsPanel.swift:
 /// Player Themes, Timeline Track, Game Mode, Loudness Leveling, Live Lyric Flow, Discord Status,
-/// and bottom utility links bar (Git Star | Version | Support).
+/// and bottom utility links bar (Git Star | Version | Support | Write Us).
+/// Advanced Bridge / EQ / Addons / Login / LAN settings live in MooziacHubWindow.
 /// </summary>
 public sealed class SettingsPanel : Grid
 {
@@ -38,13 +36,6 @@ public sealed class SettingsPanel : Grid
     private NativeCapsuleToggle? _loudnessToggle;
     private NativeCapsuleToggle? _lyricsToggle;
     private NativeCapsuleToggle? _discordToggle;
-    private NativeCapsuleToggle? _bridgeToggle;
-    private NativeCapsuleToggle? _jioSaavnToggle;
-    private NativeCapsuleToggle? _eqToggle;
-    private NativeCapsuleToggle? _zeroPinToggle;
-    private NativeCapsuleStepToggle? _routingStep;
-    private TextBlock? _routingDesc;
-    private TextBlock? _signInDesc;
 
     private Button? _gitStarBtn;
     private TextBlock? _versionLabel;
@@ -55,17 +46,11 @@ public sealed class SettingsPanel : Grid
     public SettingsPanel()
     {
         BuildRows();
-        var scroller = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = _rows
-        };
-        Children.Add(scroller);
+        Children.Add(_rows);
 
         SettingsService.Shared.SettingChanged += key =>
         {
-            if (key is "gamerLowCpuMode" or "equalizerEnabled" or "bridgeEnabled" or "bridgeJioSaavnEnabled" or "connectZeroPinLan" or "bridgeProtectedAuth")
+            if (key == "gamerLowCpuMode")
                 DispatcherQueue?.TryEnqueue(RefreshToggleStates);
         };
         ArtworkThemeManager.Shared.ThemeChanged += _ => DispatcherQueue?.TryEnqueue(ApplyTheme);
@@ -82,18 +67,6 @@ public sealed class SettingsPanel : Grid
             _lyricsToggle.IsOn = FloatingLyricsBarWindow.Shared.IsEnabled;
         if (_discordToggle is not null)
             _discordToggle.IsOn = DiscordRPCManager.Shared.IsEnabled;
-        if (_bridgeToggle is not null)
-            _bridgeToggle.IsOn = SettingsService.Shared.Read(d => d.BridgeEnabled);
-        if (_jioSaavnToggle is not null)
-            _jioSaavnToggle.IsOn = SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled);
-        if (_eqToggle is not null)
-            _eqToggle.IsOn = EqualizerEngine.Shared.IsEnabled;
-        if (_zeroPinToggle is not null)
-            _zeroPinToggle.IsOn = SettingsService.Shared.Read(d => d.ConnectZeroPinLan);
-        if (_signInDesc is not null)
-            _signInDesc.Text = WebViewTokenBridge.Shared.HasValidAuth
-                ? "Signed in (cookies encrypted)"
-                : "Tap to capture login cookies";
     }
 
     private void BuildRows()
@@ -159,67 +132,6 @@ public sealed class SettingsPanel : Grid
         _discordToggle = new NativeCapsuleToggle { IsOn = DiscordRPCManager.Shared.IsEnabled };
         _discordToggle.Toggled += val => DiscordRPCManager.Shared.IsEnabled = val;
         _ = AddFeatureRow(AppIcons.HashNumber, "Discord Status", "Broadcast live track on Discord", _discordToggle);
-
-        // 7. Stream Bridge (No WebView2 playback)
-        _bridgeToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.BridgeEnabled) };
-        _bridgeToggle.Toggled += val =>
-        {
-            SettingsService.Shared.Update(d => d.BridgeEnabled = val, "bridgeEnabled");
-            StreamBridgeResolver.Shared.IsHookEnabled = val;
-        };
-        _ = AddFeatureRow(AppIcons.WaveformPulse, "Stream Bridge", "Play via InnerTube / Addons (no WebView)", _bridgeToggle);
-
-        // 8. Stream Routing (3-step)
-        _routingStep = new NativeCapsuleStepToggle { TotalSteps = 3 };
-        var savedRouting = StreamRoutingModeExtensions.Parse(SettingsService.Shared.Read(d => d.BridgeRoutingMode));
-        _routingStep.StepIndex = (int)savedRouting;
-        _routingStep.Stepped += step =>
-        {
-            var next = (StreamRoutingMode)Math.Clamp(step, 0, 2);
-            SettingsService.Shared.Update(d => d.BridgeRoutingMode = next.ToStorageString(), "bridgeRoutingMode");
-            StreamBridgeResolver.Shared.RoutingMode = next;
-            if (_routingDesc is not null) _routingDesc.Text = next.DisplayName();
-        };
-        _routingDesc = AddFeatureRow(AppIcons.Headphones, "Stream Routing", savedRouting.DisplayName(), _routingStep);
-
-        // 9. JioSaavn Provider (OFF by default)
-        _jioSaavnToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled) };
-        _jioSaavnToggle.Toggled += val =>
-        {
-            SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = val, "bridgeJioSaavnEnabled");
-            StreamBridgeResolver.Shared.IsJioSaavnEnabled = val;
-            StreamBridgeResolver.Shared.ClearCaches();
-        };
-        _ = AddFeatureRow(AppIcons.Playlists, "JioSaavn 320k", "Optional fallback audio source", _jioSaavnToggle);
-
-        // 10. 10-Band Equalizer
-        _eqToggle = new NativeCapsuleToggle { IsOn = EqualizerEngine.Shared.IsEnabled };
-        _eqToggle.Toggled += val => EqualizerEngine.Shared.IsEnabled = val;
-        _ = AddFeatureRow(AppIcons.SpeakerWave, "10-Band Equalizer", $"Preset: {EqualizerEngine.Shared.ActivePresetName}", _eqToggle);
-
-        // 11. Zero-PIN LAN Auto-Connect (Android handoff)
-        _zeroPinToggle = new NativeCapsuleToggle { IsOn = SettingsService.Shared.Read(d => d.ConnectZeroPinLan) };
-        _zeroPinToggle.Toggled += val => SettingsService.Shared.Update(d => d.ConnectZeroPinLan = val, "connectZeroPinLan");
-        _ = AddFeatureRow(AppIcons.HashNumber, "LAN Auto-Connect", "Share PIN on home LAN for Android", _zeroPinToggle);
-
-        // 12. WebView2 Login Only
-        var signInBtn = new Button { Content = "Sign In", FontSize = 10, Padding = new Thickness(8, 2, 8, 2) };
-        signInBtn.Click += async (_, _) =>
-        {
-            signInBtn.IsEnabled = false;
-            try
-            {
-                var snap = await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync();
-                if (_signInDesc is not null)
-                    _signInDesc.Text = snap is { HasAuth: true }
-                        ? "Signed in (cookies encrypted)"
-                        : "Login not completed";
-            }
-            finally { signInBtn.IsEnabled = true; }
-        };
-        _signInDesc = AddFeatureRow(AppIcons.CheckmarkCircle, "YTM Login (Once)",
-            WebViewTokenBridge.Shared.HasValidAuth ? "Signed in (cookies encrypted)" : "Tap to capture login cookies",
-            signInBtn);
 
         // Bottom Utility Links Bar: Git Star (Left) | vX.X.X (Center) | Support (Right)
         var (utility, gitStarBtn, versionLabel, supportBtn) = CreateUtilityLinksBar(() => OpenRatingPromptRequested?.Invoke());

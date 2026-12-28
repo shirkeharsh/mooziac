@@ -100,14 +100,21 @@ jobs:
             exit 1
           }
 
-      - name: Upload Mooziac.exe workflow artifact (best-effort if quota available)
+      - name: Upload Installer artifact (smaller download)
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: Mooziac-Windows-x64
-          path: |
-            publish/Mooziac.exe
-            Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
+          name: Mooziac-Installer-x64
+          path: Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload Portable Mooziac.exe artifact
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: Mooziac-Portable-x64
+          path: publish/Mooziac.exe
           retention-days: 1
           if-no-files-found: error
 

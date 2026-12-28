@@ -266,29 +266,22 @@ public sealed class NowPlayingManager
         next.HostTimestampSec = PlaybackState.CurrentMonotonicSeconds();
         NotifyObservers(next);
 
-        // Try native Stream Bridge first (0 MB WebView2 playback + full 10-band EQ).
-        if (BridgePlayerEngine.Shared.IsEnabled)
+        // 100% Stream Bridge playback (InnerTube / Addons / JioSaavn -> NativeAudioPlayer + EQ).
+        // YTMWebView playback fallback is eliminated (WebView2 is strictly for login-only capture & YouTube video window).
+        bool bridged = await BridgePlayerEngine.Shared.TryPlayAsync(videoId, title, artist, artworkUrl, autoplay: autoplay);
+        if (CurrentState.VideoId != videoId) return;
+        if (bridged)
         {
-            bool bridged = await BridgePlayerEngine.Shared.TryPlayAsync(videoId, title, artist, artworkUrl, autoplay: autoplay);
-            if (CurrentState.VideoId != videoId) return;
-            if (bridged)
-            {
-                EngineMode = PlaybackEngineMode.Offline;
-                ObserverBridge.Shared.EngineMode = PlaybackEngineMode.Offline;
-                _ = PauseOnlinePlayerJsAsync();
-                EngineModeChanged?.Invoke(EngineMode);
-                return;
-            }
+            EngineMode = PlaybackEngineMode.Offline;
+            ObserverBridge.Shared.EngineMode = PlaybackEngineMode.Offline;
+            EngineModeChanged?.Invoke(EngineMode);
+            return;
         }
 
-        if (CurrentState.VideoId != videoId) return;
-        SwitchToOnlineMode();
-        PlaylistPlaybackController.Shared.PlayOnlineVideo(videoId);
-        if (!autoplay)
-        {
-            await Task.Delay(650);
-            Pause();
-        }
+        // Notify UI gracefully if no provider could resolve this track (never spin up hidden WebView2).
+        var failedState = CloneState(CurrentState);
+        failedState.IsPlaying = false;
+        NotifyObservers(failedState);
     }
 
     public void PlayEphemeralDroppedFile(string filePath)

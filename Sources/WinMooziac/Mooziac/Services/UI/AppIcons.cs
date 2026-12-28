@@ -112,6 +112,9 @@ public static class AppIcons
     public const string StarFilled =
         "M12,2.8 L14.7,8.3 L20.8,9.2 L16.4,13.5 L17.4,19.6 L12,16.7 L6.6,19.6 L7.6,13.5 L3.2,9.2 L9.3,8.3 Z";
 
+    public const string MusicNote =
+        "M17,3.2 L9.5,4.9 C8.65,5.1 8,5.88 8,6.75 L8,15.35 C7.4,15.0 6.65,14.85 5.85,15.02 C4.15,15.38 3,16.82 3.2,18.28 C3.4,19.72 4.88,20.62 6.6,20.25 C8.28,19.9 9.5,18.55 9.5,17.05 L9.5,9.35 L16.5,7.8 L16.5,13.4 C15.9,13.05 15.15,12.9 14.35,13.08 C12.65,13.45 11.5,14.88 11.7,16.34 C11.9,17.78 13.38,18.68 15.1,18.32 C16.78,17.95 18,16.6 18,15.1 L18,4.15 C18,3.52 17.52,3.08 17,3.2 Z";
+
     public static PathShape CreateIconPath(string vectorPathData, double size, Brush? fill = null)
     {
         var path = new PathShape
