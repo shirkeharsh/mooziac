@@ -32,6 +32,9 @@ public sealed class WebViewTokenBridge
         InnerTubeStreamProvider.Shared.PoTokenProvider = PoTokenGenerator.Shared.GetStreamingPoTokenAsync;
         AddonStreamProvider.Shared.TokenGetter = GetAddonToken;
         AddonStreamProvider.Shared.TokenSetter = SetAddonToken;
+        // Wire DPAPI cookies directly into YtmClient & LikedSongsManager so two-way sync works with 0 MB WebView2!
+        Mooziac.Core.Services.Network.YtmClient.Shared.CookieProvider = Mooziac.Services.Account.AccountSessionManager.Shared.GetCookiesAsync;
+        Mooziac.Services.Library.LikedSongsManager.Shared.UpdateSignedIn(HasValidAuth);
 
         var s = SettingsService.Shared;
         StreamBridgeResolver.Shared.IsHookEnabled = s.Read(d => d.BridgeEnabled);
@@ -82,6 +85,9 @@ public sealed class WebViewTokenBridge
             SettingsService.Shared.Update(d => d.BridgeProtectedAuth = b64, "bridgeProtectedAuth");
         }
         catch { }
+        InnerTubeStreamProvider.Shared.ClearExclusions();
+        Mooziac.Core.Services.Network.YtmClient.Shared.CookieProvider = Mooziac.Services.Account.AccountSessionManager.Shared.GetCookiesAsync;
+        Mooziac.Services.Library.LikedSongsManager.Shared.UpdateSignedIn(snapshot.HasAuth);
     }
 
     public void ClearSnapshot()
@@ -92,6 +98,8 @@ public sealed class WebViewTokenBridge
             _loaded = true;
         }
         SettingsService.Shared.Update(d => d.BridgeProtectedAuth = null, "bridgeProtectedAuth");
+        InnerTubeStreamProvider.Shared.ClearExclusions();
+        Mooziac.Services.Library.LikedSongsManager.Shared.UpdateSignedIn(false);
     }
 
     public async Task<InnerTubeAuthSnapshot?> CaptureCookiesFromWebViewAsync(CoreWebView2 core)

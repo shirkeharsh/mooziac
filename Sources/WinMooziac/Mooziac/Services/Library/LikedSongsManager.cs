@@ -85,8 +85,10 @@ public sealed class LikedSongsManager
 
     public void MirrorOfflineLike(LocalTrack track)
     {
-        bool liked = LocalDatabaseManager.Shared.IsLiked(track.FilePath);
-        string key = track.YtVideoId ?? track.FilePath;
+        bool liked = LocalDatabaseManager.Shared.IsLiked(track.Id)
+            || LocalDatabaseManager.Shared.IsLiked(track.FilePath)
+            || track.IsLiked;
+        string key = !string.IsNullOrWhiteSpace(track.YtVideoId) ? track.YtVideoId : track.FilePath;
         if (liked)
         {
             LocalDatabaseManager.Shared.AddLikedSong(new LikedSongRecord(

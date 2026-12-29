@@ -268,6 +268,7 @@ public sealed class NowPlayingManager
             next.ArtworkUrl = $"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg";
         next.VideoId = videoId;
         next.TrackId = videoId;
+        next.IsLiked = LikedSongsManager.Shared.IsLiked(videoId);
         next.IsPlaying = autoplay;
         next.CurrentTime = 0.0;
         next.HostTimestampSec = PlaybackState.CurrentMonotonicSeconds();
@@ -516,16 +517,46 @@ public sealed class NowPlayingManager
 
     public void ToggleLike()
     {
-        if (EngineMode == PlaybackEngineMode.Offline)
+        bool isBridgeOnline = BridgePlayerEngine.Shared.IsActive
+            || (!string.IsNullOrEmpty(CurrentState.VideoId) && Core.Support.StringHelpers.IsValidYouTubeVideoId(CurrentState.VideoId));
+
+        // True offline local file (not a Stream Bridge online track)
+        if (EngineMode == PlaybackEngineMode.Offline && !isBridgeOnline)
         {
             NativeAudioPlayer.Shared.ToggleLike();
-            bool nextLiked = !CurrentState.IsLiked;
-            NativeAudioPlayer.Shared.UpdateLikedState(nextLiked);
+            if (NativeAudioPlayer.Shared.ActiveDisplayTrack is { } localTrack)
+            {
+                LikedSongsManager.Shared.MirrorOfflineLike(localTrack);
+                NativeAudioPlayer.Shared.UpdateLikedState(localTrack.IsLiked);
+            }
             return;
         }
-        PlayerControls.Shared.SetOnlineLike(!CurrentState.IsLiked);
+
+        // Stream Bridge or online YouTube track: ALWAYS save to SQLite Liked Songs
+        // (persists when logged out, and automatically syncs up to YouTube Music when signed in!).
+        bool desiredLiked = !CurrentState.IsLiked;
+        string vid = !string.IsNullOrEmpty(CurrentState.VideoId)
+            ? CurrentState.VideoId
+            : (NativeAudioPlayer.Shared.CurrentTrack?.YtVideoId ?? NativeAudioPlayer.Shared.CurrentTrack?.Id ?? "");
+        if (!string.IsNullOrEmpty(vid))
+        {
+            LikedSongsManager.Shared.RecordOnlineLikeToggle(
+                desiredLiked: desiredLiked,
+                videoId: vid,
+                title: CurrentState.Title,
+                artist: CurrentState.Artist,
+                album: CurrentState.Album,
+                artworkUrl: CurrentState.ArtworkUrl,
+                duration: CurrentState.Duration);
+        }
+
+        if (EngineMode == PlaybackEngineMode.Offline)
+            NativeAudioPlayer.Shared.UpdateLikedState(desiredLiked);
+        else
+            PlayerControls.Shared.SetOnlineLike(desiredLiked);
+
         var next = CloneState(CurrentState);
-        next.IsLiked = !next.IsLiked;
+        next.IsLiked = desiredLiked;
         NotifyObservers(next);
     }
 

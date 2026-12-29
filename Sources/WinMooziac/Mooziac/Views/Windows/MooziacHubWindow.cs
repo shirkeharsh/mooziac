@@ -274,14 +274,24 @@ public sealed class MooziacHubWindow : WindowEx
         {
             _miniProgressTimer.Stop();
             _searchDebounceTimer.Stop();
+            LikedSongsManager.Shared.LikedSongsUpdated -= OnLibraryDataUpdated;
+            PlaylistManager.Shared.PlaylistsUpdated -= OnLibraryDataUpdated;
             CleanupEmbeddedYouTube();
         };
+        LikedSongsManager.Shared.LikedSongsUpdated += OnLibraryDataUpdated;
+        PlaylistManager.Shared.PlaylistsUpdated += OnLibraryDataUpdated;
 
         UpdateMiniPlayer(NowPlayingManager.Shared.CurrentState);
         _miniProgressTimer.Start();
         RenderActiveView(animate: false);
         EnsureDiscoverLoaded(force: false);
     }
+
+    private void OnLibraryDataUpdated() => DispatcherQueue?.TryEnqueue(() =>
+    {
+        if (!_isYouTubeMode && (_activeTab == HubTab.Home || _activeTab == HubTab.Playlists))
+            RenderActiveView(animate: false);
+    });
 
     private static GlassTokens ComputeTokens(ResolvedThemePalette p)
     {
@@ -2512,6 +2522,11 @@ public sealed class MooziacHubWindow : WindowEx
 
         list.Add(new(SettingsCategory.Account, "GOOGLE ACCOUNT (LOGIN ONLY)", signedIn ? "Google Account Signed In" : "Sign In with Google", "One-shot WebView2 cookie capture, disposed right after", "google login signin signout account cookies", () =>
             MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(); RefreshLoginStatus(); RenderActiveView(animate: false); })));
+        if (signedIn)
+        {
+            list.Add(new(SettingsCategory.Account, "GOOGLE ACCOUNT (LOGIN ONLY)", "Sign Out", "Clear saved DPAPI cookies & pause account sync", "google logout signout disconnect", () =>
+                MakeActionRow("Sign Out", "Removes encrypted session cookies (local Liked Songs stay saved)", "Sign Out", () => { WebViewTokenBridge.Shared.ClearSnapshot(); AccountSessionManager.Shared.ClearSharedSession(); RefreshLoginStatus(); RenderActiveView(animate: false); return Task.CompletedTask; })));
+        }
         list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Sync Playlists & Likes", "Pull latest library from YouTube Music", "sync playlists likes refresh", () =>
             MakeActionRow("Sync Library", "Update synced playlists and liked songs", "Sync Now", () => { PlaylistSyncManager.Shared.Schedule(); return Task.CompletedTask; })));
         list.Add(new(SettingsCategory.Account, "YOUTUBE MUSIC SYNC", "Auto-Sync Playlists & Likes", "Keep playlists synced automatically in background", "auto sync playlists likes background", () =>

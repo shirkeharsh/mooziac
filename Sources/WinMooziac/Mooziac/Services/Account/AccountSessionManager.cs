@@ -40,7 +40,8 @@ public sealed class AccountSessionManager
 
     public Task<IReadOnlyList<YtmCookie>> GetCookiesAsync()
     {
-        if (_cookieManager is null) return Task.FromResult<IReadOnlyList<YtmCookie>>([]);
+        if (_cookieManager is null)
+            return Task.FromResult(ReadCookiesFromTokenBridge());
 
         if (_dispatcherQueue is null || _dispatcherQueue.HasThreadAccess)
             return ReadCookiesOnCurrentThreadAsync(_cookieManager);
@@ -50,17 +51,37 @@ public sealed class AccountSessionManager
         {
             try
             {
-                tcs.TrySetResult(await ReadCookiesOnCurrentThreadAsync(_cookieManager));
+                var list = await ReadCookiesOnCurrentThreadAsync(_cookieManager);
+                tcs.TrySetResult(list.Count > 0 ? list : ReadCookiesFromTokenBridge());
             }
             catch
             {
-                tcs.TrySetResult([]);
+                tcs.TrySetResult(ReadCookiesFromTokenBridge());
             }
         }))
         {
-            return Task.FromResult<IReadOnlyList<YtmCookie>>([]);
+            return Task.FromResult(ReadCookiesFromTokenBridge());
         }
         return tcs.Task;
+    }
+
+    private static IReadOnlyList<YtmCookie> ReadCookiesFromTokenBridge()
+    {
+        var snap = Mooziac.Services.Bridge.WebViewTokenBridge.Shared.GetSnapshot();
+        if (snap is null || string.IsNullOrWhiteSpace(snap.CookieHeader))
+            return [];
+
+        var list = new List<YtmCookie>();
+        foreach (string part in snap.CookieHeader.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = part.IndexOf('=');
+            if (eq <= 0) continue;
+            string name = part[..eq].Trim();
+            string value = part[(eq + 1)..].Trim();
+            if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(value))
+                list.Add(new YtmCookie(name, value, "music.youtube.com"));
+        }
+        return list;
     }
 
     private static async Task<IReadOnlyList<YtmCookie>> ReadCookiesOnCurrentThreadAsync(CoreWebView2CookieManager manager)

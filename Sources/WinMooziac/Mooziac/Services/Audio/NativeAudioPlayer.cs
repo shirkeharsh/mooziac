@@ -741,7 +741,7 @@ public sealed class NativeAudioPlayer : IDisposable
             duration: Math.Max(0.0, durationSec),
             artworkPath: string.IsNullOrWhiteSpace(artworkUrl) ? null : artworkUrl,
             lrcPath: null,
-            isLiked: false,
+            isLiked: Mooziac.Services.Library.LikedSongsManager.Shared.IsLiked(trackId),
             dateAdded: DateTimeOffset.UtcNow,
             ytVideoId: trackId);
 

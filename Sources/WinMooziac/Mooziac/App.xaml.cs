@@ -47,6 +47,7 @@ public partial class App : Application
         _ = LocalLibraryManager.Shared;
         _ = PlaylistManager.Shared;
         _ = HistoryManager.Shared;
+        Mooziac.Services.Bridge.WebViewTokenBridge.Shared.InitializeBridgeHooks();
         NetworkMonitor.Shared.StartMonitoring();
         Mooziac.Services.Connect.MooziacConnectServer.Shared.Start();
         // Pre-warm libmpv off the UI thread so the very first play starts instantaneously with zero freeze.
