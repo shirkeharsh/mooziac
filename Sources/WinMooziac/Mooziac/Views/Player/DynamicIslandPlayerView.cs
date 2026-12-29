@@ -79,6 +79,7 @@ public sealed class DynamicIslandPlayerView : Grid
     private MediaPlayer? _heroMediaPlayer;
     private string _heroLoadedVideoId = string.Empty;
     private bool _heroVideoReady;
+    private readonly Dictionary<string, (Uri Url, string QualityLabel, DateTimeOffset Expires)> _heroVideoUrlCache = new(StringComparer.Ordinal);
     private POINT _lastIdleCursorPx;
     private bool _isHeroExpanded;
     private bool _showHeroLyrics;
@@ -1642,7 +1643,19 @@ public sealed class DynamicIslandPlayerView : Grid
         _heroLoadedVideoId = videoId;
         _heroVideoReady = false;
         int cap = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
-        var resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, Math.Min(cap, 720));
+        int targetCap = Math.Min(cap, 720);
+        string cacheKey = $"{videoId}|{targetCap}";
+        (Uri Url, string QualityLabel)? resolved = null;
+        if (_heroVideoUrlCache.TryGetValue(cacheKey, out var cached) && DateTimeOffset.UtcNow < cached.Expires)
+        {
+            resolved = (cached.Url, cached.QualityLabel);
+        }
+        else
+        {
+            resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, targetCap);
+            if (resolved is not null)
+                _heroVideoUrlCache[cacheKey] = (resolved.Value.Url, resolved.Value.QualityLabel, DateTimeOffset.UtcNow.AddMinutes(30));
+        }
         if (resolved is null)
         {
             BridgeIssueLogger.Shared.Warn("HERO_INLINE", $"No MP4 video stream resolved for vid={videoId}");

@@ -224,8 +224,9 @@ public sealed partial class YouTubeMainWindow : WindowEx
 
         // Native Browser Picture-in-Picture + Floating Miniplayer PiP (360x203 Always-on-Top)
         var sysPipBtn = new Button { Content = "Sys PiP", FontSize = 10.5, Padding = new Thickness(6, 2, 6, 2) };
-        ToolTipService.SetToolTip(sysPipBtn, "Pop out OS Video Picture-in-Picture");
-        sysPipBtn.Click += (_, _) => _ = _webView.CoreWebView2?.ExecuteScriptAsync("var v=document.querySelector('video'); if(v && v.requestPictureInPicture) v.requestPictureInPicture().catch(function(){});");
+        ToolTipService.SetToolTip(sysPipBtn, "Toggle OS Video Picture-in-Picture");
+        sysPipBtn.Click += (_, _) => _ = _webView.CoreWebView2?.ExecuteScriptAsync(
+            "(function(){if(document.pictureInPictureElement){document.exitPictureInPicture().catch(function(){});return;}var vs=Array.from(document.querySelectorAll('video'));var v=vs.find(function(x){return !x.paused&&x.readyState>=2;})||vs[0];if(!v)return;try{v.disablePictureInPicture=false;v.removeAttribute('disablePictureInPicture');}catch(e){}if(v.requestPictureInPicture)v.requestPictureInPicture().catch(function(){});})();");
 
         var miniBtn = new Button { Content = "PiP", FontSize = 10.5, Padding = new Thickness(8, 2, 8, 2) };
         ToolTipService.SetToolTip(miniBtn, "Floating Borderless 16:9 Miniplayer PiP");

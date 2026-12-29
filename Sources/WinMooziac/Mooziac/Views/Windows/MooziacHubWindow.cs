@@ -169,6 +169,10 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly Button _miniNextBtn = new();
     private readonly FontIcon _miniPlayIcon = new() { Glyph = "\uE768", FontSize = 10 };
     private string _miniLastArtworkUrl = "";
+    private string _miniLastTitle = "";
+    private string _miniLastArtist = "";
+    private bool? _miniLastPlaying;
+    private string _lastAppliedThemeKey = "";
     private double _miniDurationSec;
     private bool _miniIsSeeking;
     private readonly DispatcherQueueTimer _miniProgressTimer;
@@ -252,6 +256,14 @@ public sealed class MooziacHubWindow : WindowEx
             if (_isYouTubeMode) ApplyEmbeddedYouTubeOledCss();
         });
         NowPlayingManager.Shared.StateChanged += st => DispatcherQueue?.TryEnqueue(() => UpdateMiniPlayer(st));
+        AppWindow.Changed += (_, _) =>
+        {
+            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p &&
+                p.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
+            {
+                ExitEmbeddedYouTubePiP();
+            }
+        };
         Closed += (_, _) =>
         {
             _miniProgressTimer.Stop();
@@ -631,9 +643,11 @@ public sealed class MooziacHubWindow : WindowEx
 
     private void UpdateMiniPlayer(PlaybackState st)
     {
-        _miniTitleTb.Text = string.IsNullOrWhiteSpace(st.Title) ? "Nothing Playing" : st.Title;
-        _miniArtistTb.Text = string.IsNullOrWhiteSpace(st.Artist) ? "Play something you love" : st.Artist;
-        _miniPlayIcon.Glyph = st.IsPlaying ? "\uE769" : "\uE768";
+        string title = string.IsNullOrWhiteSpace(st.Title) ? "Nothing Playing" : st.Title;
+        if (title != _miniLastTitle) { _miniLastTitle = title; _miniTitleTb.Text = title; }
+        string artist = string.IsNullOrWhiteSpace(st.Artist) ? "Play something you love" : st.Artist;
+        if (artist != _miniLastArtist) { _miniLastArtist = artist; _miniArtistTb.Text = artist; }
+        if (_miniLastPlaying != st.IsPlaying) { _miniLastPlaying = st.IsPlaying; _miniPlayIcon.Glyph = st.IsPlaying ? "\uE769" : "\uE768"; }
         _miniDurationSec = st.Duration;
 
         string art = st.ArtworkUrl ?? "";
@@ -720,6 +734,7 @@ public sealed class MooziacHubWindow : WindowEx
     {
         if (!_isYouTubeMode) return;
         _isYouTubeMode = false;
+        ExitEmbeddedYouTubePiP();
         PauseEmbeddedYouTubeMedia();
         _ytDimOn = false;
         _ytCinemaDim.Visibility = Visibility.Collapsed;
@@ -730,6 +745,16 @@ public sealed class MooziacHubWindow : WindowEx
         _musicNavStack.Visibility = Visibility.Visible;
         UpdateSearchPlaceholder();
         UpdateHeaderForCurrentMusicView();
+    }
+
+    private void ExitEmbeddedYouTubePiP()
+    {
+        if (!_ytInitialized || _ytWebView.CoreWebView2 is not { } core) return;
+        try
+        {
+            _ = core.ExecuteScriptAsync("if(document.pictureInPictureElement){document.exitPictureInPicture().catch(function(){});}");
+        }
+        catch { }
     }
 
     private void PauseEmbeddedYouTubeMedia()
@@ -750,7 +775,7 @@ public sealed class MooziacHubWindow : WindowEx
         {
             if (_ytWebView.CoreWebView2 is { } core)
             {
-                _ = core.ExecuteScriptAsync("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.src='';}catch(e){}});");
+                _ = core.ExecuteScriptAsync("if(document.pictureInPictureElement){document.exitPictureInPicture().catch(function(){});}document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.src='';}catch(e){}});");
             }
         }
         catch { }
@@ -881,14 +906,18 @@ public sealed class MooziacHubWindow : WindowEx
 
     private void PopOutEmbeddedYouTube()
     {
-        if (_ytWebView.CoreWebView2 is not { } core) return;
+        if (!_ytInitialized || _ytWebView.CoreWebView2 is not { } core) return;
         _ = core.ExecuteScriptAsync("""
             (function(){
-                var v = document.querySelector('video');
-                if (!v) return;
                 if (document.pictureInPictureElement) {
                     document.exitPictureInPicture().catch(function(){});
-                } else if (v.requestPictureInPicture) {
+                    return;
+                }
+                var videos = Array.from(document.querySelectorAll('video'));
+                var v = videos.find(function(x){ return !x.paused && x.readyState >= 2; }) || videos[0];
+                if (!v) return;
+                try { v.disablePictureInPicture = false; v.removeAttribute('disablePictureInPicture'); } catch(e) {}
+                if (v.requestPictureInPicture) {
                     v.requestPictureInPicture().catch(function(){});
                 }
             })();
@@ -1100,7 +1129,12 @@ public sealed class MooziacHubWindow : WindowEx
                 }
         }
         UpdateNavHighlight();
-        RenderActiveView(animate: false);
+        string themeKey = $"{_tokens.IsLight}|{_tokens.IsOled}|{_tokens.CanvasBg}|{_tokens.CardBg}|{_tokens.Accent}";
+        if (themeKey != _lastAppliedThemeKey)
+        {
+            _lastAppliedThemeKey = themeKey;
+            RenderActiveView(animate: false);
+        }
     }
 
     private void UpdateNavHighlight()
@@ -1276,8 +1310,11 @@ public sealed class MooziacHubWindow : WindowEx
             _mainContent.Children.Add(MakeVideoShelf(visibleVideos));
         }
 
-        // 2. Recently Played (instant from SQLite at t = 0ms)
-        var recent = HistoryManager.Shared.FetchHistory(14).Where(h => string.IsNullOrEmpty(h.YtVideoId) || !_hiddenVideoIds.Contains(h.YtVideoId)).ToList();
+        // 2. Fetch SQLite history ONCE (reused for both Recently Played and Speed Dial — half the DB I/O).
+        var history120 = HistoryManager.Shared.FetchHistory(120)
+            .Where(h => string.IsNullOrEmpty(h.YtVideoId) || !_hiddenVideoIds.Contains(h.YtVideoId))
+            .ToList();
+        var recent = history120.Take(14).ToList();
         if (recent.Count > 0)
         {
             _mainContent.Children.Add(MakeSectionHeader("RECENTLY PLAYED"));
@@ -1289,7 +1326,7 @@ public sealed class MooziacHubWindow : WindowEx
 
         // 3. Speed Dial 9-grid (3 columns × 3 rows, exact macOS YouTubeTasteStore decay algorithm)
         var speedDial = ComputeSpeedDial(
-            HistoryManager.Shared.FetchHistory(120).Where(h => string.IsNullOrEmpty(h.YtVideoId) || !_hiddenVideoIds.Contains(h.YtVideoId)).ToList(),
+            history120,
             _suggestedTracks.Where(t => !_hiddenVideoIds.Contains(t.VideoId)).ToList(),
             9);
         if (speedDial.Count > 0)
@@ -1852,7 +1889,8 @@ public sealed class MooziacHubWindow : WindowEx
             CornerRadius = new CornerRadius(radius),
             Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255))
         };
-        if (!string.IsNullOrWhiteSpace(urlOrPath) && _hubArtCache.TryGetValue(urlOrPath, out var cached))
+        string cacheKey = !string.IsNullOrWhiteSpace(urlOrPath) ? urlOrPath : (fallbackVideoId ?? "");
+        if (!string.IsNullOrWhiteSpace(cacheKey) && _hubArtCache.TryGetValue(cacheKey, out var cached))
         {
             border.Background = new ImageBrush { ImageSource = cached, Stretch = Stretch.UniformToFill };
             return border;
@@ -1865,11 +1903,21 @@ public sealed class MooziacHubWindow : WindowEx
     {
         try
         {
+            string cacheKey = !string.IsNullOrWhiteSpace(urlOrPath) ? urlOrPath : (fallbackVideoId ?? "");
+            if (!string.IsNullOrWhiteSpace(cacheKey) && _hubArtCache.TryGetValue(cacheKey, out var cached))
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    target.Background = new ImageBrush { ImageSource = cached, Stretch = Stretch.UniformToFill };
+                    if (hideChild is not null) hideChild.Visibility = Visibility.Collapsed;
+                });
+                return;
+            }
             var res = await AppArtworkHelper.Shared.LoadArtworkAsync(urlOrPath, localFile, fallbackVideoId: fallbackVideoId);
             if (!res.IsDefaultPlaceholder && res.ImageSource is not null)
             {
-                if (!string.IsNullOrWhiteSpace(urlOrPath) && _hubArtCache.Count < 220)
-                    _hubArtCache[urlOrPath] = res.ImageSource;
+                if (!string.IsNullOrWhiteSpace(cacheKey) && _hubArtCache.Count < 300)
+                    _hubArtCache[cacheKey] = res.ImageSource;
                 DispatcherQueue?.TryEnqueue(() =>
                 {
                     target.Background = new ImageBrush { ImageSource = res.ImageSource, Stretch = Stretch.UniformToFill };

@@ -1,3 +1,4 @@
+using Mooziac.Core.Services;
 using Mooziac.Core.Services.Bridge;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Audio;
@@ -387,6 +388,7 @@ public sealed class BridgePlayerEngine
         ActiveDetailText = $"{stream.Provider.Badge()} · {stream.QualitySummary}{(isCached ? " · CACHED" : "")}";
         SourceBadgeChanged?.Invoke(ActiveBadgeText, stream.Provider);
         SourceDetailChanged?.Invoke(ActiveBadgeText, ActiveDetailText, stream.Provider);
+        HistoryManager.Shared.TrackDidStartOnline(title, artist, "", art, query.VideoId, dur);
         PrefetchUpNextQueue(query.VideoId);
         return true;
     }
