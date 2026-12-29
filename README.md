@@ -5,7 +5,7 @@
 </a>
 
 **The native, ad-free YouTube Music & 4K YouTube client for macOS, Windows, and Android.**
-**Direct InnerTube streaming · No persistent WebView playback · Lossless Addons · Replay '26 · Zero telemetry.**
+**Direct InnerTube streaming · No persistent WebView playback · Lossless Addons · Zero telemetry.**
 
 <p align="center">
   <a href="https://github.com/shirkeharsh/mooziac/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/shirkeharsh/mooziac?display_name=release&style=for-the-badge&color=fa4059"></a>
