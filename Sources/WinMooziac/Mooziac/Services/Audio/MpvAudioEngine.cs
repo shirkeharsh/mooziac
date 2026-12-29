@@ -17,9 +17,19 @@ public sealed class MpvAudioEngine : IDisposable
 
     private const int MpvEventNone = 0;
     private const int MpvEventShutdown = 1;
+    private const int MpvEventLogMessage = 2;
     private const int MpvEventEndFile = 7;
     private const int MpvEndFileReasonEof = 0;
     private const int MpvEndFileReasonError = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawMpvEventLogMessage
+    {
+        public IntPtr Prefix;
+        public IntPtr Level;
+        public IntPtr Text;
+        public int LogLevel;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RawMpvEvent
@@ -58,6 +68,8 @@ public sealed class MpvAudioEngine : IDisposable
     private delegate IntPtr FnMpvWaitEvent(IntPtr ctx, double timeout);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FnMpvWakeup(IntPtr ctx);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int FnMpvRequestLogMessages(IntPtr ctx, IntPtr minLevel);
 
     private readonly object _lock = new();
     private IntPtr _libHandle;
@@ -83,6 +95,7 @@ public sealed class MpvAudioEngine : IDisposable
     private FnMpvCommand? _mpvCommand;
     private FnMpvWaitEvent? _mpvWaitEvent;
     private FnMpvWakeup? _mpvWakeup;
+    private FnMpvRequestLogMessages? _mpvRequestLogMessages;
 
     public bool IsAvailable { get; private set; }
     public string LoadedFrom { get; private set; } = "";
@@ -117,6 +130,7 @@ public sealed class MpvAudioEngine : IDisposable
                 _mpvCommand = GetFn<FnMpvCommand>("mpv_command");
                 _mpvWaitEvent = GetFn<FnMpvWaitEvent>("mpv_wait_event");
                 _mpvWakeup = GetFn<FnMpvWakeup>("mpv_wakeup");
+                _mpvRequestLogMessages = GetFn<FnMpvRequestLogMessages>("mpv_request_log_messages");
 
                 _ctx = _mpvCreate();
                 if (_ctx == IntPtr.Zero)
@@ -164,6 +178,14 @@ public sealed class MpvAudioEngine : IDisposable
                 SetPropUnsafe("audio-device", "auto");
                 SetPropUnsafe("mute", "no");
                 SetPropUnsafe("keep-open", "no");
+
+                try
+                {
+                    IntPtr lvl = Marshal.StringToCoTaskMemUTF8("error");
+                    try { _mpvRequestLogMessages?.Invoke(_ctx, lvl); }
+                    finally { Marshal.FreeCoTaskMem(lvl); }
+                }
+                catch { }
 
                 int rc = _mpvInitialize(_ctx);
                 if (rc < 0)
@@ -231,11 +253,27 @@ public sealed class MpvAudioEngine : IDisposable
         return false;
     }
 
-    public int LoadFile(string pathOrUrl, bool autoplay, string? httpHeaders = null)
+    public int LoadFile(string pathOrUrl, bool autoplay, IReadOnlyDictionary<string, string>? headers = null)
     {
         int gen = Interlocked.Increment(ref _loadGen);
         Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(0.0));
         Volatile.Write(ref _cachedDurBits, BitConverter.DoubleToInt64Bits(0.0));
+        string? ua = null;
+        string headerFields = "";
+        if (headers is not null && headers.Count > 0)
+        {
+            var extra = new List<string>();
+            foreach (var kv in headers)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Key) || string.IsNullOrWhiteSpace(kv.Value)) continue;
+                if (kv.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+                    ua = kv.Value;
+                else
+                    extra.Add($"{kv.Key}: {kv.Value}");
+            }
+            if (extra.Count > 0)
+                headerFields = string.Join(",", extra);
+        }
         EnqueueCommand(() =>
         {
             if (gen != Volatile.Read(ref _loadGen)) return; // superseded by newer skip
@@ -243,10 +281,8 @@ public sealed class MpvAudioEngine : IDisposable
             lock (_lock)
             {
                 if (gen != Volatile.Read(ref _loadGen)) return;
-                if (!string.IsNullOrWhiteSpace(httpHeaders))
-                    SetPropUnsafe("http-header-fields", httpHeaders);
-                else
-                    SetPropUnsafe("http-header-fields", "");
+                SetPropUnsafe("user-agent", !string.IsNullOrWhiteSpace(ua) ? ua : "libmpv");
+                SetPropUnsafe("http-header-fields", headerFields);
                 SetPropUnsafe("pause", autoplay ? "no" : "yes");
                 CommandUnsafe("loadfile", pathOrUrl, "replace");
             }
@@ -458,6 +494,21 @@ public sealed class MpvAudioEngine : IDisposable
             var ev = Marshal.PtrToStructure<RawMpvEvent>(evPtr);
             if (ev.EventId == MpvEventNone) continue;
             if (ev.EventId == MpvEventShutdown) break;
+            if (ev.EventId == MpvEventLogMessage && ev.Data != IntPtr.Zero)
+            {
+                var log = Marshal.PtrToStructure<RawMpvEventLogMessage>(ev.Data);
+                string prefix = Marshal.PtrToStringUTF8(log.Prefix) ?? "mpv";
+                string text = (Marshal.PtrToStringUTF8(log.Text) ?? "").Trim();
+                if (!string.IsNullOrEmpty(text))
+                {
+                    // Avoid flooding logs with signed query parameters.
+                    int qIdx = text.IndexOf('?');
+                    if (qIdx > 0 && text.Length - qIdx > 120)
+                        text = text[..qIdx] + "?…";
+                    BridgeIssueLogger.Shared.Error("MPV_LOG", $"[{prefix}] {text}");
+                }
+                continue;
+            }
             if (ev.EventId == MpvEventEndFile && ev.Data != IntPtr.Zero)
             {
                 var end = Marshal.PtrToStructure<RawMpvEventEndFile>(ev.Data);

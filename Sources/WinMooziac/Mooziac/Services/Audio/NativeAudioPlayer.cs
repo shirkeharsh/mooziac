@@ -56,6 +56,7 @@ public sealed class NativeAudioPlayer : IDisposable
     public event Action? RestoreOnlinePausedRequested;
     public event Action? PlaylistNextRequested;
     public event Action? PlaylistPreviousRequested;
+    public event Action<string, int>? MpvStreamErrorFallbackRequested;
     public Func<bool> HasActivePlaylistContext { get; set; } = () => false;
 
     private NativeAudioPlayer()
@@ -426,7 +427,7 @@ public sealed class NativeAudioPlayer : IDisposable
 
         lock (_playerLock)
         {
-            if (_waveOut is null && ActiveDisplayTrack is not null)
+            if (((!_useMpv && _waveOut is null) || (_useMpv && _activeMpvGen < 0)) && ActiveDisplayTrack is not null)
             {
                 if (!OpenAudioFile(ActiveDisplayTrack.FilePath)) return;
                 ApplyConfiguredVolume();
@@ -728,7 +729,8 @@ public sealed class NativeAudioPlayer : IDisposable
         string artist,
         string artworkUrl,
         double durationSec,
-        bool autoplay = true)
+        bool autoplay = true,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         if (string.IsNullOrWhiteSpace(pathOrUrl)) return false;
 
@@ -752,7 +754,7 @@ public sealed class NativeAudioPlayer : IDisposable
         CurrentTrack = streamTrack;
         PauseOnlineRequested?.Invoke();
 
-        if (!OpenAudioFile(pathOrUrl))
+        if (!OpenAudioFile(pathOrUrl, headers))
             return false;
 
         ApplyConfiguredVolume();
@@ -765,7 +767,7 @@ public sealed class NativeAudioPlayer : IDisposable
         return true;
     }
 
-    private bool OpenAudioFile(string filePath)
+    private bool OpenAudioFile(string filePath, IReadOnlyDictionary<string, string>? headers = null)
     {
         DisposePlayer();
         bool isHttp = filePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
@@ -777,7 +779,7 @@ public sealed class NativeAudioPlayer : IDisposable
         if (MpvAudioEngine.Shared.IsAvailable)
         {
             _useMpv = true;
-            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false);
+            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false, headers: headers);
             SyncMpvEqualizer();
             return _activeMpvGen >= 0;
         }
@@ -785,7 +787,7 @@ public sealed class NativeAudioPlayer : IDisposable
         if (MpvAudioEngine.Shared.EnsureInitialized())
         {
             _useMpv = true;
-            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false);
+            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false, headers: headers);
             SyncMpvEqualizer();
             return _activeMpvGen >= 0;
         }
@@ -907,14 +909,17 @@ public sealed class NativeAudioPlayer : IDisposable
             if (!_useMpv || _intentionalStop || gen != _activeMpvGen) return;
         }
         var stoppedTrack = CurrentTrack;
+        string vid = stoppedTrack?.YtVideoId ?? stoppedTrack?.Id ?? "";
         Mooziac.Core.Services.Bridge.BridgeIssueLogger.Shared.Error(
             "MPV",
-            $"libmpv end-file error code={errorCode} on vid={stoppedTrack?.YtVideoId ?? stoppedTrack?.Id}");
+            $"libmpv end-file error code={errorCode} on vid={vid}");
         void StopUi()
         {
             IsPlaying = false;
             _tickTimer?.Stop();
             BroadcastPlaybackState(GetCurrentTime());
+            if (!string.IsNullOrEmpty(vid))
+                MpvStreamErrorFallbackRequested?.Invoke(vid, errorCode);
         }
         if (_dispatcher is not null && !_dispatcher.HasThreadAccess) _dispatcher.TryEnqueue(StopUi);
         else StopUi();

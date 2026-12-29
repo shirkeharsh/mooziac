@@ -29,6 +29,7 @@ public sealed class BridgePlayerEngine
     private int _skipInFlight;
     private int _playRequestGen;
     private string? _expectedQueueVideoId;
+    private readonly Dictionary<string, int> _mpvRetryCounts = new(StringComparer.Ordinal);
 
     public ResolvedStream? ActiveStream { get; private set; }
     public string ActiveBadgeText { get; private set; } = "";
@@ -38,7 +39,58 @@ public sealed class BridgePlayerEngine
     public event Action<string, StreamProviderKind?>? SourceBadgeChanged;
     public event Action<string, string, StreamProviderKind?>? SourceDetailChanged;
 
-    private BridgePlayerEngine() { }
+    private BridgePlayerEngine()
+    {
+        NativeAudioPlayer.Shared.MpvStreamErrorFallbackRequested += OnMpvStreamErrorFallback;
+    }
+
+    private void OnMpvStreamErrorFallback(string videoId, int errorCode)
+    {
+        var query = _activeQuery;
+        var failed = ActiveStream;
+        if (!IsActive || query is null || query.VideoId != videoId) return;
+
+        int attempts;
+        lock (_queueLock)
+        {
+            attempts = _mpvRetryCounts.TryGetValue(videoId, out int c) ? c : 0;
+            if (attempts >= 2)
+            {
+                BridgeIssueLogger.Shared.Warn("BRIDGE_ENGINE", $"MPV fallback limit reached for vid={videoId} (err={errorCode})");
+                return;
+            }
+            _mpvRetryCounts[videoId] = attempts + 1;
+        }
+
+        if (failed is { Provider: StreamProviderKind.InnerTube })
+        {
+            if (failed.Url.IsFile)
+                StreamAudioCache.Shared.Remove(videoId);
+            else
+                InnerTubeStreamProvider.Shared.ExcludeClientByLabel(videoId, failed.Detail);
+        }
+
+        // First try remaining queued fallback candidates immediately
+        if (_pendingFallbacks.Count > 0)
+        {
+            var next = _pendingFallbacks[0];
+            _pendingFallbacks = _pendingFallbacks.Skip(1).ToList();
+            BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"MPV err={errorCode} -> trying fallback {next.Provider.Badge()} {next.Detail} for vid={videoId}");
+            int gen = Volatile.Read(ref _playRequestGen);
+            if (TryStartStream(next, query, _activeArtworkUrl, autoplay: true))
+                return;
+            _ = gen;
+        }
+
+        // Otherwise re-resolve fresh (failed InnerTube client is now excluded for 10m!)
+        BridgeIssueLogger.Shared.Info("BRIDGE_ENGINE", $"MPV err={errorCode} -> re-resolving fresh client for vid={videoId} (attempt {attempts + 1}/2)");
+        string art = _activeArtworkUrl;
+        _expectedQueueVideoId = videoId; // preserve Up Next queue & retry counter
+        _ = Task.Run(async () =>
+        {
+            await TryPlayAsync(videoId, query.Title, query.Artist, art, query.DurationSec, autoplay: true).ConfigureAwait(false);
+        });
+    }
 
     public bool IsEnabled => SettingsService.Shared.Read(d => d.BridgeEnabled);
 
@@ -229,7 +281,11 @@ public sealed class BridgePlayerEngine
         // If the user explicitly clicked a new track (not popped from queue), clear stale Up Next items.
         if (_expectedQueueVideoId != videoId)
         {
-            lock (_queueLock) _upNextQueue.Clear();
+            lock (_queueLock)
+            {
+                _upNextQueue.Clear();
+                _mpvRetryCounts.Remove(videoId);
+            }
         }
         _expectedQueueVideoId = null;
 
@@ -368,6 +424,21 @@ public sealed class BridgePlayerEngine
         string art = !string.IsNullOrWhiteSpace(artworkUrl) ? artworkUrl : stream.ArtworkUrl;
         double dur = stream.MatchedDurationSec > 0 ? stream.MatchedDurationSec : query.DurationSec;
 
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (stream.Headers is not null)
+        {
+            foreach (var kv in stream.Headers)
+                headers[kv.Key] = kv.Value;
+        }
+        if (stream.Provider == StreamProviderKind.InnerTube && !stream.Url.IsFile)
+        {
+            bool isMusicHost = stream.Detail.StartsWith("VISIONOS", StringComparison.OrdinalIgnoreCase)
+                || stream.Detail.StartsWith("WEB_REMIX", StringComparison.OrdinalIgnoreCase);
+            string origin = isMusicHost ? "https://music.youtube.com" : "https://www.youtube.com";
+            headers.TryAdd("Origin", origin);
+            headers.TryAdd("Referer", origin + "/");
+        }
+
         bool started = NativeAudioPlayer.Shared.PlayStreamUri(
             trackId: query.VideoId,
             pathOrUrl: targetPath,
@@ -375,7 +446,8 @@ public sealed class BridgePlayerEngine
             artist: artist,
             artworkUrl: art,
             durationSec: dur,
-            autoplay: autoplay);
+            autoplay: autoplay,
+            headers: headers);
 
         if (!started) return false;
 

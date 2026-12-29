@@ -49,6 +49,17 @@ public sealed class InnerTubeStreamProvider
         }
     }
 
+    /// <summary>Excludes matching InnerTube client profiles for 10m after a CDN 403/load failure.</summary>
+    public void ExcludeClientByLabel(string videoId, string detail)
+    {
+        if (string.IsNullOrWhiteSpace(videoId) || string.IsNullOrWhiteSpace(detail)) return;
+        foreach (var profile in Profiles)
+        {
+            if (detail.StartsWith(profile.Name, StringComparison.OrdinalIgnoreCase))
+                ExcludeClient(videoId, profile.Id);
+        }
+    }
+
     private bool IsClientExcluded(string videoId, string profileId)
     {
         lock (_circuitLock)
