@@ -70,8 +70,8 @@ public sealed class MpvAudioEngine : IDisposable
     private long _cachedDurBits = BitConverter.DoubleToInt64Bits(0.0);
     private double _lastPosPollSec;
     private int _pollInFlight;
-    private readonly System.Threading.Channels.Channel<Action> _cmdChannel =
-        System.Threading.Channels.Channel.CreateUnbounded<Action>(new() { SingleReader = true, SingleWriter = false });
+    private readonly global::System.Threading.Channels.Channel<Action> _cmdChannel =
+        global::System.Threading.Channels.Channel.CreateUnbounded<Action>(new() { SingleReader = true, SingleWriter = false });
     private Thread? _cmdThread;
 
     private FnMpvCreate? _mpvCreate;
@@ -320,7 +320,7 @@ public sealed class MpvAudioEngine : IDisposable
 
     private void SchedulePositionPoll()
     {
-        double now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        double now = global::System.Diagnostics.Stopwatch.GetTimestamp() / (double)global::System.Diagnostics.Stopwatch.Frequency;
         if (now - Volatile.Read(ref _lastPosPollSec) < 0.12) return;
         if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
         Volatile.Write(ref _lastPosPollSec, now);
