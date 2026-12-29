@@ -151,8 +151,12 @@ private final class SidebarRow: NSView {
 final class NativeSidebarView: GlassView {
     var onSelect: ((NativeDestination) -> Void)?
 
+    var onSelectFilter: ((String?) -> Void)?
+
     private let stack = NSStackView()
+    private let filterStack = NSStackView()
     private var rows: [SidebarRow] = []
+    private var isCollapsed = false
 
     init() {
         super.init(cornerRadius: 24)
@@ -175,7 +179,17 @@ final class NativeSidebarView: GlassView {
             row.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
         }
 
+        filterStack.orientation = .vertical
+        filterStack.alignment = .leading
+        filterStack.spacing = 6
+        filterStack.translatesAutoresizingMaskIntoConstraints = false
+        filterStack.isHidden = true
+        addSubview(filterStack)
+
         NSLayoutConstraint.activate([
+            filterStack.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 18),
+            filterStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            filterStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
@@ -189,7 +203,61 @@ final class NativeSidebarView: GlassView {
     }
 
     func setCollapsed(_ collapsed: Bool) {
+        isCollapsed = collapsed
         rows.forEach { $0.setCollapsed(collapsed) }
+        filterStack.isHidden = collapsed || filterStack.arrangedSubviews.isEmpty
+    }
+
+    func setFilters(_ groups: [NativeSearchFilterGroup], isFiltering: Bool) {
+        filterStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        if !groups.isEmpty {
+            let heading = NSTextField(labelWithString: "Filters")
+            heading.font = .systemFont(ofSize: 13, weight: .bold)
+            heading.textColor = .white
+            filterStack.addArrangedSubview(heading)
+        }
+
+        for group in groups {
+            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+            popup.controlSize = .regular
+            popup.target = self
+            popup.action = #selector(filterChanged(_:))
+            popup.translatesAutoresizingMaskIntoConstraints = false
+
+            var selectedIndex = 0
+            let hasSelection = group.filters.contains { $0.isSelected }
+            if !hasSelection {
+                popup.menu?.addItem(NSMenuItem(title: group.title, action: nil, keyEquivalent: ""))
+            }
+            for filter in group.filters {
+                let item = NSMenuItem(title: filter.title, action: nil, keyEquivalent: "")
+                // The selected option's params would switch it off, so picking it again does nothing.
+                item.representedObject = filter.isSelected ? nil : filter.params
+                popup.menu?.addItem(item)
+                if filter.isSelected { selectedIndex = popup.numberOfItems - 1 }
+            }
+            popup.selectItem(at: selectedIndex)
+            popup.toolTip = group.title
+            filterStack.addArrangedSubview(popup)
+            popup.widthAnchor.constraint(equalTo: filterStack.widthAnchor).isActive = true
+        }
+
+        if isFiltering && !groups.isEmpty {
+            let clear = NSButton(title: "Clear filters", target: self, action: #selector(clearFilters))
+            clear.bezelStyle = .rounded
+            filterStack.addArrangedSubview(clear)
+        }
+        filterStack.isHidden = isCollapsed || filterStack.arrangedSubviews.isEmpty
+    }
+
+    @objc private func filterChanged(_ sender: NSPopUpButton) {
+        guard let params = sender.selectedItem?.representedObject as? String else { return }
+        onSelectFilter?(params)
+    }
+
+    @objc private func clearFilters() {
+        onSelectFilter?(nil)
     }
 }
 
@@ -591,13 +659,13 @@ private final class SearchSuggestionRow: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
-private final class SearchSuggestionsView: GlassView {
+final class SearchSuggestionsView: GlassView {
     var onSelect: ((String) -> Void)?
     private let stack = NSStackView()
     private var rows: [SearchSuggestionRow] = []
 
     init() {
-        super.init(cornerRadius: 18, fill: NSColor(red: 0.21, green: 0.09, blue: 0.14, alpha: 0.96))
+        super.init(cornerRadius: 18, fill: NSColor(white: 0.12, alpha: 0.94))
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.distribution = .fill
@@ -673,13 +741,13 @@ final class ChipView: NSView {
 
     private func refresh() {
         if isActive {
-            layer?.backgroundColor = NSColor.white.cgColor
-            layer?.borderColor = NSColor.white.cgColor
-            label.textColor = NSColor(red: 0.10, green: 0.07, blue: 0.19, alpha: 1)
+            layer?.backgroundColor = NativeTheme.textPrimary.cgColor
+            layer?.borderColor = NativeTheme.textPrimary.cgColor
+            label.textColor = (NativeTheme.textPrimary == .white) ? NSColor(white: 0.08, alpha: 1) : .white
         } else {
-            layer?.backgroundColor = NSColor(white: 1, alpha: isHovered ? 0.17 : 0.10).cgColor
+            layer?.backgroundColor = (isHovered ? NativeTheme.glassStrongFill : NativeTheme.glassFill).cgColor
             layer?.borderColor = NativeTheme.glassBorder.cgColor
-            label.textColor = .white
+            label.textColor = NativeTheme.textPrimary
         }
     }
 

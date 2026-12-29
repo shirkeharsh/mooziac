@@ -177,6 +177,9 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
             webViewContainer.selectSongTab()
             // Show YouTube Music's real page (video, backgrounds, clickable song tiles) instead
             // of the mini-player's stripped-down compact styling.
+            if let currentUrl = webViewContainer.webView.url?.absoluteString, !currentUrl.contains("music.youtube.com") {
+                webViewContainer.loadMusicHome()
+            }
             webViewContainer.setCompactModeEnabled(false)
         } else {
             headerView.isHidden = true // Hide headerView in player mode!
@@ -187,7 +190,10 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
                 dynamicIslandPlayer.isHidden = false
                 onChangeSize?(360, 120)
             }
-            if let currentUrl = webViewContainer.webView.url?.absoluteString, !currentUrl.contains("music.youtube.com") {
+            if StreamBridgeResolver.shared.isHookEnabled && BridgePlayerEngine.shared.activeStream != nil {
+                webViewContainer.unloadToFreeMemory()
+            } else if !StreamBridgeResolver.shared.isHookEnabled,
+               let currentUrl = webViewContainer.webView.url?.absoluteString, !currentUrl.contains("music.youtube.com") {
                 webViewContainer.loadMusicHome()
             }
             // Back to the compact mini-player: re-strip video/backgrounds so only album art shows.
@@ -289,7 +295,7 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
         NowPlayingManager.shared.applyOptimisticTrackChange(title: title, artist: artist, videoId: videoId)
         let shownTitle = formatMenuBarTitle(title: title, artist: artist, maxTotalLength: 24)
         CenteredMenuBarLyricsWindowController.shared.showCustomTextOverlay(text: "▶ Playing: \"\(shownTitle)\"")
-        PlaylistManager.shared.playOnlineVideo(videoId: videoId)
+        PlaylistManager.shared.playOnlineVideo(videoId: videoId, overrideTitle: title, overrideArtist: artist)
     }
 
     public func playSearchQuery(_ query: String) {
@@ -355,7 +361,12 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
                         artworkUrl: track.artworkUrl,
                         videoId: track.videoId
                     )
-                    self.webViewContainer.navigateToVideo(videoId: track.videoId)
+                    PlaylistManager.shared.playOnlineVideo(
+                        videoId: track.videoId,
+                        overrideTitle: track.title,
+                        overrideArtist: track.artist,
+                        overrideDuration: StreamBridgeResolver.parseDurationSeconds(track.duration)
+                    )
                 case .failure(let error):
                     Log.playback.warning("InnerTube search fallback to webView search page: \(error.localizedDescription)")
                     self.performWebViewSearchFallback(query: targetQuery)
@@ -622,6 +633,17 @@ class MainViewController: NSViewController, DynamicIslandPlayerViewDelegate, Hea
     }
 
     func dynamicIslandDidToggleVisualStage(isActive: Bool, hostView: NSView?) {
+        if StreamBridgeResolver.shared.isHookEnabled {
+            if isActive, let host = hostView {
+                let vid = BridgePlayerEngine.shared.activeQuery?.videoId
+                    ?? NowPlayingManager.shared.currentState.videoId
+                HeroVideoOverlayView.shared.attach(to: host, videoId: vid)
+            } else {
+                HeroVideoOverlayView.shared.detachAndRelease()
+            }
+            return
+        }
+
         if isActive, let host = hostView {
             moveWebViewContainer(
                 to: host,

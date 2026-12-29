@@ -54,6 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Start Audio Route & Lock Auto-Pause Monitor
         AudioRouteMonitor.shared.startMonitoring()
+        MooziacConnectServer.shared.start()
 
         // Resume any downloads that were still queued when the app quit
         DownloadManager.shared.resumePendingDownloadsFromDisk()
@@ -89,6 +90,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         animationController.play()
         self.launchAnimationController = animationController
 
+        // Standalone Desktop Bridge Lab: open the OFFICIAL Mooziac miniplayer only (open Lab via Menu Bar ⌘B)
+        BridgeIssueLogger.shared.info("APP", "Launched hookEnabled=\(StreamBridgeResolver.shared.isHookEnabled) mode=\(StreamBridgeResolver.shared.routingMode.rawValue)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            if let sim = StatusItemManager.shared, let btn = sim.statusItem.button {
+                sim.showPanel(btn)
+            }
+        }
+
         setupAutoSync()
 
         // Track session for non-intrusive support prompt milestones
@@ -99,14 +108,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DiscordInviteManager.shared.presentFirstLaunchPopupIfNeeded()
         }
 
-        // Show one-time post-update Merry Christmas gift prompt (fires once per version)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) {
-            ChristmasGiftPrompt.shared.presentIfNeeded()
-        }
-
         // Check for updates in background (throttled to once every 24h)
         DispatchQueue.global().asyncAfter(deadline: .now() + 6.0) {
             UpdateManager.shared.checkForUpdates(userInitiated: false)
+        }
+
+        // Cache-first Replay '26 preparation (swaps menubar icon to animated gift once ready)
+        ReplayCacheManager.shared.scheduleBackgroundPrepare(delay: 5.5)
+
+        // One-time fail-silent Happy New Year 2027 notification (Jan 1–7, 2027 local time)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            NewYearGreetingNotifier.shared.maybeSend()
         }
 
         // Check helper binary once on launch (if older than 7 days, no recurring timer)

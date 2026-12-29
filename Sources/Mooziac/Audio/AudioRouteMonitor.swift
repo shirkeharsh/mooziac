@@ -97,6 +97,47 @@ final class AudioRouteMonitor {
         NotificationCenter.default.post(name: Self.outputDeviceDidChangeNotification, object: nil)
     }
 
+    var currentOutputDeviceName: String {
+        let deviceID = getCurrentOutputDeviceID()
+        guard deviceID != kAudioObjectUnknown else { return "This Mac" }
+        return getDeviceName(deviceID) ?? "This Mac"
+    }
+
+    /// Active macOS CoreAudio nominal output sample rate in Hz (e.g. 44100, 48000, 96000).
+    var currentOutputSampleRateHz: Int {
+        let deviceID = getCurrentOutputDeviceID()
+        guard deviceID != kAudioObjectUnknown else { return 0 }
+        var rate: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate)
+        return (status == noErr && rate.isFinite && rate > 0) ? Int(rate.rounded()) : 0
+    }
+
+    /// Friendly transport type for Audio & Pipeline readout.
+    var currentOutputTransportLabel: String {
+        let deviceID = getCurrentOutputDeviceID()
+        guard deviceID != kAudioObjectUnknown else { return "System Output" }
+        switch getTransportType(deviceID) {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return "Bluetooth"
+        case kAudioDeviceTransportTypeUSB:
+            return "USB Audio"
+        case kAudioDeviceTransportTypeAirPlay:
+            return "AirPlay"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort:
+            return "Digital Audio"
+        case kAudioDeviceTransportTypeBuiltIn:
+            return (getOutputDataSource(deviceID) == 0x6864706E) ? "Headphone Jack" : "Built-in Speaker"
+        default:
+            return "CoreAudio"
+        }
+    }
+
     /// Returns an Apple SF Symbol name (AirPods / Headphones) when earphones or headphones
     /// are the active output device, or `nil` for speakers / other outputs.
     var currentEarphoneSymbolName: String? {

@@ -544,10 +544,10 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         html.mooziac-drawer-video #song-image img,
         html.mooziac-drawer-video .song-image img {
             display: block !important;
-            margin: auto !important;
-            max-width: 100% !important;
-            max-height: 100% !important;
-            object-fit: contain !important;
+            margin: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
             border-radius: 8px !important;
             border: none !important;
             outline: none !important;
@@ -791,7 +791,46 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         }
     }
     
+    public var isIntentionallyUnloaded = false
+
+    public func unloadToFreeMemory() {
+        isIntentionallyUnloaded = true
+        autoPlayOnHomeLoad = false
+        webView.stopLoading()
+        webView.load(URLRequest(url: URL(string: "about:blank")!))
+        URLCache.shared.removeAllCachedResponses()
+
+        // 1. Safe C-IMP call to Apple's _webProcessIdentifier returning primitive pid_t (targets ONLY this WKWebView)
+        var killedInfo = "none"
+        let pidSel = NSSelectorFromString("_webProcessIdentifier")
+        if webView.responds(to: pidSel), let imp = webView.method(for: pidSel) {
+            typealias PidFn = @convention(c) (AnyObject, Selector) -> pid_t
+            let fn = unsafeBitCast(imp, to: PidFn.self)
+            let pid = fn(webView, pidSel)
+            if pid > 100 {
+                let rc = kill(pid, SIGTERM)
+                killedInfo = "SIGTERM pid=\(pid) rc=\(rc)"
+            } else {
+                killedInfo = "pid=\(pid) (idle)"
+            }
+        }
+        // 2. Also invoke _killWebContentProcess if present on this macOS SDK
+        for selName in ["_killWebContentProcess", "_killWebContentProcessAndResetState"] {
+            let sel = NSSelectorFromString(selName)
+            if webView.responds(to: sel), let imp = webView.method(for: sel) {
+                typealias VoidFn = @convention(c) (AnyObject, Selector) -> Void
+                let fn = unsafeBitCast(imp, to: VoidFn.self)
+                fn(webView, sel)
+                killedInfo += " +\(selName)"
+                break
+            }
+        }
+        BridgeIssueLogger.shared.info("WEBVIEW", "unloadToFreeMemory: \(killedInfo)")
+        Log.web.info("Bridge Lab: intentionally unloaded WebContent (\(killedInfo))")
+    }
+
     public func loadMusicHome(autoPlayRandom: Bool = false) {
+        isIntentionallyUnloaded = false
         self.autoPlayOnHomeLoad = autoPlayRandom
         if let defaultUrl = URL(string: "https://music.youtube.com/") {
             Log.web.info("Navigating to music site: \(defaultUrl.absoluteString)")
@@ -969,6 +1008,12 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         }
         self.videoToRestoreOnLaunch = targetVideoId
         
+        if StreamBridgeResolver.shared.isHookEnabled {
+            Log.web.info("Bridge Lab zero-WebView startup: keeping WKWebView idle until Browser/fallback is requested")
+            shouldRestoreSavedTime = false
+            return
+        }
+
         if let finalUrlStr = targetUrlStr, let url = URL(string: finalUrlStr) {
             Log.web.info("Restoring last playing session track: \(url.absoluteString)")
             shouldRestoreSavedTime = true
@@ -1203,6 +1248,10 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
     // mechanisms (WKWebsiteDataStore.default() cookies + UserDefaults) and
     // re-applies the last known track/position so playback can continue.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if isIntentionallyUnloaded {
+            Log.web.info("WebContent process terminated intentionally to free RAM — skipping crash recovery")
+            return
+        }
         Log.web.error("WebContent process terminated - starting crash recovery")
         
         guard !isRecoveringFromTermination else {

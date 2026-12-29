@@ -197,6 +197,7 @@ extension DynamicIslandPlayerView {
                 searchIconButton.contentTintColor = btnTint
                 jamTopButton.contentTintColor = btnTint
                 browserButton.contentTintColor = btnTint
+                hubWindowButton.contentTintColor = btnTint
 
 
             case .darkMode:
@@ -226,6 +227,7 @@ extension DynamicIslandPlayerView {
                 searchIconButton.contentTintColor = darkBtnTint
                 jamTopButton.contentTintColor = darkBtnTint
                 browserButton.contentTintColor = darkBtnTint
+                hubWindowButton.contentTintColor = darkBtnTint
 
             case .glassMode:
                 visualEffectBackdrop.isHidden = true
@@ -261,6 +263,7 @@ extension DynamicIslandPlayerView {
                 searchIconButton.contentTintColor = glassBtnTint
                 jamTopButton.contentTintColor = glassBtnTint
                 browserButton.contentTintColor = glassBtnTint
+                hubWindowButton.contentTintColor = glassBtnTint
 
             case .liquidFluid:
                 // Apple Control Center Optical Liquid Glass: Behind-window blur, 3D meniscus acrylic rim, cylindrical lens flare
@@ -343,6 +346,7 @@ extension DynamicIslandPlayerView {
                 searchIconButton.contentTintColor = fluidBtnTint
                 jamTopButton.contentTintColor = fluidBtnTint
                 browserButton.contentTintColor = fluidBtnTint
+                hubWindowButton.contentTintColor = fluidBtnTint
 
             }
         }

@@ -5,9 +5,9 @@ import MediaPlayer
 
 extension NowPlayingManager {
     func updateSystemNowPlayingInfo(_ state: PlaybackState, artwork: NSImage? = nil) {
-        // When online, WebKit natively manages the single Now Playing session in Control Center.
-        // We only use MPNowPlayingInfoCenter for local offline audio playback.
-        guard engineMode == .offline else {
+        // When online via WebKit, WebKit natively manages the single Now Playing session.
+        // Use MPNowPlayingInfoCenter for local offline audio OR zero-WebView Bridge playback.
+        guard engineMode == .offline || BridgePlayerEngine.shared.activeStream != nil else {
             if MPNowPlayingInfoCenter.default().nowPlayingInfo != nil {
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             }
@@ -125,9 +125,42 @@ extension NowPlayingManager {
         }
     """
 
+    private func startBridgeIfIdle() -> Bool {
+        guard StreamBridgeResolver.shared.isHookEnabled else { return false }
+        let d = UserDefaults.standard
+        let targetVid = !currentState.videoId.isEmpty ? currentState.videoId : (d.string(forKey: "YTM_lastVideoId") ?? "")
+        if !targetVid.isEmpty {
+            let lastUrl = d.string(forKey: "YTM_lastUrl") ?? ""
+            let metaMatches = lastUrl.contains(targetVid)
+            let savedTitle = metaMatches ? (d.string(forKey: "YTM_lastTitle") ?? "") : ""
+            let savedArtist = metaMatches ? (d.string(forKey: "YTM_lastArtist") ?? "") : ""
+            let savedDur = metaMatches ? d.double(forKey: "YTM_lastDuration") : 0
+            let savedTime = metaMatches ? d.double(forKey: "YTM_lastTime") : 0
+            BridgeIssueLogger.shared.info("MINIPLAYER", "PLAY_LAST_SAVED vid='\(targetVid)' title='\(savedTitle)' at=\(String(format: "%.1f", savedTime))s (zero WebView!)")
+            BridgePlayerEngine.shared.pendingResumeTime = savedTime
+            PlaylistManager.shared.playOnlineVideo(videoId: targetVid, overrideTitle: savedTitle, overrideArtist: savedArtist, overrideDuration: savedDur)
+            return true
+        }
+        BridgeIssueLogger.shared.info("MINIPLAYER", "PLAY_DEFAULT_BRIDGE (no saved track yet)")
+        Task {
+            let q = await StreamBridgeResolver.shared.parseQuery(rawInput: "Kesariya Arijit Singh")
+            await MainActor.run {
+                if !q.videoId.isEmpty {
+                    PlaylistManager.shared.playOnlineVideo(videoId: q.videoId, overrideTitle: q.title, overrideArtist: q.artist, overrideDuration: q.durationSec)
+                }
+            }
+        }
+        return true
+    }
+
     // Playback Controls Injection using native #movie_player API or NativeAudioPlayer
     func togglePlayPause() {
         guard StatusItemManager.shared?.currentMode != .youtube else { return }
+        if BridgePlayerEngine.shared.activeStream != nil {
+            BridgePlayerEngine.shared.togglePlayPause()
+            return
+        }
+        if startBridgeIfIdle() { return }
         if engineMode == .offline {
             if NativeAudioPlayer.shared.currentTrack == nil {
                 NativeAudioPlayer.shared.playLastOrFirstTrack()
@@ -251,6 +284,10 @@ extension NowPlayingManager {
     }
     
     func pause() {
+        if BridgePlayerEngine.shared.activeStream != nil {
+            if BridgePlayerEngine.shared.isPlaying { BridgePlayerEngine.shared.togglePlayPause() }
+            return
+        }
         if engineMode == .offline {
             NativeAudioPlayer.shared.pause()
             return
@@ -355,6 +392,11 @@ extension NowPlayingManager {
     
     func play() {
         guard StatusItemManager.shared?.currentMode != .youtube else { return }
+        if BridgePlayerEngine.shared.activeStream != nil {
+            if !BridgePlayerEngine.shared.isPlaying { BridgePlayerEngine.shared.togglePlayPause() }
+            return
+        }
+        if startBridgeIfIdle() { return }
         if engineMode == .offline {
             if NativeAudioPlayer.shared.currentTrack == nil {
                 NativeAudioPlayer.shared.playLastOrFirstTrack()
@@ -466,12 +508,6 @@ extension NowPlayingManager {
             return
         }
         guard StatusItemManager.shared?.currentMode != .youtube else { return }
-        if PlaylistManager.shared.hasActiveContext {
-            if PlaylistManager.shared.playNextTrackInPlaylist() {
-                return
-            }
-        }
-
         if engineMode == .offline {
             if NativeAudioPlayer.shared.currentTrack == nil {
                 NativeAudioPlayer.shared.playLastOrFirstTrack()
@@ -479,6 +515,15 @@ extension NowPlayingManager {
             }
             NativeAudioPlayer.shared.nextTrack()
             return
+        }
+        if BridgePlayerEngine.shared.activeStream != nil || (StreamBridgeResolver.shared.isHookEnabled && !currentState.videoId.isEmpty) {
+            BridgePlayerEngine.shared.playNext()
+            return
+        }
+        if PlaylistManager.shared.hasActiveContext {
+            if PlaylistManager.shared.playNextTrackInPlaylist() {
+                return
+            }
         }
         skipGeneration &+= 1
         let currentSkipGen = skipGeneration
@@ -621,12 +666,6 @@ extension NowPlayingManager {
     
     func previousTrack() {
         guard StatusItemManager.shared?.currentMode != .youtube else { return }
-        if PlaylistManager.shared.hasActiveContext {
-            if PlaylistManager.shared.playPreviousTrackInPlaylist() {
-                return
-            }
-        }
-
         if engineMode == .offline {
             if NativeAudioPlayer.shared.currentTrack == nil {
                 NativeAudioPlayer.shared.playLastOrFirstTrack()
@@ -634,6 +673,15 @@ extension NowPlayingManager {
             }
             NativeAudioPlayer.shared.previousTrack()
             return
+        }
+        if BridgePlayerEngine.shared.activeStream != nil {
+            BridgePlayerEngine.shared.playPrevious()
+            return
+        }
+        if PlaylistManager.shared.hasActiveContext {
+            if PlaylistManager.shared.playPreviousTrackInPlaylist() {
+                return
+            }
         }
         skipGeneration &+= 1
         let currentSkipGen = skipGeneration
@@ -932,6 +980,10 @@ extension NowPlayingManager {
     }
     
     func seek(to seconds: Double) {
+        if BridgePlayerEngine.shared.activeStream != nil {
+            BridgePlayerEngine.shared.seek(to: seconds)
+            return
+        }
         if engineMode == .offline {
             NativeAudioPlayer.shared.seek(to: seconds)
             return

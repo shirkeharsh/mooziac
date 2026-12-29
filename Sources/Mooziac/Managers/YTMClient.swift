@@ -386,15 +386,60 @@ public final class YTMClient {
 
     // MARK: - Browse (lists + contents + continuations)
 
-    public func browse(browseId: String, continuation: String? = nil,
+    public func browse(browseId: String, continuation: String? = nil, params: String? = nil,
                        completion: @escaping (Result<[String: Any], Error>) -> Void) {
         var payload: [String: Any]
         if let continuation = continuation {
             payload = ["continuation": continuation]
         } else {
             payload = ["browseId": browseId]
+            if let params, !params.isEmpty {
+                payload["params"] = params
+            }
         }
         post(endpoint: "browse", payload: payload, completion: completion)
+    }
+
+    /// YouTube Music's radio ("up next") for one song, personalised when signed in.
+    public func radioTracks(seedVideoId: String, completion: @escaping ([Track]) -> Void) {
+        let payload: [String: Any] = [
+            "videoId": seedVideoId,
+            "playlistId": "RDAMVM\(seedVideoId)",
+            "isAudioOnly": true
+        ]
+        _ = post(endpoint: "next", payload: payload) { result in
+            guard case .success(let json) = result else {
+                completion([])
+                return
+            }
+            func text(_ node: Any?) -> String {
+                let runs = (node as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+                return runs.compactMap { $0["text"] as? String }.joined()
+            }
+            var tracks: [Track] = []
+            func walk(_ node: Any) {
+                if let dict = node as? [String: Any] {
+                    if let item = dict["playlistPanelVideoRenderer"] as? [String: Any] {
+                        let id = item["videoId"] as? String ?? ""
+                        let title = text(item["title"])
+                        let byline = text(item["shortBylineText"])
+                        let thumbs = (item["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+                        if !id.isEmpty && !title.isEmpty {
+                            tracks.append(Track(videoId: id, title: title, artist: byline, album: "",
+                                                artworkUrl: thumbs?.last?["url"] as? String ?? "",
+                                                duration: text(item["lengthText"])))
+                        }
+                        return
+                    }
+                    // Keep list order: "contents" arrays carry the ranking.
+                    dict.values.forEach { walk($0) }
+                } else if let array = node as? [Any] {
+                    array.forEach { walk($0) }
+                }
+            }
+            walk(json)
+            completion(tracks)
+        }
     }
 
     /// Fetches every playlist on the signed-in account (merge loop included).
@@ -418,6 +463,26 @@ public final class YTMClient {
                     }
                 }
                 completion(.success(playlists))
+            }
+        }
+    }
+
+    /// The account's "Liked Music" list. `complete` is false if pages were left unread.
+    public func fetchLikedMusic(completion: @escaping (Result<(tracks: [Track], complete: Bool), Error>) -> Void) {
+        fetchAllBrowsePages(browseId: "VLLM", pageLimit: 200) { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let pages):
+                var seen = Set<String>()
+                var tracks: [Track] = []
+                for page in pages {
+                    for t in Self.parseTracks(from: page) where seen.insert(t.videoId).inserted {
+                        tracks.append(t)
+                    }
+                }
+                let leftover = pages.last.flatMap { Self.continuationToken(in: $0) } ?? ""
+                completion(.success((tracks: tracks, complete: leftover.isEmpty)))
             }
         }
     }
@@ -553,9 +618,24 @@ public final class YTMClient {
 
     // MARK: - Search
 
+    public struct ArtistSummary {
+        public let browseId: String
+        public let name: String
+        public let subtitle: String
+        public let artworkUrl: String
+        public init(browseId: String, name: String, subtitle: String, artworkUrl: String) {
+            self.browseId = browseId
+            self.name = name
+            self.subtitle = subtitle
+            self.artworkUrl = artworkUrl
+        }
+    }
+
     public enum SearchFilter {
         case songs
         case videos
+        case artists
+        case episodes
 
         public var params: String {
             switch self {
@@ -563,6 +643,64 @@ public final class YTMClient {
                 return "EgWKAQIQAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
             case .songs:
                 return "EgWKAQIIAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+            case .artists:
+                return "EgWKAQIgAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+            case .episodes:
+                return "EgWKAQJYAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+            }
+        }
+    }
+
+    /// Raw InnerTube search (unfiltered or filtered) for rich native search pages
+    /// containing Top Result (`musicCardShelfRenderer`), Artists, Songs, and Videos.
+    @discardableResult
+    public func searchRaw(query: String, filter: SearchFilter? = nil,
+                          completion: @escaping (Result<[String: Any], Error>) -> Void) -> RequestToken? {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty else {
+            completion(.success([:]))
+            return nil
+        }
+        var payload: [String: Any] = ["query": cleanQuery]
+        if let filter { payload["params"] = filter.params }
+        return post(endpoint: "search", payload: payload, completion: completion)
+    }
+
+    /// Searches matching artists (circular avatars + browseId) via YouTube Music InnerTube.
+    @discardableResult
+    public func searchArtists(query: String, limit: Int = 8,
+                              completion: @escaping (Result<[ArtistSummary], Error>) -> Void) -> RequestToken? {
+        return searchRaw(query: query, filter: .artists) { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let page):
+                var seen = Set<String>()
+                var artists: [ArtistSummary] = []
+                var dicts: [[String: Any]] = []
+                Self.collectDicts(page, into: &dicts)
+                for d in dicts {
+                    guard let rend = d["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
+                    let nav = rend["navigationEndpoint"] as? [String: Any]
+                    let browse = nav?["browseEndpoint"] as? [String: Any]
+                    guard let bid = browse?["browseId"] as? String,
+                          bid.hasPrefix("UC") || bid.hasPrefix("FEmusic_artist"),
+                          !seen.contains(bid) else { continue }
+                    let cols = rend["flexColumns"] as? [[String: Any]] ?? []
+                    let name = cols.indices.contains(0)
+                        ? Self.textFrom((cols[0]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"])
+                        : ""
+                    let sub = cols.indices.contains(1)
+                        ? Self.textFrom((cols[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"])
+                        : "Artist"
+                    let thumbs = (((rend["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+                    let art = (thumbs?.last?["url"] as? String) ?? ""
+                    guard !name.isEmpty else { continue }
+                    seen.insert(bid)
+                    artists.append(ArtistSummary(browseId: bid, name: name, subtitle: sub.isEmpty ? "Artist" : sub, artworkUrl: art))
+                    if artists.count >= limit { break }
+                }
+                completion(.success(artists))
             }
         }
     }
@@ -665,6 +803,7 @@ public final class YTMClient {
                 if columns.count > 1,
                    let secondColumn = columns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
                     let parts = textFrom(secondColumn["text"]).components(separatedBy: " • ")
+                        .filter { !isDurationText($0) }
                     artist = parts.first ?? ""
                     if parts.count > 1 { album = parts.dropFirst().joined(separator: " • ") }
                 }
@@ -676,7 +815,7 @@ public final class YTMClient {
                                      artist: artist,
                                      album: album,
                                      artworkUrl: artworkURL,
-                                     duration: "",
+                                     duration: durationText(in: renderer),
                                      isVideo: isVideo))
                 if results.count >= limit { return results }
             }
@@ -903,6 +1042,29 @@ public final class YTMClient {
     }
 
     /// Pulls plain text out of a YTM "text" dict (handles `runs` and `simpleText`).
+    /// True for "3:45" or "1:02:03" (not album names, view counts, etc).
+    static func isDurationText(_ text: String) -> Bool {
+        text.range(of: "^\\d{1,3}(:\\d{2}){1,2}$", options: .regularExpression) != nil
+    }
+
+    /// Finds a track's length wherever YouTube Music put it: `lengthText`,
+    /// the fixed column (playlists, library) or inside "Artist • Album • 3:45" (search).
+    static func durationText(in renderer: [String: Any]) -> String {
+        var candidates = [textFrom(renderer["lengthText"])]
+        let columnKeys = [("fixedColumns", "musicResponsiveListItemFixedColumnRenderer"),
+                          ("flexColumns", "musicResponsiveListItemFlexColumnRenderer")]
+        for (listKey, itemKey) in columnKeys {
+            // Skip column 0 of flexColumns: a song can be titled "4:44".
+            let columns = (renderer[listKey] as? [[String: Any]] ?? []).dropFirst(listKey == "flexColumns" ? 1 : 0)
+            for column in columns {
+                let text = textFrom((column[itemKey] as? [String: Any])?["text"])
+                candidates += text.components(separatedBy: " • ")
+            }
+        }
+        return candidates.map { $0.trimmingCharacters(in: .whitespaces) }
+            .first(where: isDurationText) ?? ""
+    }
+
     private static func textFrom(_ value: Any?) -> String {
         guard let value = value else { return "" }
         if let dict = value as? [String: Any] {
@@ -1035,7 +1197,7 @@ public final class YTMClient {
             // column 1 is "Artist" or "Artist • Album", column 2 is the duration.
             var artist = ""
             var album = ""
-            var duration = ""
+            let duration: String
             if let flexColumns = dict["flexColumns"] as? [[String: Any]] {
                 if flexColumns.count >= 2,
                    let col = flexColumns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
@@ -1052,16 +1214,7 @@ public final class YTMClient {
                     }
                 }
             }
-            if let lengthText = dict["lengthText"] {
-                duration = textFrom(lengthText)
-            }
-            if let runs = (dict["lengthText"] as? [String: Any])?["runs"] as? [[String: Any]] {
-                duration = runs.compactMap { $0["text"] as? String }.joined()
-            }
-            if duration.isEmpty, let flexColumns = dict["flexColumns"] as? [[String: Any]], flexColumns.count >= 3,
-               let col = flexColumns[2]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
-                duration = textFrom(col["text"])
-            }
+            duration = durationText(in: dict)
 
             var artworkUrl = ""
             if let thumbnail = dict["thumbnail"] as? [String: Any] {
@@ -1171,7 +1324,7 @@ public final class YTMClient {
                         if let r = item["musicResponsiveListItemRenderer"] as? [String: Any],
                            let vid = extractVideoId(from: r) {
                             let itemTitle = listItemTitle(r)
-                            return Track(videoId: vid, title: itemTitle.isEmpty ? title : itemTitle, artist: subtitle, album: "", artworkUrl: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg", duration: "", isVideo: isVideo)
+                            return Track(videoId: vid, title: itemTitle.isEmpty ? title : itemTitle, artist: subtitle, album: "", artworkUrl: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg", duration: durationText(in: r), isVideo: isVideo)
                         }
                     }
                 }
@@ -1218,7 +1371,7 @@ public final class YTMClient {
                         }
                     }
                     guard !title.isEmpty else { continue }
-                    return Track(videoId: vid, title: title, artist: artist, album: "", artworkUrl: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg", duration: "", isVideo: isVideo)
+                    return Track(videoId: vid, title: title, artist: artist, album: "", artworkUrl: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg", duration: durationText(in: r), isVideo: isVideo)
                 }
             }
         }

@@ -1018,7 +1018,6 @@ extension NowPlayingManager {
             adState.hostTimestamp = now
             adState.isAd = true
             currentState = adState
-            domHealthMonitor.recordSuccessfulUpdate()
             return
         }
 
@@ -1032,6 +1031,47 @@ extension NowPlayingManager {
                 NotificationCenter.default.post(name: NSNotification.Name("Mooziac_EngineModeChanged"), object: nil, userInfo: ["mode": engineMode.rawValue])
             } else {
                 // Ignore in-flight pause/idle events from WebKit while playing an offline track
+                return
+            }
+        }
+
+        // Bridge Lab intercept: extract videoId from either dict["videoId"] or pageUrl?v=...
+        var effectiveVideoId = videoId
+        if effectiveVideoId.isEmpty, !pageUrl.isEmpty {
+            effectiveVideoId = StreamBridgeResolver.extractYouTubeVideoId(from: pageUrl) ?? ""
+        }
+        if effectiveVideoId.isEmpty && !title.isEmpty && title != "Not Playing" && isPlaying {
+            // Even without videoId, log once so we know WebKit played something!
+            if title != BridgePlayerEngine.shared.lastInterceptedVideoId {
+                BridgeIssueLogger.shared.warn("OBSERVER_NO_VID", "title='\(title)' artist='\(artist)' isPlaying=\(isPlaying) pageUrl='\(pageUrl)' hook=\(StreamBridgeResolver.shared.isHookEnabled)")
+            }
+        }
+
+        // Log every new track/play event from WebKit unconditionally so we can diagnose any mismatch
+        if !effectiveVideoId.isEmpty && isPlaying && effectiveVideoId != BridgePlayerEngine.shared.lastInterceptedVideoId {
+            BridgeIssueLogger.shared.info("OBSERVER", "vid='\(effectiveVideoId)' title='\(title)' artist='\(artist)' dur=\(Int(duration))s hook=\(StreamBridgeResolver.shared.isHookEnabled) activeVid='\(BridgePlayerEngine.shared.activeQuery?.videoId ?? "")'")
+        }
+
+        // Bridge Lab intercept: whenever the user starts playing a song in the official
+        // Mooziac browser/miniplayer, mute/pause WebKit immediately and route playback
+        // through our JioSaavn + InnerTube Bridge so BOTH qualities log live!
+        if StreamBridgeResolver.shared.isHookEnabled && !effectiveVideoId.isEmpty {
+            let activeVid = BridgePlayerEngine.shared.activeQuery?.videoId ?? ""
+            let isFallbackWebView = (BridgePlayerEngine.shared.lastWebViewFallbackVideoId == effectiveVideoId)
+            if isPlaying && !isFallbackWebView && effectiveVideoId != activeVid && effectiveVideoId != BridgePlayerEngine.shared.lastInterceptedVideoId {
+                BridgePlayerEngine.shared.lastInterceptedVideoId = effectiveVideoId
+                BridgePlayerEngine.hardMuteWebKit()
+                let msg = "[WEBVIEW INTERCEPT] '\(title)' — \(artist) (vid=\(effectiveVideoId)) → routing to Bridge…"
+                BridgeIssueLogger.shared.info("INTERCEPT", msg)
+                BridgePlayerEngine.shared.onLogEvent?(msg)
+                PlaylistManager.shared.playOnlineVideo(videoId: effectiveVideoId, overrideTitle: title, overrideArtist: artist, overrideDuration: duration)
+                return
+            }
+            // While Bridge AVPlayer owns this track, keep WebKit hard-muted/paused
+            if !activeVid.isEmpty && !isFallbackWebView {
+                if isPlaying {
+                    BridgePlayerEngine.hardMuteWebKit()
+                }
                 return
             }
         }
@@ -1206,7 +1246,6 @@ extension NowPlayingManager {
         
         currentState = newState
         ListenTogetherManager.shared.handleAdStateTransition(isAd: false)
-        domHealthMonitor.recordSuccessfulUpdate()
         
         if !title.isEmpty && title != "Not Playing" {
             if trackChanged {
@@ -1254,7 +1293,7 @@ extension NowPlayingManager {
                     artist: artist,
                     album: album,
                     artworkUrl: artworkUrl,
-                    videoId: videoId,
+                    videoId: resolvedVid,
                     duration: duration
                 )
             }

@@ -1476,6 +1476,32 @@ public final class LocalDatabaseManager {
         sqlite3_finalize(stmt)
     }
 
+    public func setPlaylistItemDuration(itemID: String, duration: String) {
+        guard let db = db else { return }
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "UPDATE playlist_items SET duration = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK {
+            let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, (duration as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, (itemID as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+    }
+
+    /// Only fills a missing length; never overwrites a known one.
+    public func fillLikedSongDuration(videoId: String, duration: Double) {
+        guard let db = db else { return }
+        var stmt: OpaquePointer?
+        let sql = "UPDATE liked_songs SET duration = ? WHERE video_id = ? AND IFNULL(duration, 0) <= 0;"
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_double(stmt, 1, duration)
+            sqlite3_bind_text(stmt, 2, (videoId as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+    }
+
     // MARK: - Sync Tombstones
     public func recordSyncTombstone(entityType: String, ytPlaylistId: String, ytVideoId: String? = nil, ytSetVideoId: String? = nil) {
         guard let db = db, !ytPlaylistId.isEmpty else { return }

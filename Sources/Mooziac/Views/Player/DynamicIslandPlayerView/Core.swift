@@ -24,7 +24,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     /// Height of the expanded artwork / video / lyrics frame (width stays the full 360 pt pill).
     /// Lower = shorter frame, more of the video's top/bottom black bars are cropped.
     /// Everything that sizes the window for the expanded view derives from this one value.
-    static let heroVisualHeight: CGFloat = 176
+    static let heroVisualHeight: CGFloat = 164
     /// Height of everything below the frame (title, waveform, controls) while controls are visible.
     static let heroControlsExtraHeight: CGFloat = 128
 
@@ -37,6 +37,8 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     let heroWebHostView = NSView()
     let heroOverlayView = ViewOnlyOverlayView()
     let heroLyricsView = HeroLyricsView()
+    let heroModeToggleIconButton = ReactiveIconButton()
+    let heroFullscreenIconButton = ReactiveIconButton()
     let heroTrimmerOverlay = HeroArtworkTrimmerOverlay()
     private var lastLyricsTrackKey: String = ""
 
@@ -67,6 +69,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     let likeButton = ReactiveIconButton()
     let searchIconButton = ReactiveIconButton()
     let downloadButton = CircularProgressDownloadButton()
+    let hubWindowButton = ReactiveIconButton()
     let browserButton = ReactiveIconButton()
     let fullScreenButton = ReactiveIconButton()
     let topRightStack = NSStackView()
@@ -307,7 +310,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherStateChanged), name: ListenTogetherManager.stateDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherReaction(_:)), name: ListenTogetherManager.reactionReceivedNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherToast(_:)), name: ListenTogetherManager.toastNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBridgeQueueUpdated), name: BridgePlayerEngine.queueDidChangeNotification, object: nil)
         applyTheme()
+        registerLyricsObserver()
         checkPostUpdateNotice()
     }
     
@@ -321,8 +326,41 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherStateChanged), name: ListenTogetherManager.stateDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherReaction(_:)), name: ListenTogetherManager.reactionReceivedNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleListenTogetherToast(_:)), name: ListenTogetherManager.toastNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBridgeQueueUpdated), name: BridgePlayerEngine.queueDidChangeNotification, object: nil)
         applyTheme()
+        registerLyricsObserver()
         checkPostUpdateNotice()
+    }
+    
+    @objc private func handleBridgeQueueUpdated() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isUpNextVisible else { return }
+            self.reloadUpNext(force: true, preserveScroll: true)
+        }
+    }
+
+    private var lyricsObserverRegistered = false
+    private func registerLyricsObserver() {
+        guard !lyricsObserverRegistered else { return }
+        lyricsObserverRegistered = true
+        LyricsManager.shared.addLyricsObserver { [weak self] videoId, trackKey, _, lines in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let state = NowPlayingManager.shared.currentState
+                let curVid = !state.videoId.isEmpty ? state.videoId : state.trackID
+                if !videoId.isEmpty && !curVid.isEmpty && videoId != curVid { return }
+                guard !lines.isEmpty else { return }
+                self.lastLyricsTrackKey = trackKey
+                let existing = self.heroLyricsView.currentLines
+                if existing.count != lines.count || existing.first?.text != lines.first?.text {
+                    self.heroLyricsView.setLyrics(lines)
+                    if self.isHeroArtworkExpanded {
+                        self.heroLyricsView.updateTime(state.getAccurateTime())
+                    }
+                    self.updateVisualStageContent(state: state)
+                }
+            }
+        }
     }
 
     private func checkPostUpdateNotice() {
@@ -508,13 +546,16 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         artworkImageView.layer?.contentsGravity = .resizeAspect
         artworkImageView.imageScaling = .scaleProportionallyUpOrDown
         artworkImageView.image = AppArtworkHelper.defaultArtwork
-        artworkImageView.toolTip = "Click: Expand Artwork · 2-Finger Tap: Smart Trimmer"
+        artworkImageView.toolTip = "Click: Expand Artwork · Right-Click: Trim & Download · 2-Finger Tap: Smart Trimmer"
         artworkImageView.unregisterDraggedTypes()
         artworkImageView.onClick = { [weak self] in
             self?.handleArtworkTapped()
         }
         artworkImageView.onTwoFingerTap = { [weak self] in
             self?.expandTrimmerMode()
+        }
+        artworkImageView.onRightClick = { [weak self] event in
+            self?.showArtworkContextMenu(event: event)
         }
         artworkImageView.onMouseMove = { [weak self] in
             self?.handleHeroMouseActivity()
@@ -557,8 +598,8 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         }
         heroVisualContainer.addSubview(heroTrimmerOverlay)
 
-        heroAmbientImageView.layer?.zPosition = 4
-        heroWebHostView.layer?.zPosition = 2
+        heroAmbientImageView.layer?.zPosition = 2
+        heroWebHostView.layer?.zPosition = 4
         artworkImageView.layer?.zPosition = 5
         heroLyricsView.layer?.zPosition = 6
         heroOverlayView.layer?.zPosition = 20
@@ -646,11 +687,32 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         downloadButton.target = self
         downloadButton.action = #selector(downloadCurrentTrackTapped)
         downloadButton.toolTip = "Download Song"
+        downloadButton.isHidden = true
 
+        setupIconButton(hubWindowButton, systemName: "music.note", toolTip: "Open Mooziac Hub (Liquid Glass)", action: #selector(hubWindowTapped), pointSize: 12.2)
+        if let menuBarLogo = Bundle.main.image(forResource: "MenuBarIcon") ?? Bundle.main.image(forResource: "MOOZIAC_transparent") {
+            let canvas = NSSize(width: 15, height: 15)
+            let centered = NSImage(size: canvas, flipped: false) { rect in
+                let srcSize = menuBarLogo.size
+                let scale = min((rect.width - 1) / max(srcSize.width, 1), (rect.height - 1) / max(srcSize.height, 1))
+                let w = srcSize.width * scale
+                let h = srcSize.height * scale
+                // The source mark has slightly more transparent padding below the glyph;
+                // lift it one point so it optically centers with the adjacent SF Symbols.
+                let dst = NSRect(x: (rect.width - w) * 0.5, y: (rect.height - h) * 0.5 + 1.0, width: w, height: h)
+                menuBarLogo.draw(in: dst, from: .zero, operation: .sourceOver, fraction: 1.0)
+                return true
+            }
+            centered.isTemplate = true
+            hubWindowButton.image = centered
+            hubWindowButton.imagePosition = .imageOnly
+            hubWindowButton.imageScaling = .scaleNone
+        }
+        hubWindowButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         setupIconButton(jamTopButton, systemName: "headphones.circle.fill", toolTip: "Listen Together", action: #selector(jamTopButtonTapped), pointSize: 12.2)
         setupIconButton(fullScreenButton, systemName: "play.rectangle.fill", toolTip: "Open YouTube", action: #selector(fullScreenTapped), pointSize: 12.0)
         fullScreenButton.image = Self.makeCurvyYouTubeIcon()
-        setupIconButton(browserButton, systemName: "ellipsis.circle.fill", toolTip: "Player Settings & Options", action: #selector(browserTapped), pointSize: 12.2)
+        setupIconButton(browserButton, systemName: "ellipsis.circle.fill", toolTip: "Classic Player Settings & Options", action: #selector(browserTapped), pointSize: 12.2)
         
         playPauseButton.contentTintColor = NSColor.white
         previousButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
@@ -663,13 +725,39 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         fullScreenButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         browserButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
         
-        controlsStack.setViews([addToPlaylistButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, searchIconButton], in: .center)
+        let heroIconCfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+        heroModeToggleIconButton.image = NSImage(systemSymbolName: "film", accessibilityDescription: "Switch Song / Video")?.withSymbolConfiguration(heroIconCfg)
+        heroModeToggleIconButton.isBordered = false
+        heroModeToggleIconButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
+        heroModeToggleIconButton.toolTip = "Switch between Song (Lyrics) and Video"
+        heroModeToggleIconButton.target = self
+        heroModeToggleIconButton.action = #selector(toggleHeroStageModeTapped)
+        heroModeToggleIconButton.isHidden = true
+        heroModeToggleIconButton.translatesAutoresizingMaskIntoConstraints = false
+
+        heroFullscreenIconButton.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Fullscreen")?.withSymbolConfiguration(heroIconCfg)
+        heroFullscreenIconButton.isBordered = false
+        heroFullscreenIconButton.contentTintColor = NSColor(white: 0.85, alpha: 1.0)
+        heroFullscreenIconButton.toolTip = "Fullscreen (Lyrics / Video)"
+        heroFullscreenIconButton.target = self
+        heroFullscreenIconButton.action = #selector(openHeroFullscreenTapped)
+        heroFullscreenIconButton.isHidden = true
+        heroFullscreenIconButton.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            heroModeToggleIconButton.widthAnchor.constraint(equalToConstant: 24),
+            heroModeToggleIconButton.heightAnchor.constraint(equalToConstant: 24),
+            heroFullscreenIconButton.widthAnchor.constraint(equalToConstant: 24),
+            heroFullscreenIconButton.heightAnchor.constraint(equalToConstant: 24)
+        ])
+
+        controlsStack.setViews([addToPlaylistButton, heroModeToggleIconButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, heroFullscreenIconButton, searchIconButton], in: .center)
         controlsStack.orientation = .horizontal
         controlsStack.spacing = 7
         controlsStack.alignment = .centerY
         controlsStack.translatesAutoresizingMaskIntoConstraints = false
         
-        [addToPlaylistButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, searchIconButton, jamTopButton, downloadButton, fullScreenButton, browserButton].forEach { btn in
+        [addToPlaylistButton, repeatButton, previousButton, playPauseButton, nextButton, likeButton, searchIconButton, hubWindowButton, jamTopButton, downloadButton, fullScreenButton, browserButton].forEach { btn in
             btn.setContentCompressionResistancePriority(.required, for: .horizontal)
             btn.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -714,7 +802,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
             jamBadgeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32)
         ])
         
-        topRightStack.setViews([jamBadgeButton, hqBadgeLabel, downloadButton, jamTopButton, browserButton], in: .center)
+        topRightStack.setViews([jamBadgeButton, hqBadgeLabel, hubWindowButton, jamTopButton, browserButton], in: .center)
         fullScreenButton.isHidden = true
         topRightStack.orientation = .horizontal
         topRightStack.spacing = 6
@@ -724,7 +812,7 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         topRightStack.setContentHuggingPriority(.required, for: .horizontal)
         
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.placeholderString = "Search songs or / for video..."
+        searchField.placeholderString = "Search songs..."
         searchField.delegate = self
         searchField.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         searchField.alphaValue = 0.0
@@ -1124,24 +1212,40 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         updateDownloadButtonState()
 
         if !state.title.isEmpty && state.title != "Not Playing" {
-            let cleanTitle = LyricsManager.cleanSongInfo(state.title).lowercased()
-            let cleanArtist = LyricsManager.cleanSongInfo(state.artist).lowercased()
-            let trackKey = state.trackID.isEmpty ? "\(cleanTitle)|\(cleanArtist)" : "VID:\(state.trackID)|\(cleanTitle)"
+            // Use clean title/artist when Bridge is active (avoid decorated ' · SAAVN 320k' breaking LRCLib!)
+            let lyricTitle: String = {
+                if StreamBridgeResolver.shared.isHookEnabled {
+                    if let qt = BridgePlayerEngine.shared.activeQuery?.title, !qt.isEmpty { return qt }
+                    if let mt = BridgePlayerEngine.shared.activeStream?.matchedTitle, !mt.isEmpty { return mt }
+                }
+                return state.title
+            }()
+            let lyricArtist: String = {
+                if StreamBridgeResolver.shared.isHookEnabled {
+                    if let qa = BridgePlayerEngine.shared.activeQuery?.artist, !qa.isEmpty { return qa }
+                    if let ma = BridgePlayerEngine.shared.activeStream?.matchedArtist, !ma.isEmpty { return ma }
+                }
+                return state.artist
+            }()
+            let effVid = state.videoId.isEmpty ? state.trackID : state.videoId
+            let cleanTitle = LyricsManager.cleanSongInfo(lyricTitle).lowercased()
+            let cleanArtist = LyricsManager.cleanSongInfo(lyricArtist).lowercased()
+            let trackKey = !effVid.isEmpty ? "VID:\(effVid)" : "TRACK:\(cleanTitle)|\(cleanArtist)"
             
             if trackKey != lastLyricsTrackKey {
                 lastLyricsTrackKey = trackKey
                 let requestKey = trackKey
                 
-                // Zero-latency instant cache check
-                if let instant = LyricsManager.shared.getCachedLRCLines(trackID: state.trackID, title: state.title, artist: state.artist, duration: state.duration), !instant.isEmpty {
+                // Zero-latency instant check from unified LyricsManager active session or cache
+                if let instant = LyricsManager.shared.currentLRCLinesFor(videoId: state.videoId.isEmpty ? nil : state.videoId, trackID: state.trackID, title: lyricTitle, artist: lyricArtist, duration: state.duration), !instant.isEmpty {
                     heroLyricsView.setLyrics(instant)
                 } else {
                     heroLyricsView.clear()
                 }
                 
                 LyricsManager.shared.fetchLyrics(
-                    artist: state.artist,
-                    title: state.title,
+                    artist: lyricArtist,
+                    title: lyricTitle,
                     duration: state.duration,
                     trackID: state.trackID,
                     videoId: state.videoId.isEmpty ? nil : state.videoId
@@ -1153,6 +1257,12 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
                     }
                 }
             } else {
+                if !heroLyricsView.hasLyrics,
+                   let shared = LyricsManager.shared.currentLRCLinesFor(videoId: state.videoId.isEmpty ? nil : state.videoId, trackID: state.trackID, title: lyricTitle, artist: lyricArtist, duration: state.duration),
+                   !shared.isEmpty {
+                    heroLyricsView.setLyrics(shared)
+                    updateVisualStageContent(state: state)
+                }
                 if isHeroArtworkExpanded {
                     heroLyricsView.updateTime(state.getAccurateTime())
                 }
@@ -1184,6 +1294,14 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         }
     }
 
+    @objc func hubWindowTapped() {
+        hubWindowButton.animatePop()
+        if isSettingsExpanded {
+            collapseSettings()
+        }
+        LiquidGlassDockWindowController.shared.toggleDock()
+    }
+
     @objc func browserTapped() {
         browserButton.animatePop()
         if isSettingsExpanded && activeSettingsMode == .preferences {
@@ -1191,6 +1309,68 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
         } else {
             expandPreferences()
         }
+    }
+
+    private func showArtworkContextMenu(event: NSEvent) {
+        let menu = NSMenu()
+        let trimItem = NSMenuItem(title: "Smart Trimmer", action: #selector(artworkMenuTrimTapped), keyEquivalent: "")
+        trimItem.target = self
+        if let img = NSImage(systemSymbolName: "scissors", accessibilityDescription: "Smart Trimmer") {
+            trimItem.image = img
+        }
+        menu.addItem(trimItem)
+
+        let dlTitle: String
+        let dlSymbol: String
+        var dlEnabled = true
+        switch downloadButton.downloadState {
+        case .completed:
+            dlTitle = "Downloaded (Available Offline)"
+            dlSymbol = "checkmark.circle.fill"
+            dlEnabled = false
+        case .queued:
+            dlTitle = "Cancel Queued Download"
+            dlSymbol = "xmark.circle"
+        case .downloading(let progress, _):
+            dlTitle = "Cancel Download (\(Int(round(progress * 100)))%)"
+            dlSymbol = "xmark.circle"
+        case .unavailable:
+            dlTitle = "Download Unavailable"
+            dlSymbol = "arrow.down.circle"
+            dlEnabled = false
+        case .idleDownload:
+            dlTitle = "Download Song"
+            dlSymbol = "arrow.down.circle"
+        }
+        let dlItem = NSMenuItem(title: dlTitle, action: #selector(artworkMenuDownloadTapped), keyEquivalent: "")
+        dlItem.target = self
+        dlItem.isEnabled = dlEnabled
+        if let img = NSImage(systemSymbolName: dlSymbol, accessibilityDescription: dlTitle) {
+            dlItem.image = img
+        }
+        menu.addItem(dlItem)
+
+        menu.addItem(NSMenuItem.separator())
+        let expandItem = NSMenuItem(title: "Expand Artwork", action: #selector(artworkMenuExpandTapped), keyEquivalent: "")
+        expandItem.target = self
+        if let img = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Expand Artwork") {
+            expandItem.image = img
+        }
+        menu.addItem(expandItem)
+
+        NSMenu.popUpContextMenu(menu, with: event, for: artworkImageView)
+    }
+
+    @objc private func artworkMenuTrimTapped() {
+        expandTrimmerMode()
+    }
+
+    @objc private func artworkMenuDownloadTapped() {
+        downloadCurrentTrackTapped()
+    }
+
+    @objc private func artworkMenuExpandTapped() {
+        handleArtworkTapped()
     }
 
     public func collapseSettings() {
@@ -1261,13 +1441,28 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
 
         let current = NowPlayingManager.shared.currentState
         if !heroLyricsView.hasLyrics && !current.title.isEmpty {
-            if let cached = LyricsManager.shared.getCachedLRCLines(trackID: current.trackID, title: current.title, artist: current.artist, duration: current.duration), !cached.isEmpty {
-                heroLyricsView.setLyrics(cached)
+            let lyricTitle = (StreamBridgeResolver.shared.isHookEnabled ? (BridgePlayerEngine.shared.activeQuery?.title.isEmpty == false ? BridgePlayerEngine.shared.activeQuery?.title : BridgePlayerEngine.shared.activeStream?.matchedTitle) : nil) ?? current.title
+            let lyricArtist = (StreamBridgeResolver.shared.isHookEnabled ? (BridgePlayerEngine.shared.activeQuery?.artist.isEmpty == false ? BridgePlayerEngine.shared.activeQuery?.artist : BridgePlayerEngine.shared.activeStream?.matchedArtist) : nil) ?? current.artist
+            if let shared = LyricsManager.shared.currentLRCLinesFor(videoId: current.videoId.isEmpty ? nil : current.videoId, trackID: current.trackID, title: lyricTitle, artist: lyricArtist, duration: current.duration), !shared.isEmpty {
+                heroLyricsView.setLyrics(shared)
+            } else {
+                LyricsManager.shared.fetchLyrics(
+                    artist: lyricArtist,
+                    title: lyricTitle,
+                    duration: current.duration,
+                    trackID: current.trackID,
+                    videoId: current.videoId.isEmpty ? nil : current.videoId
+                ) { [weak self] _, lines in
+                    DispatchQueue.main.async {
+                        guard let self, !lines.isEmpty else { return }
+                        self.heroLyricsView.setLyrics(lines)
+                        self.updateVisualStageContent(state: NowPlayingManager.shared.currentState)
+                    }
+                }
             }
         }
 
         updateVisualStageContent(state: current)
-        delegate?.dynamicIslandDidToggleVisualStage(isActive: true, hostView: heroWebHostView)
         delegate?.dynamicIslandDidToggleExpanded(expanded: true)
 
         NSAnimationContext.runAnimationGroup { context in

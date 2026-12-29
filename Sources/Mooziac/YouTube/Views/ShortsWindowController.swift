@@ -21,6 +21,7 @@ public final class ShortsWindowController: NSWindowController, NSWindowDelegate,
     private var scrollMonitor: Any?
     private var horizontalSwipeAccumulator: CGFloat = 0
     private var swipeCooldownUntil: Date = .distantPast
+    private var isClosingShorts = false
 
     private init() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -283,6 +284,7 @@ public final class ShortsWindowController: NSWindowController, NSWindowDelegate,
     )
 
     public func show() {
+        isClosingShorts = false
         horizontalSwipeAccumulator = 0
         let wv = ensureWebView()
         spinner.startAnimation(nil)
@@ -423,6 +425,8 @@ public final class ShortsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     private func closeShortsAndShowMain() {
+        guard !isClosingShorts else { return }
+        isClosingShorts = true
         removeScrollMonitor()
         if let wv = webView {
             wv.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.muted=true;}catch(e){}});", completionHandler: nil)
@@ -430,6 +434,10 @@ public final class ShortsWindowController: NSWindowController, NSWindowDelegate,
             wv.load(URLRequest(url: URL(string: "about:blank")!))
         }
         window?.orderOut(nil)
+        if MainVideoWindowController.shared.isEmbedded {
+            LiquidGlassDockWindowController.shared.focusHubWindow()
+            return
+        }
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         NSApp.activate(ignoringOtherApps: true)
         MainVideoWindowController.shared.showWindow(nil)

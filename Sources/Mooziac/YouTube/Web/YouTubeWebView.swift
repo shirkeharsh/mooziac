@@ -1,7 +1,68 @@
 import AppKit
 import WebKit
 
+public struct YouTubeHostTheme {
+    public let isLight: Bool
+    public let accent: NSColor
+    public let onAccent: NSColor
+    public let glassFill: NSColor
+    public let glassStrongFill: NSColor
+    public let glassBorder: NSColor
+    public let menuBackground: NSColor
+    public let textPrimary: NSColor
+    public let textSecondary: NSColor
+
+    public init(
+        isLight: Bool,
+        accent: NSColor,
+        onAccent: NSColor,
+        glassFill: NSColor,
+        glassStrongFill: NSColor,
+        glassBorder: NSColor,
+        menuBackground: NSColor,
+        textPrimary: NSColor,
+        textSecondary: NSColor
+    ) {
+        self.isLight = isLight
+        self.accent = accent
+        self.onAccent = onAccent
+        self.glassFill = glassFill
+        self.glassStrongFill = glassStrongFill
+        self.glassBorder = glassBorder
+        self.menuBackground = menuBackground
+        self.textPrimary = textPrimary
+        self.textSecondary = textSecondary
+    }
+
+    static func rgba(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? NSColor.white.usingColorSpace(.sRGB)!
+        let r = Int(round(min(1, max(0, s.redComponent)) * 255))
+        let g = Int(round(min(1, max(0, s.greenComponent)) * 255))
+        let b = Int(round(min(1, max(0, s.blueComponent)) * 255))
+        let a = String(format: "%.3f", min(1, max(0, s.alphaComponent)))
+        return "rgba(\(r),\(g),\(b),\(a))"
+    }
+
+    static func hex(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor.usingColorSpace(.sRGB)!
+        let r = Int(round(min(1, max(0, s.redComponent)) * 255))
+        let g = Int(round(min(1, max(0, s.greenComponent)) * 255))
+        let b = Int(round(min(1, max(0, s.blueComponent)) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    var jsLiteral: String {
+        let chipActiveBg = isLight ? "#141416" : "#FFFFFF"
+        let chipActiveFg = isLight ? "#FFFFFF" : "#141416"
+        return """
+        {isLight:\(isLight ? "true" : "false"),accent:'\(Self.hex(accent))',onAccent:'\(Self.hex(onAccent))',glassBg:'\(Self.rgba(glassFill))',glassBgStrong:'\(Self.rgba(glassStrongFill))',glassBorder:'\(Self.rgba(glassBorder))',menuBg:'\(Self.rgba(menuBackground))',textPrimary:'\(Self.rgba(textPrimary))',textSecondary:'\(Self.rgba(textSecondary))',chipActiveBg:'\(chipActiveBg)',chipActiveFg:'\(chipActiveFg)'}
+        """
+    }
+}
+
 public class YouTubeWebView: WKWebView {
+    public private(set) var lastHostTheme: YouTubeHostTheme?
+    public override var mouseDownCanMoveWindow: Bool { false }
     public static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
     /// Uses the single shared default data store so YouTube Mode and
@@ -141,10 +202,9 @@ public class YouTubeWebView: WKWebView {
         self.customUserAgent = YouTubeWebView.desktopUserAgent
         self.wantsLayer = true
         self.setValue(false, forKey: "drawsBackground")
-        let bgColor = NSColor(red: 0.17, green: 0.08, blue: 0.115, alpha: 1.0)
-        self.layer?.backgroundColor = bgColor.cgColor
+        self.layer?.backgroundColor = NSColor.clear.cgColor
         if #available(macOS 12.0, *) {
-            self.underPageBackgroundColor = bgColor
+            self.underPageBackgroundColor = .clear
         }
 
         if #available(macOS 15.4, *) {
@@ -157,11 +217,46 @@ public class YouTubeWebView: WKWebView {
     }
 
     public func applyThemeUnderPage(_ theme: PlayerTheme = .liquidFluid, ambientColor: NSColor? = nil) {
-        let bgColor = NSColor(red: 0.17, green: 0.08, blue: 0.115, alpha: 1.0)
-        self.layer?.backgroundColor = bgColor.cgColor
+        self.layer?.backgroundColor = NSColor.clear.cgColor
         if #available(macOS 12.0, *) {
-            self.underPageBackgroundColor = bgColor
+            self.underPageBackgroundColor = .clear
         }
+    }
+
+    /// Syncs the YouTube web page to Mooziac's exact active GlassPalette theme (any light/dark/adaptive/OLED theme).
+    public func applyHostTheme(_ theme: YouTubeHostTheme) {
+        self.lastHostTheme = theme
+        self.layer?.backgroundColor = NSColor.clear.cgColor
+        if #available(macOS 12.0, *) {
+            self.underPageBackgroundColor = .clear
+        }
+        let js = "window.__mooziacApplyHostTheme && window.__mooziacApplyHostTheme(\(theme.jsLiteral));"
+        evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    public func reapplyHostTheme() {
+        self.layer?.backgroundColor = NSColor.clear.cgColor
+        if #available(macOS 12.0, *) {
+            self.underPageBackgroundColor = .clear
+        }
+        guard let theme = lastHostTheme else { return }
+        let js = "window.__mooziacApplyHostTheme && window.__mooziacApplyHostTheme(\(theme.jsLiteral));"
+        evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    public func applyHostTheme(isLight: Bool, accent: NSColor) {
+        let theme = YouTubeHostTheme(
+            isLight: isLight,
+            accent: accent,
+            onAccent: isLight ? .white : .black,
+            glassFill: isLight ? NSColor.black.withAlphaComponent(0.055) : NSColor.white.withAlphaComponent(0.075),
+            glassStrongFill: isLight ? NSColor.black.withAlphaComponent(0.11) : NSColor.white.withAlphaComponent(0.14),
+            glassBorder: isLight ? NSColor.black.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.14),
+            menuBackground: isLight ? NSColor(white: 0.96, alpha: 0.94) : NSColor(white: 0.12, alpha: 0.94),
+            textPrimary: isLight ? NSColor(white: 0.08, alpha: 1.0) : .white,
+            textSecondary: isLight ? NSColor(white: 0.08, alpha: 0.68) : NSColor(white: 1.0, alpha: 0.72)
+        )
+        applyHostTheme(theme)
     }
 
     public func loadYouTubeHome() {

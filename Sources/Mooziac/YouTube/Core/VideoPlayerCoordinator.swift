@@ -105,7 +105,8 @@ public final class VideoPlayerCoordinator: NSObject, YouTubePlayerBridgeDelegate
                 MainVideoWindowController.shared.updatePlaybackSpeed(state.playbackRate)
             }
 
-            if state.isPlaying && !state.videoId.isEmpty && !state.title.isEmpty {
+            // Ads report their own time, which must not overwrite the saved position.
+            if state.isPlaying && !state.isAdShowing && !state.videoId.isEmpty && !state.title.isEmpty {
                 YouTubeDatabaseManager.shared.recordHistory(
                     videoId: state.videoId,
                     title: state.title,

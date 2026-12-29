@@ -111,6 +111,20 @@ public class CenteredMenuBarLyricsWindowController: NSWindowController {
             }
         }
         
+        // Subscribe to unified LyricsManager broadcasts so Menu Bar, Hero Mode & Fullscreen stay 100% in sync
+        LyricsManager.shared.addLyricsObserver { [weak self] videoId, _, _, lines in
+            DispatchQueue.main.async {
+                guard let self, self.isEnabled else { return }
+                let curVid = !self.lastState.videoId.isEmpty ? self.lastState.videoId : self.lastState.trackID
+                if !videoId.isEmpty && !curVid.isEmpty && videoId != curVid { return }
+                guard !lines.isEmpty else { return }
+                if self.currentLRCLines.count != lines.count || self.currentLRCLines.first?.text != lines.first?.text {
+                    self.currentLRCLines = lines
+                    self.updateLyricsFrame()
+                }
+            }
+        }
+        
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleDisplayChange),
@@ -166,16 +180,31 @@ public class CenteredMenuBarLyricsWindowController: NSWindowController {
 
         guard isEnabled else { return }
 
-        let cleanTitle = LyricsManager.cleanSongInfo(state.title).lowercased()
-        let cleanArtist = LyricsManager.cleanSongInfo(state.artist).lowercased()
-        let trackKey = state.trackID.isEmpty ? "\(cleanTitle)|\(cleanArtist)" : "VID:\(state.trackID)|\(cleanTitle)"
+        let lyricTitle: String = {
+            if StreamBridgeResolver.shared.isHookEnabled {
+                if let qt = BridgePlayerEngine.shared.activeQuery?.title, !qt.isEmpty { return qt }
+                if let mt = BridgePlayerEngine.shared.activeStream?.matchedTitle, !mt.isEmpty { return mt }
+            }
+            return state.title
+        }()
+        let lyricArtist: String = {
+            if StreamBridgeResolver.shared.isHookEnabled {
+                if let qa = BridgePlayerEngine.shared.activeQuery?.artist, !qa.isEmpty { return qa }
+                if let ma = BridgePlayerEngine.shared.activeStream?.matchedArtist, !ma.isEmpty { return ma }
+            }
+            return state.artist
+        }()
+        let effVid = state.videoId.isEmpty ? state.trackID : state.videoId
+        let cleanTitle = LyricsManager.cleanSongInfo(lyricTitle).lowercased()
+        let cleanArtist = LyricsManager.cleanSongInfo(lyricArtist).lowercased()
+        let trackKey = !effVid.isEmpty ? "VID:\(effVid)" : "TRACK:\(cleanTitle)|\(cleanArtist)"
 
         if trackKey != currentTrackKey && !state.title.isEmpty && state.title != "Not Playing" {
             currentTrackKey = trackKey
             let requestKey = trackKey
 
-            // Zero-latency instant cache check for songs with immediate lyrics at 0:00:
-            if let instant = LyricsManager.shared.getCachedLRCLines(trackID: state.trackID, title: state.title, artist: state.artist, duration: state.duration), !instant.isEmpty {
+            // Zero-latency instant check from active LyricsManager session or cache:
+            if let instant = LyricsManager.shared.currentLRCLinesFor(videoId: state.videoId.isEmpty ? nil : state.videoId, trackID: state.trackID, title: lyricTitle, artist: lyricArtist, duration: state.duration), !instant.isEmpty {
                 currentLRCLines = instant
             } else {
                 currentLRCLines = []
@@ -184,8 +213,8 @@ public class CenteredMenuBarLyricsWindowController: NSWindowController {
             updateLyricsFrame()
 
             LyricsManager.shared.fetchLyrics(
-                artist: state.artist,
-                title: state.title,
+                artist: lyricArtist,
+                title: lyricTitle,
                 duration: state.duration,
                 trackID: state.trackID,
                 videoId: state.videoId.isEmpty ? nil : state.videoId

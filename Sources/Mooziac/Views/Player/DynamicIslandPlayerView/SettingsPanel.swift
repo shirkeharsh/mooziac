@@ -110,6 +110,9 @@ extension DynamicIslandPlayerView {
         settingsContainerView.translatesAutoresizingMaskIntoConstraints = false
         settingsContainerView.wantsLayer = true
         settingsContainerView.layer?.backgroundColor = NSColor.clear.cgColor
+        settingsContainerView.layer?.cornerRadius = 20
+        settingsContainerView.layer?.cornerCurve = .continuous
+        settingsContainerView.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         settingsContainerView.layer?.masksToBounds = true
         settingsContainerView.isHidden = true
 

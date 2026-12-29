@@ -151,19 +151,28 @@ public final class PlaylistManager: NSObject {
     public func fetchSmartPlaylists() -> [PlaylistRecord] {
         let now = Date().timeIntervalSince1970
         let allLocal = LocalLibraryManager.shared.allTracks
-        let recentCutoff = now - (30 * 86400)
-        let recentCount = min(50, allLocal.filter { $0.dateAdded.timeIntervalSince1970 >= recentCutoff }.count)
-        let recentlyAddedCount = recentCount > 0 ? recentCount : min(50, allLocal.count)
+        let likedCount = fetchMergedLikedPlaylistItems(smartID: "smart_liked_songs").count
+        let recentlyAddedCount = fetchMergedRecentlyAddedItems(smartID: "smart_recently_added").count
         let historyCount = min(50, HistoryManager.shared.fetchHistory(limit: 50, offset: 0).count)
 
         return [
+            PlaylistRecord(
+                id: "smart_liked_songs",
+                name: "Liked Songs",
+                createdAt: now,
+                updatedAt: now,
+                itemCount: likedCount,
+                descriptionText: "Songs you've liked",
+                isSmart: true,
+                smartRule: "liked_songs"
+            ),
             PlaylistRecord(
                 id: "smart_recently_added",
                 name: "Recently Added",
                 createdAt: now,
                 updatedAt: now,
                 itemCount: recentlyAddedCount,
-                descriptionText: "Latest tracks in your local library",
+                descriptionText: "Latest songs added to your library",
                 isSmart: true,
                 smartRule: "recently_added"
             ),
@@ -333,27 +342,147 @@ public final class PlaylistManager: NSObject {
         return sortItems(items, by: sortMode)
     }
 
+    private func fetchMergedLikedPlaylistItems(smartID: String) -> [PlaylistItemRecord] {
+        var result: [PlaylistItemRecord] = []
+        var seen = Set<String>()
+
+        let likedRecords = LikedSongsManager.shared.fetchLikedSongs()
+        for rec in likedRecords {
+            let key = rec.videoId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            let isLocal = rec.sourceType == "local" || FileManager.default.fileExists(atPath: key)
+            result.append(PlaylistItemRecord(
+                id: "smart-liked-\(key)",
+                playlistID: smartID,
+                sortOrder: result.count,
+                refType: isLocal ? "local" : "yt",
+                refID: key,
+                ytVideoId: isLocal ? nil : key,
+                title: rec.title.isEmpty ? "Unknown Title" : rec.title,
+                artist: rec.artist,
+                artworkUrl: rec.artworkUrl,
+                duration: PlaylistManager.formattedDuration(rec.duration),
+                isLiked: true,
+                dateAdded: rec.dateLiked
+            ))
+        }
+
+        let likedLocal = LocalLibraryManager.shared.allTracks
+            .filter(\.isLiked)
+            .sorted { $0.dateAdded > $1.dateAdded }
+        for t in likedLocal {
+            let pathKey = t.fileURL.path
+            let vidKey = t.ytVideoId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if seen.contains(pathKey) || seen.contains(t.id) || (!vidKey.isEmpty && seen.contains(vidKey)) {
+                continue
+            }
+            seen.insert(pathKey)
+            seen.insert(t.id)
+            if !vidKey.isEmpty { seen.insert(vidKey) }
+            result.append(PlaylistItemRecord(
+                id: "smart-liked-local-\(t.id)",
+                playlistID: smartID,
+                sortOrder: result.count,
+                refType: "local",
+                refID: pathKey,
+                ytVideoId: t.ytVideoId,
+                title: t.title,
+                artist: t.artist,
+                artworkUrl: t.artworkURL?.path ?? "",
+                duration: PlaylistManager.formattedDuration(t.duration),
+                isLiked: true,
+                dateAdded: t.dateAdded.timeIntervalSince1970
+            ))
+        }
+
+        return result
+    }
+
+    private func fetchMergedRecentlyAddedItems(smartID: String) -> [PlaylistItemRecord] {
+        var candidates: [PlaylistItemRecord] = []
+
+        // 1. Local library tracks
+        for t in LocalLibraryManager.shared.allTracks {
+            candidates.append(PlaylistItemRecord(
+                id: "smart-recent-local-\(t.id)",
+                playlistID: smartID,
+                sortOrder: 0,
+                refType: "local",
+                refID: t.fileURL.path,
+                ytVideoId: t.ytVideoId,
+                title: t.title,
+                artist: t.artist,
+                artworkUrl: t.artworkURL?.path ?? "",
+                duration: PlaylistManager.formattedDuration(t.duration),
+                isLiked: t.isLiked,
+                dateAdded: t.dateAdded.timeIntervalSince1970
+            ))
+        }
+
+        // 2. Liked songs (online & local)
+        candidates.append(contentsOf: fetchMergedLikedPlaylistItems(smartID: smartID))
+
+        // 3. Items added to user playlists
+        for pl in fetchPlaylists() where !pl.isSmart {
+            for item in LocalDatabaseManager.shared.fetchPlaylistItems(playlistID: pl.id) {
+                candidates.append(PlaylistItemRecord(
+                    id: "smart-recent-pl-\(item.id)",
+                    playlistID: smartID,
+                    sortOrder: 0,
+                    refType: item.refType,
+                    refID: item.refID,
+                    ytVideoId: item.ytVideoId,
+                    ytSetVideoId: item.ytSetVideoId,
+                    title: item.title,
+                    artist: item.artist,
+                    artworkUrl: item.artworkUrl,
+                    duration: item.duration,
+                    isLiked: item.isLiked,
+                    dateAdded: item.dateAdded
+                ))
+            }
+        }
+
+        let sorted = candidates.sorted { $0.dateAdded > $1.dateAdded }
+        var seen = Set<String>()
+        var deduped: [PlaylistItemRecord] = []
+        for item in sorted {
+            let key: String
+            if let vid = item.ytVideoId, !vid.isEmpty {
+                key = "yt:\(vid)"
+            } else if !item.refID.isEmpty {
+                key = "\(item.refType):\(item.refID)"
+            } else {
+                key = "\(item.title.lowercased())|\(item.artist.lowercased())"
+            }
+            guard seen.insert(key).inserted else { continue }
+            deduped.append(PlaylistItemRecord(
+                id: item.id,
+                playlistID: smartID,
+                sortOrder: deduped.count,
+                refType: item.refType,
+                refID: item.refID,
+                ytVideoId: item.ytVideoId,
+                ytSetVideoId: item.ytSetVideoId,
+                title: item.title,
+                artist: item.artist,
+                artworkUrl: item.artworkUrl,
+                duration: item.duration,
+                isLiked: item.isLiked,
+                dateAdded: item.dateAdded
+            ))
+            if deduped.count >= 50 { break }
+        }
+        return deduped
+    }
+
     private func fetchSmartPlaylistItems(smartID: String) -> [PlaylistItemRecord] {
         let tracks = LocalLibraryManager.shared.allTracks
         switch smartID {
+        case "smart_liked_songs":
+            return fetchMergedLikedPlaylistItems(smartID: smartID)
         case "smart_recently_added":
-            let sorted = tracks.sorted { $0.dateAdded > $1.dateAdded }.prefix(50)
-            return sorted.enumerated().map { idx, t in
-                PlaylistItemRecord(
-                    id: "smart-recent-\(t.id)",
-                    playlistID: smartID,
-                    sortOrder: idx,
-                    refType: "local",
-                    refID: t.fileURL.path,
-                    ytVideoId: t.ytVideoId,
-                    title: t.title,
-                    artist: t.artist,
-                    artworkUrl: t.artworkURL?.path ?? "",
-                    duration: PlaylistManager.formattedDuration(t.duration),
-                    isLiked: t.isLiked,
-                    dateAdded: t.dateAdded.timeIntervalSince1970
-                )
-            }
+            return fetchMergedRecentlyAddedItems(smartID: smartID)
         case "smart_recently_played":
             let history = HistoryManager.shared.fetchHistory(limit: 50, offset: 0)
             return history.enumerated().map { idx, h in
@@ -520,6 +649,9 @@ public final class PlaylistManager: NSObject {
         LocalDatabaseManager.shared.appendPlaylistItem(item)
         markSyncedDirtyIfNeeded(playlistID: playlistID)
         invalidateSummary(for: playlistID)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("Mooziac_PlaylistsUpdated"), object: nil)
+        }
     }
 
     public func removeItem(itemID: String, from playlistID: String) {
@@ -1058,8 +1190,16 @@ public final class PlaylistManager: NSObject {
         switch resolve(item) {
         case .local(let track):
             NativeAudioPlayer.shared.playNext(track: track)
-        case .online:
-            break
+        case .online(let vid):
+            let resolvedVid = vid.isEmpty ? (item.ytVideoId ?? (item.refType == "yt" ? item.refID : "")) : vid
+            if StreamBridgeResolver.shared.isHookEnabled {
+                BridgePlayerEngine.shared.insertPlayNext(StreamQuery(
+                    videoId: resolvedVid,
+                    title: item.title,
+                    artist: item.artist,
+                    durationSec: Self.parseDurationText(item.duration)
+                ))
+            }
         case .unavailable:
             break
         }
@@ -1079,15 +1219,30 @@ public final class PlaylistManager: NSObject {
         switch resolve(item) {
         case .local(let track):
             NativeAudioPlayer.shared.appendToQueue(track: track)
-        case .online:
-            if let vid = item.ytVideoId ?? (item.refType == "yt" ? item.refID : nil), !vid.isEmpty {
-                // Online queue append simulation
-                let js = "try { document.querySelector('ytmusic-player-bar').dispatchEvent(new CustomEvent('addToQueue', { detail: { videoId: \(vid.jsStringLiteral) } })); } catch(e){}"
+        case .online(let vid):
+            let resolvedVid = vid.isEmpty ? (item.ytVideoId ?? (item.refType == "yt" ? item.refID : "")) : vid
+            if StreamBridgeResolver.shared.isHookEnabled {
+                BridgePlayerEngine.shared.appendToQueue(StreamQuery(
+                    videoId: resolvedVid,
+                    title: item.title,
+                    artist: item.artist,
+                    durationSec: Self.parseDurationText(item.duration)
+                ))
+            } else if !resolvedVid.isEmpty {
+                // Legacy WebView queue append fallback
+                let js = "try { document.querySelector('ytmusic-player-bar').dispatchEvent(new CustomEvent('addToQueue', { detail: { videoId: \(resolvedVid.jsStringLiteral) } })); } catch(e){}"
                 NowPlayingManager.shared.evaluateJS(js)
             }
         case .unavailable:
             break
         }
+    }
+
+    private static func parseDurationText(_ text: String) -> Double {
+        let parts = text.split(separator: ":").compactMap { Double($0) }
+        if parts.count == 2 { return parts[0] * 60 + parts[1] }
+        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+        return Double(text) ?? 0
     }
 
     private func enqueueItemInListenTogether(_ item: PlaylistItemRecord, playNext: Bool) {
@@ -1645,8 +1800,9 @@ public final class PlaylistManager: NSObject {
     }
 
     private var pendingOnlinePlayWorkItem: DispatchWorkItem?
+    private var activeOnlinePlayTask: Task<Void, Never>?
 
-    public func playOnlineVideo(videoId: String) {
+    public func playOnlineVideoRawWebView(videoId: String) {
         guard !videoId.isEmpty else { return }
         NowPlayingManager.shared.switchToOnlineMode()
         pendingOnlinePlayWorkItem?.cancel()
@@ -1656,6 +1812,61 @@ public final class PlaylistManager: NSObject {
         }
         pendingOnlinePlayWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: work)
+    }
+
+    public func playOnlineVideo(videoId: String, overrideTitle: String = "", overrideArtist: String = "", overrideDuration: Double = 0) {
+        guard !videoId.isEmpty else { return }
+        guard StreamBridgeResolver.shared.isHookEnabled else {
+            playOnlineVideoRawWebView(videoId: videoId)
+            return
+        }
+
+        let title = !overrideTitle.isEmpty ? overrideTitle : (NowPlayingManager.shared.currentState.videoId == videoId ? NowPlayingManager.shared.currentState.title : "")
+        let rawArtist = !overrideArtist.isEmpty ? overrideArtist : (NowPlayingManager.shared.currentState.videoId == videoId ? NowPlayingManager.shared.currentState.artist : "")
+        let artist = AddonStreamProvider.cleanArtist(rawArtist)
+        let dur = overrideDuration > 0 ? overrideDuration : (NowPlayingManager.shared.currentState.videoId == videoId ? NowPlayingManager.shared.currentState.duration : 0)
+        let query = StreamQuery(videoId: videoId, title: title, artist: artist, durationSec: dur, allowWebViewFallback: true)
+
+        BridgePlayerEngine.shared.lastWebViewFallbackVideoId = ""
+        BridgePlayerEngine.shared.playGeneration &+= 1
+        let myGen = BridgePlayerEngine.shared.playGeneration
+        BridgeIssueLogger.shared.info("MINIPLAYER", "PLAY_REQUEST vid='\(videoId)' title='\(title)' artist='\(artist)'")
+        BridgePlayerEngine.shared.onLogEvent?("[MINIPLAYER] Requested vid='\(videoId)' \(title)")
+
+        activeOnlinePlayTask?.cancel()
+        activeOnlinePlayTask = Task {
+            let (result, cmp) = await StreamBridgeResolver.shared.resolveFastWithUpgrade(
+                query: query,
+                addonWaitBudgetMs: 700
+            ) { upgraded, fallbacks, upgradedQuery in
+                DispatchQueue.main.async {
+                    BridgePlayerEngine.shared.seamlessUpgrade(
+                        to: upgraded,
+                        query: upgradedQuery,
+                        generation: myGen,
+                        fallbackStreams: fallbacks
+                    )
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard myGen == BridgePlayerEngine.shared.playGeneration else {
+                    BridgeIssueLogger.shared.info("MINIPLAYER", "SKIPPED_STALE vid='\(videoId)' (newer song already requested)")
+                    return
+                }
+                if let cmp {
+                    BridgePlayerEngine.shared.onComparisonResult?(cmp, result.stream?.provider)
+                }
+                if let stream = result.stream {
+                    BridgePlayerEngine.shared.play(stream: stream, query: result.query, fallbackStreams: result.fallbackStreams)
+                } else if let wvId = result.webViewFallbackVideoId {
+                    BridgePlayerEngine.shared.lastWebViewFallbackVideoId = wvId
+                    BridgeIssueLogger.shared.warn("MINIPLAYER", "WEBVIEW_FALLBACK vid='\(wvId)'")
+                    self.playOnlineVideoRawWebView(videoId: wvId)
+                }
+            }
+        }
     }
 
     // MARK: - Infinite Flow (Never-Ending Autoplay)
@@ -1763,6 +1974,116 @@ public final class PlaylistManager: NSObject {
     }
 
     public func importPlaylist(from urlOrID: String, completion: @escaping (Result<(playlistID: String, title: String, trackCount: Int), Error>) -> Void) {
+        // Case -1: Public Spotify Playlist URL (matches tracks onto YouTube Music using RoidMooziac's scorer)
+        if SpotifyPlaylistImporter.isSpotifyURL(urlOrID) {
+            SpotifyPlaylistImporter.fetchPlaylist(from: urlOrID) { [weak self] fetchResult in
+                guard let self = self else { return }
+                switch fetchResult {
+                case .failure(let error):
+                    DispatchQueue.main.async { completion(.failure(error)) }
+                case .success(let meta):
+                    let group = DispatchGroup()
+                    var matched: [Int: YTMClient.Track] = [:]
+                    let lock = NSLock()
+                    let gate = DispatchSemaphore(value: 4)
+                    let workerQueue = DispatchQueue(label: "mooziac.spotify.match", attributes: .concurrent)
+
+                    for (index, item) in meta.tracks.enumerated() {
+                        group.enter()
+                        workerQueue.async {
+                            gate.wait()
+                            let primaryArtist = item.artists.first ?? ""
+                            let query = "\(item.title) \(primaryArtist)".trimmingCharacters(in: .whitespacesAndNewlines)
+                            YTMClient.shared.searchTracks(query: query, filter: .songs, limit: 6) { searchResult in
+                                if case .success(let candidates) = searchResult {
+                                    var bestTrack: YTMClient.Track?
+                                    var bestScore: Double = -1
+                                    for cand in candidates {
+                                        let candSec = self.parseDurationSeconds(cand.duration)
+                                        if let s = SpotifyPlaylistImporter.matchScore(
+                                            wantedTitle: item.title,
+                                            wantedArtists: item.artists,
+                                            wantedDurationSec: item.durationSec,
+                                            candidateTitle: cand.title,
+                                            candidateArtists: cand.artist,
+                                            candidateDurationSec: candSec
+                                        ), s > bestScore {
+                                            bestScore = s
+                                            bestTrack = cand
+                                        }
+                                    }
+                                    let chosen = bestTrack ?? candidates.first
+                                    if let chosen {
+                                        lock.lock()
+                                        matched[index] = chosen
+                                        lock.unlock()
+                                    }
+                                }
+                                gate.signal()
+                                group.leave()
+                            }
+                        }
+                    }
+
+                    group.notify(queue: .main) {
+                        var seen = Set<String>()
+                        var orderedTracks: [YTMClient.Track] = []
+                        for idx in 0..<meta.tracks.count {
+                            if let track = matched[idx], !track.videoId.isEmpty, seen.insert(track.videoId).inserted {
+                                orderedTracks.append(track)
+                            }
+                        }
+                        guard !orderedTracks.isEmpty else {
+                            completion(.failure(NSError(
+                                domain: "PlaylistManager",
+                                code: 404,
+                                userInfo: [NSLocalizedDescriptionKey: "No matching YouTube Music tracks found for this Spotify playlist"]
+                            )))
+                            return
+                        }
+                        let playlistTitle = meta.name.isEmpty ? "Spotify Playlist" : meta.name
+                        guard let newID = LocalDatabaseManager.shared.createPlaylist(name: playlistTitle) else {
+                            completion(.failure(NSError(
+                                domain: "PlaylistManager",
+                                code: 500,
+                                userInfo: [NSLocalizedDescriptionKey: "Failed to create playlist in database"]
+                            )))
+                            return
+                        }
+                        if !meta.coverUrl.isEmpty {
+                            LocalDatabaseManager.shared.updatePlaylistMetadata(
+                                id: newID,
+                                name: playlistTitle,
+                                descriptionText: meta.truncated ? "Imported from Spotify (first \(meta.tracks.count) tracks)" : "Imported from Spotify",
+                                artworkPath: meta.coverUrl,
+                                privacyStatus: "private"
+                            )
+                        }
+                        let now = Date().timeIntervalSince1970
+                        for (sortOrder, track) in orderedTracks.enumerated() {
+                            LocalDatabaseManager.shared.appendPlaylistItem(PlaylistItemRecord(
+                                playlistID: newID,
+                                sortOrder: sortOrder,
+                                refType: "yt",
+                                refID: track.videoId,
+                                ytVideoId: track.videoId,
+                                title: track.title,
+                                artist: track.artist,
+                                artworkUrl: track.artworkUrl,
+                                duration: track.duration,
+                                isLiked: false,
+                                dateAdded: now
+                            ))
+                        }
+                        self.invalidateSummary(for: newID)
+                        self.notifyPlaylistsChanged()
+                        completion(.success((playlistID: newID, title: playlistTitle, trackCount: orderedTracks.count)))
+                    }
+                }
+            }
+            return
+        }
+
         // Case 0: SoundCloud Playlist / Track URL (matches metadata onto YouTube Music)
         if SoundCloudPlaylistImporter.isSoundCloudURL(urlOrID) {
             SoundCloudPlaylistImporter.fetchPlaylist(from: urlOrID) { [weak self] fetchResult in

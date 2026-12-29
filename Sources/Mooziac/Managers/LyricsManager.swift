@@ -7,50 +7,168 @@ public final class LyricsManager {
     private let urlSession = URLSession.shared
     private var currentTask: URLSessionDataTask?
     private var currentRequestID = UUID()
+    private var activeFetchKey: String?
+    private var pendingCompletions: [(String?, [LRCLine]) -> Void] = []
+    private let stateLock = NSLock()
     
     public private(set) var currentTrackKey: String = ""
+    public private(set) var currentVideoId: String = ""
     public private(set) var currentLRCLines: [LRCLine] = []
+    public private(set) var currentPlainLyrics: String?
     
     private var memoryCache: [String: (plainText: String?, lines: [LRCLine])] = [:]
+    private var videoIdCache: [String: (plainText: String?, lines: [LRCLine])] = [:]
     private let cacheLock = NSLock()
     
     public var onLyricsUpdated: (([LRCLine]) -> Void)?
     
+    public typealias LyricsObserver = (_ videoId: String, _ trackKey: String, _ plainText: String?, _ lines: [LRCLine]) -> Void
+    private var observers: [(id: UUID, handler: LyricsObserver)] = []
+    private let observerLock = NSLock()
+    
     private init() {}
     
+    @discardableResult
+    public func addLyricsObserver(_ handler: @escaping LyricsObserver) -> UUID {
+        let id = UUID()
+        observerLock.lock()
+        observers.append((id: id, handler: handler))
+        observerLock.unlock()
+        return id
+    }
+    
+    public func removeLyricsObserver(_ id: UUID) {
+        observerLock.lock()
+        observers.removeAll { $0.id == id }
+        observerLock.unlock()
+    }
+    
+    private func broadcastLyrics(videoId: String, trackKey: String, plainText: String?, lines: [LRCLine]) {
+        observerLock.lock()
+        let snapshot = observers.map { $0.handler }
+        observerLock.unlock()
+        let dispatch = { [weak self] in
+            self?.onLyricsUpdated?(lines)
+            for handler in snapshot {
+                handler(videoId, trackKey, plainText, lines)
+            }
+        }
+        if Thread.isMainThread {
+            dispatch()
+        } else {
+            DispatchQueue.main.async(execute: dispatch)
+        }
+    }
+    
     public func clearSession() {
+        stateLock.lock()
+        currentTask?.cancel()
+        currentTask = nil
+        currentRequestID = UUID()
+        activeFetchKey = nil
+        pendingCompletions.removeAll()
         currentTrackKey = ""
+        currentVideoId = ""
         currentLRCLines = []
+        currentPlainLyrics = nil
+        stateLock.unlock()
     }
 
-    private func storeInMemoryCache(key: String, plainText: String?, lines: [LRCLine]) {
+    private func storeInMemoryCache(key: String, videoId: String, plainText: String?, lines: [LRCLine]) {
         guard !lines.isEmpty else { return }
         cacheLock.lock()
         memoryCache[key] = (plainText, lines)
+        if !videoId.isEmpty {
+            videoIdCache[videoId] = (plainText, lines)
+        }
         cacheLock.unlock()
     }
+    
+    /// Resolve active lyrics lines instantly for ANY UI surface (Menu Bar, Hero Mode, Fullscreen).
+    public func currentLRCLinesFor(videoId: String?, trackID: String, title: String, artist: String, duration: Double = 0.0) -> [LRCLine]? {
+        let effVid = resolveEffectiveVideoId(videoId: videoId, trackID: trackID) ?? ""
+        stateLock.lock()
+        let activeVid = currentVideoId
+        let activeLines = currentLRCLines
+        let activeKey = currentTrackKey
+        stateLock.unlock()
+        
+        if !effVid.isEmpty && effVid == activeVid && !activeLines.isEmpty {
+            return activeLines
+        }
+        
+        let cleanTitle = LyricsManager.cleanSongInfo(title)
+        let cleanArtist = LyricsManager.cleanSongInfo(artist)
+        let key = strongTrackKey(trackID: trackID, videoId: videoId, title: cleanTitle, artist: cleanArtist, duration: duration)
+        if key == activeKey && !activeLines.isEmpty {
+            return activeLines
+        }
+        
+        return getCachedLRCLines(trackID: trackID, videoId: videoId, title: cleanTitle, artist: cleanArtist, duration: duration)
+    }
 
+    /// Background-only prefetch that NEVER cancels or overwrites the currently playing track's lyrics fetch!
     public func prefetchLyrics(artist: String, title: String, duration: Double = 0.0, trackID: String = "", videoId: String? = nil) {
         let cleanTitle = LyricsManager.cleanSongInfo(title)
         let cleanArtist = LyricsManager.cleanSongInfo(artist)
         guard !cleanTitle.isEmpty else { return }
-        let trackKey = strongTrackKey(trackID: trackID, title: cleanTitle, artist: cleanArtist, duration: duration)
+        let effVid = resolveEffectiveVideoId(videoId: videoId, trackID: trackID) ?? ""
+        let trackKey = strongTrackKey(trackID: trackID, videoId: videoId, title: cleanTitle, artist: cleanArtist, duration: duration)
 
         cacheLock.lock()
-        let hasCache = memoryCache[trackKey] != nil
+        let hasCache = memoryCache[trackKey] != nil || (!effVid.isEmpty && videoIdCache[effVid] != nil)
         cacheLock.unlock()
         if hasCache { return }
 
+        guard NetworkMonitor.shared.isReachable else { return }
+        let cacheFilename = strongCacheFilename(trackID: effVid.isEmpty ? trackID : effVid, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration)
+
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            self?.fetchLyrics(artist: artist, title: title, duration: duration, trackID: trackID, videoId: videoId) { _, _ in }
+            guard let self = self else { return }
+            let finishCache: (String?, [LRCLine]) -> Void = { plain, lines in
+                guard !lines.isEmpty else { return }
+                self.storeInMemoryCache(key: trackKey, videoId: effVid, plainText: plain, lines: lines)
+                let lrc = LyricsManager.serializeLinesToLRC(lines: lines, title: cleanTitle, artist: cleanArtist)
+                self.saveToLocalLyricsCache(filename: cacheFilename, title: cleanTitle, artist: cleanArtist, lrcText: lrc)
+            }
+            if !effVid.isEmpty {
+                YTMClient.shared.fetchOfficialLyrics(videoId: effVid) { result in
+                    if case .success(let lines) = result, !lines.isEmpty {
+                        finishCache(lines.map { $0.text }.joined(separator: "\n"), lines)
+                        return
+                    }
+                    ExtraLyricsProviders.fetchSyncedLRC(videoId: effVid, title: cleanTitle, artist: cleanArtist, durationSec: duration) { synced in
+                        guard let synced else { return }
+                        let parsed = SyncedLyricsParser.parse(lrcText: synced)
+                        if !parsed.isEmpty {
+                            let plain = synced.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
+                            finishCache(plain.trimmingCharacters(in: .whitespacesAndNewlines), parsed)
+                        }
+                    }
+                }
+            } else {
+                ExtraLyricsProviders.fetchSyncedLRC(videoId: nil, title: cleanTitle, artist: cleanArtist, durationSec: duration) { synced in
+                    guard let synced else { return }
+                    let parsed = SyncedLyricsParser.parse(lrcText: synced)
+                    if !parsed.isEmpty {
+                        let plain = synced.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
+                        finishCache(plain.trimmingCharacters(in: .whitespacesAndNewlines), parsed)
+                    }
+                }
+            }
         }
     }
     
     // Clean Title/Artist while preserving Native Scripts (Devanagari, CJK, Spanish accents, etc.)
     public static func cleanSongInfo(_ text: String) -> String {
         var clean = text
-        // Strip common YouTube fluff like (Official Video), (Audio), (Remastered), [Explicit], (Lyrical Video)
-        clean = clean.replacingOccurrences(of: "(?i)[(\\[{].*?(official|video|audio|remastered|remaster|explicit|version|lyric|hd|4k|full song|video song).*?[)\\]}]", with: "", options: .regularExpression)
+        // Drop YouTube pipe suffixes ("Title - Video Song | Singer | Movie | Actors")
+        if let pipeIdx = clean.firstIndex(of: "|") {
+            clean = String(clean[..<pipeIdx])
+        }
+        // Strip common YouTube fluff after dash ("- Video Song", "- Official Video", "- Full Song", "- Topic")
+        clean = clean.replacingOccurrences(of: "(?i)\\s*[-–—]\\s*(official\\s*(music\\s*)?video|video\\s*song|full\\s*(video|song|audio)|lyrical(\\s*video)?|lyric\\s*video|audio\\s*song|topic|hd|4k).*$", with: "", options: .regularExpression)
+        clean = clean.replacingOccurrences(of: "(?i)[(\\[{].*?(official|video|audio|remastered|remaster|explicit|version|lyric|hd|4k|full song|video song|from\\s+\").*?[)\\]}]", with: "", options: .regularExpression)
         clean = clean.replacingOccurrences(of: "(?i)\\s+ft\\.?.*$", with: "", options: .regularExpression)
         clean = clean.replacingOccurrences(of: "(?i)\\s+feat\\.?.*$", with: "", options: .regularExpression)
         return clean.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,14 +312,24 @@ public final class LyricsManager {
     
     // MARK: - Cache Identity
     
-    // Collision-resistant identity: track/video ID when available, otherwise
-    // normalized title + normalized artist + duration.
-    private func strongTrackKey(trackID: String, title: String, artist: String, duration: Double) -> String {
+    private func resolveEffectiveVideoId(videoId: String?, trackID: String) -> String? {
+        if let vid = videoId, vid.count == 11 { return vid }
+        if let extracted = DownloadManager.extractVideoID(from: trackID), extracted.count == 11 { return extracted }
+        if trackID.count == 11 { return trackID }
+        return nil
+    }
+    
+    // Collision-resistant identity: prefer 11-char videoId so Menu Bar, Hero Mode, and Fullscreen
+    // ALWAYS share the exact same key regardless of title decoration differences!
+    private func strongTrackKey(trackID: String, videoId: String? = nil, title: String, artist: String, duration: Double) -> String {
+        if let vid = resolveEffectiveVideoId(videoId: videoId, trackID: trackID) {
+            return "VID:\(vid)"
+        }
         let t = LyricsManager.cleanSongInfo(title).lowercased()
         let a = LyricsManager.cleanSongInfo(artist).lowercased()
         let d = duration > 0 ? String(Int(duration)) : "0"
         if !trackID.isEmpty {
-            return "VID:\(trackID)|\(t)"
+            return "ID:\(trackID)|\(t)"
         }
         return "TRACK:\(t)|\(a)|\(d)"
     }
@@ -252,17 +380,41 @@ public final class LyricsManager {
         return true
     }
     
-    private func deliverLyrics(trackKey: String, plainText: String?, lines: [LRCLine], completion: @escaping (String?, [LRCLine]) -> Void) {
-        storeInMemoryCache(key: trackKey, plainText: plainText, lines: lines)
-        if Thread.isMainThread {
-            self.onLyricsUpdated?(lines)
-            completion(plainText, lines)
-        } else {
-            DispatchQueue.main.async {
-                self.onLyricsUpdated?(lines)
-                completion(plainText, lines)
+    private func deliverLyrics(requestID: UUID, videoId: String, trackKey: String, plainText: String?, lines: [LRCLine], completion: @escaping (String?, [LRCLine]) -> Void) {
+        if !lines.isEmpty {
+            storeInMemoryCache(key: trackKey, videoId: videoId, plainText: plainText, lines: lines)
+        }
+        stateLock.lock()
+        let isCurrent = (requestID == currentRequestID)
+        var completionsToFire: [(String?, [LRCLine]) -> Void] = []
+        if isCurrent {
+            currentTrackKey = trackKey
+            currentVideoId = videoId
+            currentLRCLines = lines
+            currentPlainLyrics = plainText
+            activeFetchKey = nil
+            completionsToFire = pendingCompletions
+            pendingCompletions.removeAll()
+        }
+        stateLock.unlock()
+        
+        guard isCurrent else { return }
+        if completionsToFire.isEmpty {
+            completionsToFire = [completion]
+        }
+        
+        let runCallbacks = {
+            for cb in completionsToFire {
+                cb(plainText, lines)
             }
         }
+        if Thread.isMainThread {
+            runCallbacks()
+        } else {
+            DispatchQueue.main.async(execute: runCallbacks)
+        }
+        // Broadcast to ALL registered UI surfaces (Menu Bar, Hero Mode, Fullscreen single-line & Full-page stage!)
+        broadcastLyrics(videoId: videoId, trackKey: trackKey, plainText: plainText, lines: lines)
     }
 
     public func getCachedLRCLines(trackKey: String) -> [LRCLine]? {
@@ -271,46 +423,79 @@ public final class LyricsManager {
         return memoryCache[trackKey]?.lines
     }
 
-    public func getCachedLRCLines(trackID: String, title: String, artist: String, duration: Double = 0.0) -> [LRCLine]? {
+    public func getCachedLRCLines(trackID: String, videoId: String? = nil, title: String, artist: String, duration: Double = 0.0) -> [LRCLine]? {
+        let effVid = resolveEffectiveVideoId(videoId: videoId, trackID: trackID) ?? ""
+        if !effVid.isEmpty {
+            cacheLock.lock()
+            let byVid = videoIdCache[effVid]?.lines
+            cacheLock.unlock()
+            if let byVid, !byVid.isEmpty { return byVid }
+        }
         let cleanTitle = LyricsManager.cleanSongInfo(title)
         let cleanArtist = LyricsManager.cleanSongInfo(artist)
-        let trackKey = strongTrackKey(trackID: trackID, title: cleanTitle, artist: cleanArtist, duration: duration)
+        let trackKey = strongTrackKey(trackID: trackID, videoId: videoId, title: cleanTitle, artist: cleanArtist, duration: duration)
         return getCachedLRCLines(trackKey: trackKey)
     }
 
     public func fetchLyrics(artist: String, title: String, duration: Double = 0.0, trackID: String = "", videoId: String? = nil, completion: @escaping (String?, [LRCLine]) -> Void) {
         let cleanTitle = LyricsManager.cleanSongInfo(title)
         let cleanArtist = LyricsManager.cleanSongInfo(artist)
-        let trackKey = strongTrackKey(trackID: trackID, title: cleanTitle, artist: cleanArtist, duration: duration)
+        let effVid = resolveEffectiveVideoId(videoId: videoId, trackID: trackID) ?? ""
+        let trackKey = strongTrackKey(trackID: trackID, videoId: videoId, title: cleanTitle, artist: cleanArtist, duration: duration)
         
+        // 1. Instant memory cache hit (by videoId OR canonical key)
         cacheLock.lock()
-        if let cached = memoryCache[trackKey], !cached.lines.isEmpty {
-            cacheLock.unlock()
+        let cachedHit = (!effVid.isEmpty ? videoIdCache[effVid] : nil) ?? memoryCache[trackKey]
+        cacheLock.unlock()
+        if let cached = cachedHit, !cached.lines.isEmpty {
+            stateLock.lock()
             self.currentTrackKey = trackKey
+            self.currentVideoId = effVid
             self.currentLRCLines = cached.lines
+            self.currentPlainLyrics = cached.plainText
+            stateLock.unlock()
             if Thread.isMainThread {
-                self.onLyricsUpdated?(cached.lines)
                 completion(cached.plainText, cached.lines)
             } else {
-                DispatchQueue.main.async {
-                    self.onLyricsUpdated?(cached.lines)
-                    completion(cached.plainText, cached.lines)
-                }
+                DispatchQueue.main.async { completion(cached.plainText, cached.lines) }
+            }
+            broadcastLyrics(videoId: effVid, trackKey: trackKey, plainText: cached.plainText, lines: cached.lines)
+            return
+        }
+
+        // 2. If already loaded for this exact track, return & broadcast immediately
+        stateLock.lock()
+        if trackKey == currentTrackKey && !currentLRCLines.isEmpty {
+            let lines = currentLRCLines
+            let plain = currentPlainLyrics
+            stateLock.unlock()
+            if Thread.isMainThread {
+                completion(plain, lines)
+            } else {
+                DispatchQueue.main.async { completion(plain, lines) }
             }
             return
         }
-        cacheLock.unlock()
-
-        if trackKey == currentTrackKey && !currentLRCLines.isEmpty {
-            completion(nil, currentLRCLines)
+        
+        // 3. IN-FLIGHT DEDUPLICATION: if Menu Bar, Hero Mode, or Fullscreen all request
+        // the SAME track concurrently, attach this caller instead of cancelling the active fetch!
+        if activeFetchKey == trackKey {
+            pendingCompletions.append(completion)
+            stateLock.unlock()
             return
         }
         
         currentTask?.cancel()
+        currentTask = nil
         let requestID = UUID()
         currentRequestID = requestID
         currentTrackKey = trackKey
+        currentVideoId = effVid
         currentLRCLines = []
+        currentPlainLyrics = nil
+        activeFetchKey = trackKey
+        pendingCompletions = [completion]
+        stateLock.unlock()
 
         // Tier 0: Check Local .lrc files (Direct sidecars, Library tracks, and Music folder)
         var localLrcCandidates: [URL] = []
@@ -401,9 +586,9 @@ public final class LyricsManager {
                 let parsedLines = SyncedLyricsParser.parse(lrcText: lrcContent)
                 if !parsedLines.isEmpty {
                     Log.playback.debug("Found local offline LRC file: \(candidate.lastPathComponent) with \(parsedLines.count) lines")
-                    self.currentLRCLines = parsedLines
+                    BridgeIssueLogger.shared.info("LYRICS", "Hit local cache '\(candidate.lastPathComponent)' (\(parsedLines.count) lines) vid='\(effVid)'")
                     let cleanText = lrcContent.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
-                    self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                    self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
                     return
                 } else if candidate.path.contains("Mooziac/Lyrics") {
                     // Evict corrupted/plain-text pseudo-LRC from local cache
@@ -415,47 +600,69 @@ public final class LyricsManager {
         
         guard NetworkMonitor.shared.isReachable else {
             Log.playback.debug("Offline: skipping network lyrics fetch")
-            completion("Offline: Internet connection required for lyrics", [])
+            deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: "Offline: Internet connection required for lyrics", lines: [], completion: completion)
             return
         }
         
         guard !cleanTitle.isEmpty else {
-            completion(nil, [])
+            deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: nil, lines: [], completion: completion)
             return
         }
 
-        // Tier 0.8: Official YouTube Music Synced Lyrics via InnerTube
-        let effectiveVideoId: String? = {
-            if let vid = videoId, vid.count == 11 { return vid }
-            if let extracted = DownloadManager.extractVideoID(from: trackID), extracted.count == 11 { return extracted }
-            return nil
-        }()
+        // Tier 0.7: Official JioSaavn studio-synced `.lrc` when playing JioSaavn 320kbps audio
+        // (Guarantees millisecond sync to the exact studio edit with zero YT MV intro/outro drift!)
+        if let activeStream = BridgePlayerEngine.shared.activeStream,
+           activeStream.provider == .jioSaavn,
+           !activeStream.matchedId.isEmpty {
+            let saavnId = activeStream.matchedId
+            Task { [weak self] in
+                if let saavnLrc = await JioSaavnProvider.shared.fetchSyncedLyrics(saavnId: saavnId),
+                   let self = self, requestID == self.currentRequestID {
+                    let parsed = SyncedLyricsParser.parse(lrcText: saavnLrc)
+                    if !parsed.isEmpty {
+                        BridgeIssueLogger.shared.info("LYRICS", "Hit JioSaavn official synced LRC (\(parsed.count) lines) id='\(saavnId)' vid='\(effVid)'")
+                        self.saveToLocalLyricsCache(filename: cacheFilename, title: cleanTitle, artist: cleanArtist, lrcText: saavnLrc)
+                        let plain = parsed.map { $0.text }.joined(separator: "\n")
+                        self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: plain, lines: parsed, completion: completion)
+                        return
+                    }
+                }
+                guard let self = self, requestID == self.currentRequestID else { return }
+                self.continueFetchAfterSaavn(requestID: requestID, effVid: effVid, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, trackID: trackID, videoId: videoId, cacheFilename: cacheFilename, completion: completion)
+            }
+            return
+        }
 
-        if let vid = effectiveVideoId {
-            YTMClient.shared.fetchOfficialLyrics(videoId: vid) { [weak self] result in
+        self.continueFetchAfterSaavn(requestID: requestID, effVid: effVid, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, trackID: trackID, videoId: videoId, cacheFilename: cacheFilename, completion: completion)
+    }
+
+    private func continueFetchAfterSaavn(requestID: UUID, effVid: String, trackKey: String, cleanTitle: String, cleanArtist: String, duration: Double, trackID: String, videoId: String?, cacheFilename: String, completion: @escaping (String?, [LRCLine]) -> Void) {
+        // Tier 0.8: Official YouTube Music Synced Lyrics via InnerTube
+        if !effVid.isEmpty {
+            YTMClient.shared.fetchOfficialLyrics(videoId: effVid) { [weak self] result in
                 guard let self = self else { return }
                 guard requestID == self.currentRequestID else { return }
 
                 switch result {
                 case .success(let lines) where !lines.isEmpty:
                     Log.playback.info("Retrieved \(lines.count) official synced lyrics from YouTube Music for track '\(cleanTitle)'")
-                    self.currentLRCLines = lines
+                    BridgeIssueLogger.shared.info("LYRICS", "Hit YTM official synced (\(lines.count) lines) for '\(cleanTitle)' vid='\(effVid)'")
                     let serializedLRC = LyricsManager.serializeLinesToLRC(lines: lines, title: cleanTitle, artist: cleanArtist)
                     self.saveToLocalLyricsCache(filename: cacheFilename, title: cleanTitle, artist: cleanArtist, lrcText: serializedLRC)
                     let plainText = lines.map { $0.text }.joined(separator: "\n")
-                    self.deliverLyrics(trackKey: trackKey, plainText: plainText, lines: lines, completion: completion)
+                    self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: plainText, lines: lines, completion: completion)
                 case .success, .failure:
                     // Fall through to Tier 1: LRCLib
-                    self.fetchFromLRCLib(requestID: requestID, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, cacheFilename: cacheFilename, completion: completion)
+                    self.fetchFromLRCLib(requestID: requestID, effVid: effVid, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, cacheFilename: cacheFilename, completion: completion)
                 }
             }
             return
         }
 
-        self.fetchFromLRCLib(requestID: requestID, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, cacheFilename: cacheFilename, completion: completion)
+        self.fetchFromLRCLib(requestID: requestID, effVid: effVid, trackKey: trackKey, cleanTitle: cleanTitle, cleanArtist: cleanArtist, duration: duration, cacheFilename: cacheFilename, completion: completion)
     }
 
-    private func fetchFromLRCLib(requestID: UUID, trackKey: String, cleanTitle: String, cleanArtist: String, duration: Double, cacheFilename: String, completion: @escaping (String?, [LRCLine]) -> Void) {
+    private func fetchFromLRCLib(requestID: UUID, effVid: String, trackKey: String, cleanTitle: String, cleanArtist: String, duration: Double, cacheFilename: String, completion: @escaping (String?, [LRCLine]) -> Void) {
         // Tier 1: Direct Exact Lookup on LRCLib
         let encodedArtist = cleanArtist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let encodedTitle = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
@@ -474,10 +681,10 @@ public final class LyricsManager {
                         if let syncedLyrics = json["syncedLyrics"] as? String, !syncedLyrics.isEmpty {
                             let parsedLines = SyncedLyricsParser.parse(lrcText: syncedLyrics)
                             if !parsedLines.isEmpty {
-                                self.currentLRCLines = parsedLines
+                                BridgeIssueLogger.shared.info("LYRICS", "Hit LRCLib exact (\(parsedLines.count) lines) for '\(cleanTitle)' vid='\(effVid)'")
                                 self.saveToLocalLyricsCache(filename: cacheFilename, title: cleanTitle, artist: cleanArtist, lrcText: syncedLyrics)
                                 let cleanText = syncedLyrics.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
-                                self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                                self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
                                 return
                             }
                         }
@@ -489,20 +696,22 @@ public final class LyricsManager {
                 }
                 
                 // Tier 2: Search LRCLib with title + artist (prefer synced)
-                self.searchLRCLibFallback(requestID: requestID, trackKey: trackKey, artist: cleanArtist, title: cleanTitle, duration: duration, cacheFilename: cacheFilename, fallbackPlain: fallbackPlain, completion: completion)
+                self.searchLRCLibFallback(requestID: requestID, effVid: effVid, trackKey: trackKey, artist: cleanArtist, title: cleanTitle, duration: duration, cacheFilename: cacheFilename, fallbackPlain: fallbackPlain, completion: completion)
             }
-            currentTask = task
+            stateLock.lock()
+            if requestID == currentRequestID { currentTask = task }
+            stateLock.unlock()
             task.resume()
         } else {
-            searchLRCLibFallback(requestID: requestID, trackKey: trackKey, artist: cleanArtist, title: cleanTitle, duration: duration, cacheFilename: cacheFilename, fallbackPlain: nil, completion: completion)
+            searchLRCLibFallback(requestID: requestID, effVid: effVid, trackKey: trackKey, artist: cleanArtist, title: cleanTitle, duration: duration, cacheFilename: cacheFilename, fallbackPlain: nil, completion: completion)
         }
     }
     
-    private func searchLRCLibFallback(requestID: UUID, trackKey: String, artist: String, title: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
+    private func searchLRCLibFallback(requestID: UUID, effVid: String, trackKey: String, artist: String, title: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
         let query = "\(title) \(artist)"
         guard let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://lrclib.net/api/search?q=\(encodedQuery)") else {
-            searchLRCLibTitleOnly(requestID: requestID, trackKey: trackKey, title: title, artist: artist, duration: duration, cacheFilename: cacheFilename, fallbackPlain: fallbackPlain, completion: completion)
+            searchLRCLibTitleOnly(requestID: requestID, effVid: effVid, trackKey: trackKey, title: title, artist: artist, duration: duration, cacheFilename: cacheFilename, fallbackPlain: fallbackPlain, completion: completion)
             return
         }
         
@@ -518,10 +727,10 @@ public final class LyricsManager {
                    let syncedLyrics = item["syncedLyrics"] as? String, !syncedLyrics.isEmpty {
                     let parsedLines = SyncedLyricsParser.parse(lrcText: syncedLyrics)
                     if !parsedLines.isEmpty {
-                        self.currentLRCLines = parsedLines
+                        BridgeIssueLogger.shared.info("LYRICS", "Hit LRCLib search (\(parsedLines.count) lines) for '\(title)' vid='\(effVid)'")
                         self.saveToLocalLyricsCache(filename: cacheFilename, title: title, artist: artist, lrcText: syncedLyrics)
                         let cleanText = syncedLyrics.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
-                        self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                        self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
                         return
                     }
                 }
@@ -535,14 +744,14 @@ public final class LyricsManager {
             }
             
             // Tier 3: Search with title ONLY
-            self.searchLRCLibTitleOnly(requestID: requestID, trackKey: trackKey, title: title, artist: artist, duration: duration, cacheFilename: cacheFilename, fallbackPlain: candidatePlain, completion: completion)
+            self.searchLRCLibTitleOnly(requestID: requestID, effVid: effVid, trackKey: trackKey, title: title, artist: artist, duration: duration, cacheFilename: cacheFilename, fallbackPlain: candidatePlain, completion: completion)
         }.resume()
     }
     
-    private func searchLRCLibTitleOnly(requestID: UUID, trackKey: String, title: String, artist: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
+    private func searchLRCLibTitleOnly(requestID: UUID, effVid: String, trackKey: String, title: String, artist: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
         guard let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://lrclib.net/api/search?q=\(encodedTitle)") else {
-            finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, duration: duration, fallbackPlain: fallbackPlain, completion: completion)
+            finalizePlainOrOVHFallback(requestID: requestID, effVid: effVid, trackKey: trackKey, artist: artist, title: title, duration: duration, cacheFilename: cacheFilename, fallbackPlain: fallbackPlain, completion: completion)
             return
         }
         
@@ -557,10 +766,10 @@ public final class LyricsManager {
                    let syncedLyrics = item["syncedLyrics"] as? String, !syncedLyrics.isEmpty {
                     let parsedLines = SyncedLyricsParser.parse(lrcText: syncedLyrics)
                     if !parsedLines.isEmpty {
-                        self.currentLRCLines = parsedLines
+                        BridgeIssueLogger.shared.info("LYRICS", "Hit LRCLib title-only (\(parsedLines.count) lines) for '\(title)' vid='\(effVid)'")
                         self.saveToLocalLyricsCache(filename: cacheFilename, title: title, artist: artist, lrcText: syncedLyrics)
                         let cleanText = syncedLyrics.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
-                        self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                        self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
                         return
                     }
                 } else if candidatePlain == nil,
@@ -570,40 +779,40 @@ public final class LyricsManager {
                 }
             }
             
-            // Tier 4: Use candidate plain lyrics or fallback to Lyrics.ovh
-            self.finalizePlainOrOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, duration: duration, fallbackPlain: candidatePlain, completion: completion)
+            // Tier 4: BetterLyrics -> YouLyPlus (6 mirrors) -> SimpMusic -> NetEase -> KuGou -> Plain -> Lyrics.ovh
+            self.finalizePlainOrOVHFallback(requestID: requestID, effVid: effVid, trackKey: trackKey, artist: artist, title: title, duration: duration, cacheFilename: cacheFilename, fallbackPlain: candidatePlain, completion: completion)
         }.resume()
     }
 
-    private func finalizePlainOrOVHFallback(requestID: UUID, trackKey: String, artist: String, title: String, duration: Double, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
-        let activeVideoId = NowPlayingManager.shared.currentVideoId.isEmpty ? nil : NowPlayingManager.shared.currentVideoId
-        ExtraLyricsProviders.fetchSyncedLRC(videoId: activeVideoId, title: title, artist: artist, durationSec: duration) { [weak self] syncedLrc in
+    private func finalizePlainOrOVHFallback(requestID: UUID, effVid: String, trackKey: String, artist: String, title: String, duration: Double, cacheFilename: String, fallbackPlain: String?, completion: @escaping (String?, [LRCLine]) -> Void) {
+        ExtraLyricsProviders.fetchSyncedLRC(videoId: effVid.isEmpty ? nil : effVid, title: title, artist: artist, durationSec: duration) { [weak self] syncedLrc in
             guard let self = self, requestID == self.currentRequestID else { return }
             if let syncedLrc = syncedLrc {
                 let parsedLines = SyncedLyricsParser.parse(lrcText: syncedLrc)
                 if !parsedLines.isEmpty {
-                    self.currentLRCLines = parsedLines
+                    // Persist synced hits from BetterLyrics / YouLyPlus / SimpMusic / NetEase / KuGou to disk!
+                    self.saveToLocalLyricsCache(filename: cacheFilename, title: title, artist: artist, lrcText: syncedLrc)
                     let cleanText = syncedLrc.replacingOccurrences(of: "\\[\\d+:\\d+[\\.:]?\\d*\\]", with: "", options: .regularExpression)
-                    self.deliverLyrics(trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
+                    self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: cleanText.trimmingCharacters(in: .whitespacesAndNewlines), lines: parsedLines, completion: completion)
                     return
                 }
             }
             if let plain = fallbackPlain, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.currentLRCLines = []
+                BridgeIssueLogger.shared.info("LYRICS", "Fallback plain lyrics only for '\(title)' vid='\(effVid)'")
                 // Plain lyrics are delivered for viewing in the panel, but with EMPTY synced lines so menu bar gracefully displays Title • Artist without fake jumps
-                self.deliverLyrics(trackKey: trackKey, plainText: plain.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
+                self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: plain.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
                 return
             }
-            self.fetchLyricsOVHFallback(requestID: requestID, trackKey: trackKey, artist: artist, title: title, completion: completion)
+            self.fetchLyricsOVHFallback(requestID: requestID, effVid: effVid, trackKey: trackKey, artist: artist, title: title, completion: completion)
         }
     }
     
-    private func fetchLyricsOVHFallback(requestID: UUID, trackKey: String, artist: String, title: String, completion: @escaping (String?, [LRCLine]) -> Void) {
+    private func fetchLyricsOVHFallback(requestID: UUID, effVid: String, trackKey: String, artist: String, title: String, completion: @escaping (String?, [LRCLine]) -> Void) {
         let cleanArtist = artist.isEmpty ? "Artist" : artist
         guard let encodedArtist = cleanArtist.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://api.lyrics.ovh/v1/\(encodedArtist)/\(encodedTitle)") else {
-            DispatchQueue.main.async { completion(nil, []) }
+            deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: nil, lines: [], completion: completion)
             return
         }
         
@@ -613,12 +822,13 @@ public final class LyricsManager {
             guard let data = data, error == nil,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let lyrics = json["lyrics"] as? String, !lyrics.isEmpty else {
-                DispatchQueue.main.async { completion(nil, []) }
+                BridgeIssueLogger.shared.info("LYRICS", "MISS all providers for '\(title)' — '\(artist)' (vid='\(effVid)')")
+                self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: nil, lines: [], completion: completion)
                 return
             }
             
-            self.currentLRCLines = []
-            self.deliverLyrics(trackKey: trackKey, plainText: lyrics.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
+            BridgeIssueLogger.shared.info("LYRICS", "Hit lyrics.ovh (plain) for '\(title)' vid='\(effVid)'")
+            self.deliverLyrics(requestID: requestID, videoId: effVid, trackKey: trackKey, plainText: lyrics.trimmingCharacters(in: .whitespacesAndNewlines), lines: [], completion: completion)
         }.resume()
     }
 

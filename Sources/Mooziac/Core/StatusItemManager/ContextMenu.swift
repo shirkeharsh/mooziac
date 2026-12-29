@@ -228,13 +228,50 @@ extension StatusItemManager {
 
     func showContextMenu(_ sender: NSStatusBarButton) {
         let menu = NSMenu()
-        
+        menu.addItem(NSMenuItem(title: "Reload Player Engine…", action: #selector(confirmReloadFromMenu), keyEquivalent: "r"))
+        if ReplayCacheManager.shared.snapshot != nil {
+            let replayItem = NSMenuItem(title: "View Replay '\(ReplayCacheManager.shared.currentYear % 100)…", action: #selector(openReplayFromMenu), keyEquivalent: "")
+            menu.addItem(replayItem)
+        }
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "u"))
+        menu.addItem(NSMenuItem(title: "Help & Support", action: #selector(openSupportFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Join Discord", action: #selector(openDiscordFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Buy Me a Coffee", action: #selector(openBuyMeACoffeeFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Subscribe Us", action: #selector(openSubscribeUsFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Quit Mooziac", action: #selector(quitFromMenu), keyEquivalent: "q"))
+
+        for item in menu.items {
+            if item.target == nil {
+                item.target = self
+            }
+        }
+
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc func openBuyMeACoffeeFromMenu() {
+        if let url = URL(string: "https://buymeacoffee.com/shirkeharsh") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc func openSubscribeUsFromMenu() {
+        if let url = URL(string: "https://www.youtube.com/@threetenmooziac") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // Kept for legacy internal callers; right-click menu is intentionally minimal.
+    private func buildLegacyUnusedContextMenuPlaceholder() {
+        let menu = NSMenu()
         let gestureMenu = NSMenu()
-        
         var volumeSwipeToggle: NativeCapsuleToggleView?
         var rightCornerToggle: NativeCapsuleToggleView?
         var leftCornerToggle: NativeCapsuleToggleView?
-        
         let masterGestureRes = makeCapsuleToggleMenuItem(
             title: "Trackpad Gestures (Master)",
             isOn: EdgeVolumeEngine.shared.isEnabled,
@@ -301,13 +338,62 @@ extension StatusItemManager {
         let accountMenu = NSMenu(title: "Account & Sync")
         let playerMenu = NSMenu(title: "Player")
 
-        let openMusicItem = NSMenuItem(title: "Open YTMusic", action: #selector(openMusicFromMenu), keyEquivalent: "m")
-        openMusicItem.target = self
-        menu.addItem(openMusicItem)
+        let vqSubmenu = NSMenu(title: "Video Quality")
+        let currentVQ = InnerTubeStreamProvider.HeroVideoQuality.current
+        for q in InnerTubeStreamProvider.HeroVideoQuality.allCases {
+            let item = NSMenuItem(title: q.displayName, action: #selector(selectBridgeVideoQualityFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = q.rawValue
+            item.state = (q == currentVQ) ? .on : .off
+            vqSubmenu.addItem(item)
+        }
+        vqSubmenu.addItem(NSMenuItem.separator())
+        let fsItem = NSMenuItem(title: "Fullscreen (Lyrics / Video)", action: #selector(openBridgeFullscreenFromMenu), keyEquivalent: "f")
+        fsItem.target = self
+        vqSubmenu.addItem(fsItem)
+        let vqParent = NSMenuItem(title: "Video Quality (\(currentVQ.displayName))", action: nil, keyEquivalent: "")
+        vqParent.submenu = vqSubmenu
+        menu.addItem(vqParent)
 
-        let openYouTubeItem = NSMenuItem(title: "Open YouTube", action: #selector(openYouTubeFromMenu), keyEquivalent: "y")
-        openYouTubeItem.target = self
-        menu.addItem(openYouTubeItem)
+        let saavnRes = makeCapsuleToggleMenuItem(
+            title: "Enable JioSaavn (320k Audio)",
+            isOn: StreamBridgeResolver.shared.isJioSaavnEnabled,
+            onToggle: { enabled in
+                StreamBridgeResolver.shared.isJioSaavnEnabled = enabled
+                BridgeIssueLogger.shared.info("SAAVN", "Menu bar Enable JioSaavn → \(enabled)")
+            }
+        )
+        menu.addItem(saavnRes.menuItem)
+
+        let autoMixRes = makeCapsuleToggleMenuItem(
+            title: "AutoMix (Smooth Crossfade)",
+            isOn: BridgePlayerEngine.shared.isAutoMixEnabled,
+            onToggle: { enabled in
+                BridgePlayerEngine.shared.isAutoMixEnabled = enabled
+            }
+        )
+        menu.addItem(autoMixRes.menuItem)
+
+        let autoSuggestRes = makeCapsuleToggleMenuItem(
+            title: "Auto-Suggest Next (Smart Radio)",
+            isOn: BridgePlayerEngine.shared.isAutoSuggestEnabled,
+            onToggle: { enabled in
+                BridgePlayerEngine.shared.isAutoSuggestEnabled = enabled
+            }
+        )
+        menu.addItem(autoSuggestRes.menuItem)
+
+        let glassDockRes = makeCapsuleToggleMenuItem(
+            title: "Liquid Glass Dock Menu (3-dots)",
+            isOn: LiquidGlassDockWindowController.isEnabled,
+            onToggle: { enabled in
+                LiquidGlassDockWindowController.isEnabled = enabled
+                if !enabled {
+                    LiquidGlassDockWindowController.shared.undockAndClose()
+                }
+            }
+        )
+        menu.addItem(glassDockRes.menuItem)
 
         let pinRes = makeCapsuleToggleMenuItem(
             title: "Pin Player on Top",
@@ -554,25 +640,10 @@ extension StatusItemManager {
         let playerParent = NSMenuItem(title: "Player", action: nil, keyEquivalent: "")
         playerParent.submenu = playerMenu
         menu.addItem(playerParent)
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "u"))
-        menu.addItem(NSMenuItem(title: "Help & Support", action: #selector(openSupportFromMenu), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Join Discord", action: #selector(openDiscordFromMenu), keyEquivalent: ""))
-
-        menu.addItem(NSMenuItem(title: "Quit Mooziac", action: #selector(quitFromMenu), keyEquivalent: "q"))
-        
-        for item in menu.items {
-            if item.target == nil {
-                item.target = self
-            }
-        }
-        
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+        _ = menu
     }
 
-    @objc private func confirmResetLoginFromMenu() {
+    @objc func confirmResetLoginFromMenu() {
         let alert = NSAlert()
         alert.messageText = "Sign Out of Google?"
         alert.informativeText = "This clears your saved Google login across both YouTube Music and YouTube Mode."
@@ -582,7 +653,7 @@ extension StatusItemManager {
         if alert.runModal() == .alertFirstButtonReturn { resetLoginFromMenu() }
     }
 
-    @objc private func confirmReloadFromMenu() {
+    @objc func confirmReloadFromMenu() {
         let alert = NSAlert()
         alert.messageText = "Reload the Player Engine?"
         alert.informativeText = "Playback may pause briefly while the player reloads."
@@ -592,11 +663,25 @@ extension StatusItemManager {
         if alert.runModal() == .alertFirstButtonReturn { reloadFromMenu() }
     }
     
-    @objc private func showGestureTutorialFromMenu() {
+    @objc func showGestureTutorialFromMenu() {
         NativeGestureTutorialWindowController.shared.showTutorial()
     }
 
-    private func currentDownloadLocationTitle() -> String {
+
+
+    @objc private func selectBridgeVideoQualityFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let q = InnerTubeStreamProvider.HeroVideoQuality(rawValue: raw) else { return }
+        InnerTubeStreamProvider.HeroVideoQuality.current = q
+        HeroVideoOverlayView.shared.reloadForQualityChange()
+        BridgeIssueLogger.shared.info("HERO_VIDEO", "Menu bar quality → \(q.displayName)")
+    }
+
+    @objc func openBridgeFullscreenFromMenu() {
+        HeroVideoOverlayView.shared.toggleFullscreen()
+    }
+
+    func currentDownloadLocationTitle() -> String {
         let custom = UserDefaults.standard.string(forKey: "YTM_downloadsFolder")
         let folder = LocalLibraryManager.shared.musicFolderURL
         if let custom = custom, !custom.isEmpty {
@@ -605,7 +690,7 @@ extension StatusItemManager {
         return "Default — \(LocalLibraryManager.shared.defaultMusicFolderURL.path)"
     }
 
-    @objc private func selectDownloadLocationFromMenu() {
+    @objc func selectDownloadLocationFromMenu() {
         let panel = NSOpenPanel()
         panel.title = "Select Download Location"
         panel.message = "Choose where Mooziac should save downloaded songs. Files already downloaded stay in their current folder."
@@ -626,7 +711,7 @@ extension StatusItemManager {
         }
     }
 
-    @objc private func resetDownloadLocationFromMenu() {
+    @objc func resetDownloadLocationFromMenu() {
         LocalLibraryManager.shared.resetMusicFolderToDefault()
         CenteredMenuBarLyricsWindowController.shared.showCustomTextOverlay(text: "Download location reset to default")
         if panel.isVisible {
@@ -634,7 +719,7 @@ extension StatusItemManager {
         }
     }
 
-    @objc private func importAudioFilesFromMenu() {
+    @objc func importAudioFilesFromMenu() {
         let panel = NSOpenPanel()
         panel.title = "Import Audio Files to Download Location"
         panel.prompt = "Import Music"
@@ -663,7 +748,7 @@ extension StatusItemManager {
         }
     }
 
-    @objc private func addLocalFolderPlaylistFromMenu() {
+    @objc func addLocalFolderPlaylistFromMenu() {
         let panel = NSOpenPanel()
         panel.title = "Add Local Songs Folder as Playlist"
         panel.prompt = "Add Folder as Playlist"
@@ -689,7 +774,7 @@ extension StatusItemManager {
         }
     }
 
-    @objc private func clearListeningHistoryFromMenu() {
+    @objc func clearListeningHistoryFromMenu() {
         let alert = NSAlert()
         alert.messageText = "Clear Listening History?"
         alert.informativeText = "Are you sure you want to clear your listening history? This action cannot be undone."
@@ -726,21 +811,25 @@ extension StatusItemManager {
         EdgeVolumeEngine.shared.isLeftCornerTapsEnabled.toggle()
     }
     
-    @objc private func checkForUpdatesFromMenu() {
+    @objc func openReplayFromMenu() {
+        ReplayPlayerWindowController.shared.present()
+    }
+
+    @objc func checkForUpdatesFromMenu() {
         UpdateManager.shared.checkForUpdates(userInitiated: true)
     }
 
-    @objc private func openSupportFromMenu() {
+    @objc func openSupportFromMenu() {
         if let url = URL(string: "https://mooziac.pages.dev/support.html") {
             NSWorkspace.shared.open(url)
         }
     }
 
-    @objc private func openDiscordFromMenu() {
+    @objc func openDiscordFromMenu() {
         DiscordInviteManager.shared.openDiscordInvite()
     }
 
-    @objc private func importPlaylistFileFromMenu() {
+    @objc func importPlaylistFileFromMenu() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -777,17 +866,17 @@ extension StatusItemManager {
         }
     }
 
-    @objc private func importPlaylistFromMenu() {
+    @objc func importPlaylistFromMenu() {
         let alert = NSAlert()
         alert.window.level = .statusBar + 1
         alert.messageText = "Import Playlist from Link"
-        alert.informativeText = "Paste a YouTube Music, YouTube, or SoundCloud playlist link:"
+        alert.informativeText = "Paste a Spotify, YouTube Music, YouTube, or SoundCloud playlist link:"
         alert.alertStyle = .informational
 
         let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        textField.placeholderString = "YouTube Music or SoundCloud URL..."
+        textField.placeholderString = "Spotify, YouTube Music, or SoundCloud URL..."
         if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           clip.contains("list=") || clip.hasPrefix("PL") || clip.hasPrefix("RD") || SoundCloudPlaylistImporter.isSoundCloudURL(clip) {
+           clip.contains("list=") || clip.hasPrefix("PL") || clip.hasPrefix("RD") || SpotifyPlaylistImporter.isSpotifyURL(clip) || SoundCloudPlaylistImporter.isSoundCloudURL(clip) {
             textField.stringValue = clip
         }
         alert.accessoryView = textField
@@ -833,116 +922,25 @@ extension StatusItemManager {
 
     func showYouTubeContextMenu(_ sender: NSStatusBarButton) {
         let menu = NSMenu()
-
-        let titleItem = NSMenuItem(title: "Mooziac YouTube (Active)", action: nil, keyEquivalent: "")
-        titleItem.isEnabled = false
-        menu.addItem(titleItem)
-        menu.addItem(NSMenuItem.separator())
-
-        // Ad Blocker toggle
-        let isAdBlock = YouTubeSettings.shared.isAdBlockEnabled
-        let adBlockItem = NSMenuItem(title: "Ad Blocker", action: #selector(toggleYouTubeAdBlockerFromMenu(_:)), keyEquivalent: "")
-        adBlockItem.state = isAdBlock ? .on : .off
-        adBlockItem.target = self
-        menu.addItem(adBlockItem)
-
-        // SponsorBlock toggle
-        let isSponsorBlock = YouTubeSettings.shared.isSponsorBlockEnabled
-        let sponsorItem = NSMenuItem(title: "SponsorBlock (Auto-Skip)", action: #selector(toggleYouTubeSponsorBlockFromMenu(_:)), keyEquivalent: "")
-        sponsorItem.state = isSponsorBlock ? .on : .off
-        sponsorItem.target = self
-        menu.addItem(sponsorItem)
-
-        // Global Shortcuts toggle
-        let isShortcuts = GlobalHotKeyManager.shared.isEnabled
-        let shortcutsItem = NSMenuItem(title: "Global Shortcuts", action: #selector(toggleYouTubeGlobalShortcutsFromMenu(_:)), keyEquivalent: "")
-        shortcutsItem.state = isShortcuts ? .on : .off
-        shortcutsItem.target = self
-        menu.addItem(shortcutsItem)
-
-        let ytCustomizeShortcuts = NSMenuItem(title: "Customize Shortcuts…", action: #selector(openKeyboardShortcutsWindow), keyEquivalent: "")
-        ytCustomizeShortcuts.target = self
-        menu.addItem(ytCustomizeShortcuts)
-
-        let ytConnectItem = NSMenuItem(title: "Remote Control (Connect)…", action: #selector(openConnectWindow), keyEquivalent: "")
-        ytConnectItem.target = self
-        menu.addItem(ytConnectItem)
-
-        let ytCastItem = NSMenuItem(title: "Cast to Device…", action: #selector(openCastWindow), keyEquivalent: "")
-        ytCastItem.target = self
-        menu.addItem(ytCastItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        // Video Quality Submenu
-        let qualityParent = NSMenuItem(title: "Video Quality", action: nil, keyEquivalent: "")
-        let qualityMenu = NSMenu(title: "Video Quality")
-        let qualities: [(String, VideoQuality)] = [
-            ("Auto (Recommended)", .auto),
-            ("4K Ultra HD (2160p)", .uhd2160),
-            ("1440p QHD", .qhd1440),
-            ("1080p Full HD", .fhd1080),
-            ("720p HD", .hd720)
-        ]
-        let currentQuality = VideoPlayerCoordinator.shared.currentState.currentQuality
-        for (qTitle, qVal) in qualities {
-            let qItem = NSMenuItem(title: qTitle, action: #selector(selectYouTubeQualityFromMenu(_:)), keyEquivalent: "")
-            qItem.representedObject = qVal.rawValue
-            qItem.state = (currentQuality == qVal) ? .on : .off
-            qItem.target = self
-            qualityMenu.addItem(qItem)
+        menu.addItem(NSMenuItem(title: "Reload Player Engine…", action: #selector(confirmReloadFromMenu), keyEquivalent: "r"))
+        if ReplayCacheManager.shared.snapshot != nil {
+            let replayItem = NSMenuItem(title: "View Replay '\(ReplayCacheManager.shared.currentYear % 100)…", action: #selector(openReplayFromMenu), keyEquivalent: "")
+            menu.addItem(replayItem)
         }
-        qualityParent.submenu = qualityMenu
-        menu.addItem(qualityParent)
-
-        // Playback Speed Submenu
-        let speedParent = NSMenuItem(title: "Playback Speed", action: nil, keyEquivalent: "")
-        let speedMenu = NSMenu(title: "Playback Speed")
-        let speeds: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
-        let currentSpeed = VideoPlayerCoordinator.shared.currentState.playbackRate
-        for sp in speeds {
-            let label = sp == 1.0 ? "1.0× (Normal)" : String(format: "%.2f×", sp)
-            let spItem = NSMenuItem(title: label, action: #selector(selectYouTubeSpeedFromMenu(_:)), keyEquivalent: "")
-            spItem.representedObject = sp
-            spItem.state = (abs(currentSpeed - sp) < 0.05) ? .on : .off
-            spItem.target = self
-            speedMenu.addItem(spItem)
-        }
-        speedParent.submenu = speedMenu
-        menu.addItem(speedParent)
-
-        // Trackpad Gestures Submenu for YouTube
-        let gestureParent = NSMenuItem(title: "Trackpad Gestures", action: nil, keyEquivalent: "")
-        let gestureMenu = NSMenu(title: "Trackpad Gestures")
-
-        for gesture in GestureType.allCases {
-            let action = GestureMappingManager.shared.getYouTubeAction(for: gesture)
-            let item = NSMenuItem(title: "\(gesture.displayName) → \(action.displayName)", action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            gestureMenu.addItem(item)
-        }
-        gestureMenu.addItem(NSMenuItem.separator())
-        let edgeItem = NSMenuItem(title: "Right Edge Slide → Volume Up/Down", action: nil, keyEquivalent: "")
-        edgeItem.isEnabled = false
-        gestureMenu.addItem(edgeItem)
-        let menuBarScrollItem = NSMenuItem(title: "Menu Bar Scroll → Volume Up/Down", action: nil, keyEquivalent: "")
-        menuBarScrollItem.isEnabled = false
-        gestureMenu.addItem(menuBarScrollItem)
-
-        gestureParent.submenu = gestureMenu
-        menu.addItem(gestureParent)
-
         menu.addItem(NSMenuItem.separator())
-
-        let switchItem = NSMenuItem(title: "Switch to Music Player", action: #selector(switchToMusicPlayerFromMenu), keyEquivalent: "")
-        switchItem.target = self
-        menu.addItem(switchItem)
-
+        menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesFromMenu), keyEquivalent: "u"))
+        menu.addItem(NSMenuItem(title: "Help & Support", action: #selector(openSupportFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Join Discord", action: #selector(openDiscordFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Buy Me a Coffee", action: #selector(openBuyMeACoffeeFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Subscribe Us", action: #selector(openSubscribeUsFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Quit Mooziac", action: #selector(quitFromMenu), keyEquivalent: "q"))
 
-        let quitItem = NSMenuItem(title: "Quit Mooziac", action: #selector(quitFromMenu), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
+        for item in menu.items {
+            if item.target == nil {
+                item.target = self
+            }
+        }
 
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
@@ -989,15 +987,15 @@ extension StatusItemManager {
         FloatingHUDWindowController.shared.showCustomTextOverlay(text: newState ? "Global Shortcuts: Enabled" : "Global Shortcuts: Disabled")
     }
 
-    @objc private func openKeyboardShortcutsWindow() {
+    @objc func openKeyboardShortcutsWindow() {
         KeyboardShortcutsWindowController.shared.showWindow()
     }
 
-    @objc private func openConnectWindow() {
+    @objc func openConnectWindow() {
         MooziacConnectWindowController.shared.showWindow()
     }
 
-    @objc private func openCastWindow() {
+    @objc func openCastWindow() {
         MooziacCastWindowController.shared.showWindow()
     }
 }

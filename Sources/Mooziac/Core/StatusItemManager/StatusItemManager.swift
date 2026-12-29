@@ -161,9 +161,29 @@ class StatusItemManager: NSObject {
                 self.restoreDefaultIcon(button)
             }
         }
+
+        NotificationCenter.default.addObserver(
+            forName: .mooziacReplayStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, let button = self.statusItem?.button else { return }
+            guard !ListenTogetherManager.shared.isInRoom else { return }
+            self.restoreDefaultIcon(button)
+            if ReplayCacheManager.shared.badgeState == .unopenedGift {
+                button.toolTip = "Your Replay '\(ReplayCacheManager.shared.currentYear % 100) is ready! Click to unwrap"
+                ReplayGiftBadge.animateDrop(on: button)
+            } else {
+                button.toolTip = "Mooziac Music Player (Scroll to adjust volume)"
+            }
+        }
     }
     
     private func restoreDefaultIcon(_ button: NSStatusBarButton) {
+        if ReplayCacheManager.shared.badgeState == .unopenedGift {
+            button.image = ReplayGiftBadge.makeMenuBarImage(size: 18)
+            return
+        }
         if let symbolName = AudioRouteMonitor.shared.currentEarphoneSymbolName {
             let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
             if let icon = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mooziac")
@@ -176,23 +196,12 @@ class StatusItemManager: NSObject {
         }
         if let customIcon = Bundle.main.image(forResource: "MenuBarIcon") ?? Bundle.main.image(forResource: "MOOZIAC_transparent") {
             let size = NSSize(width: 18, height: 18)
-            let festive = NSImage(size: size, flipped: false) { [weak button] _ in
-                let iconRect = NSRect(x: 1, y: 0.5, width: 13.5, height: 13.5)
-                let drawBody = {
-                    customIcon.draw(in: iconRect)
-                    NSColor.labelColor.setFill()
-                    iconRect.fill(using: .sourceAtop)
-                }
-                if let appearance = button?.effectiveAppearance {
-                    appearance.performAsCurrentDrawingAppearance(drawBody)
-                } else {
-                    drawBody()
-                }
-                Self.drawMiniSantaCap(origin: NSPoint(x: 7.5, y: 11.2), scale: 1.0)
+            let resized = NSImage(size: size, flipped: false) { _ in
+                customIcon.draw(in: NSRect(x: 1, y: 1, width: 16, height: 16))
                 return true
             }
-            festive.isTemplate = false
-            button.image = festive
+            resized.isTemplate = true
+            button.image = resized
         } else {
             let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
             if let image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Mooziac")?.withSymbolConfiguration(config) {
@@ -200,38 +209,6 @@ class StatusItemManager: NSObject {
                 button.image = image
             }
         }
-    }
-
-    /// Draws a small festive Santa cap perched on the menubar or update icon.
-    static func drawMiniSantaCap(origin: NSPoint, scale: CGFloat) {
-        let s = scale
-        let hatBody = NSBezierPath()
-        hatBody.move(to: NSPoint(x: origin.x, y: origin.y))
-        hatBody.curve(
-            to: NSPoint(x: origin.x + 7.5 * s, y: origin.y + 4.8 * s),
-            controlPoint1: NSPoint(x: origin.x + 1.4 * s, y: origin.y + 4.6 * s),
-            controlPoint2: NSPoint(x: origin.x + 4.6 * s, y: origin.y + 5.6 * s)
-        )
-        hatBody.curve(
-            to: NSPoint(x: origin.x + 8.6 * s, y: origin.y + 2.2 * s),
-            controlPoint1: NSPoint(x: origin.x + 8.6 * s, y: origin.y + 4.4 * s),
-            controlPoint2: NSPoint(x: origin.x + 9.0 * s, y: origin.y + 3.0 * s)
-        )
-        hatBody.line(to: NSPoint(x: origin.x + 6.4 * s, y: origin.y - 0.3 * s))
-        hatBody.close()
-        NSColor(srgbRed: 0.90, green: 0.14, blue: 0.20, alpha: 1.0).setFill()
-        hatBody.fill()
-
-        // White fluffy brim
-        let brimRect = NSRect(x: origin.x - 0.6 * s, y: origin.y - 1.1 * s, width: 7.4 * s, height: 2.0 * s)
-        let brim = NSBezierPath(roundedRect: brimRect, xRadius: 1.0 * s, yRadius: 1.0 * s)
-        NSColor.white.setFill()
-        brim.fill()
-
-        // White pom-pom at tip
-        let pomRect = NSRect(x: origin.x + 7.6 * s, y: origin.y + 1.3 * s, width: 2.2 * s, height: 2.2 * s)
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: pomRect).fill()
     }
 
     func updateMenuBarListenTogetherIcon(isInRoom: Bool) {
@@ -507,6 +484,10 @@ class StatusItemManager: NSObject {
             // that as part of the first click so a double-click can't undo the
             // hide/show toggle.
             if event?.clickCount == 2 { return }
+            if ReplayCacheManager.shared.badgeState == .unopenedGift {
+                ReplayPlayerWindowController.shared.present()
+                return
+            }
             togglePanel(sender)
         }
     }
@@ -722,6 +703,11 @@ class StatusItemManager: NSObject {
     }
 
     func togglePanel(_ sender: NSStatusBarButton) {
+        if LiquidGlassDockWindowController.shared.isOpen {
+            LiquidGlassDockWindowController.shared.undockAndClose(restoreMenuBar: false)
+            showPanel(sender)
+            return
+        }
         if panel.isVisible && panel.alphaValue > 0.5 {
             closePanel()
         } else {
@@ -749,6 +735,9 @@ class StatusItemManager: NSObject {
     }
     
     func closePanel() {
+        if LiquidGlassDockWindowController.shared.isDocked {
+            LiquidGlassDockWindowController.shared.undockAndClose()
+        }
         NowPlayingManager.shared.setPanelVisibility(false)
         if !mainViewController.dynamicIslandPlayer.isListenAlongVisible {
             mainViewController.dynamicIslandPlayer.collapseSettings()
@@ -803,7 +792,7 @@ class StatusItemManager: NSObject {
         
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self = self, self.panel.isVisible else { return event }
-            if self.isDraggedFromDock || self.isPinnedOnTop { return event }
+            if self.isDraggedFromDock || self.isPinnedOnTop || LiquidGlassDockWindowController.shared.isDocked { return event }
             if NSApp.modalWindow != nil { return event }
             
             let mouseLoc = NSEvent.mouseLocation
@@ -851,7 +840,7 @@ class StatusItemManager: NSObject {
         
         globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self = self, self.panel.isVisible else { return }
-            if self.isDraggedFromDock || self.isPinnedOnTop { return }
+            if self.isDraggedFromDock || self.isPinnedOnTop || LiquidGlassDockWindowController.shared.isDocked { return }
             if NSApp.modalWindow != nil { return }
             
             let mouseLoc = NSEvent.mouseLocation
@@ -1027,13 +1016,17 @@ class StatusItemManager: NSObject {
     }
 
     @objc func signInGoogleFromMenu() {
-        if !panel.isVisible {
-            if let btn = statusItem.button {
-                togglePanel(btn)
-            }
+        if LiquidGlassDockWindowController.shared.isOpen {
+            LiquidGlassDockWindowController.shared.undockAndClose(restoreMenuBar: false)
         }
-        mainViewController.setBrowserVisible(true)
-        mainViewController.webViewContainer.loadGoogleSignIn()
+        if let btn = statusItem.button, (!panel.isVisible || panel.alphaValue < 0.5) {
+            showPanel(btn)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.mainViewController.setBrowserVisible(true)
+            self.mainViewController.webViewContainer.loadGoogleSignIn()
+        }
     }
     
     @objc func reloadFromMenu() {

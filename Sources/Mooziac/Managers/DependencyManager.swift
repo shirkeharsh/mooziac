@@ -125,11 +125,20 @@ public final class DependencyManager: NSObject, URLSessionDownloadDelegate {
         do {
             try FileManager.default.createDirectory(at: binDirectory, withIntermediateDirectories: true)
 
-            if FileManager.default.fileExists(atPath: ytDlpExecutableURL.path) {
-                try FileManager.default.removeItem(at: ytDlpExecutableURL)
+            // An error page or cut-off download must never replace a working helper.
+            let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+            let size = (try FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.intValue ?? 0
+            guard status == 200, size > 1_000_000 else {
+                self.isInstalling = false
+                completionCallback?(false, "Helper download failed (HTTP \(status), \(size) bytes)")
+                return
             }
 
-            try FileManager.default.moveItem(at: location, to: ytDlpExecutableURL)
+            if FileManager.default.fileExists(atPath: ytDlpExecutableURL.path) {
+                _ = try FileManager.default.replaceItemAt(ytDlpExecutableURL, withItemAt: location)
+            } else {
+                try FileManager.default.moveItem(at: location, to: ytDlpExecutableURL)
+            }
 
             // Set POSIX permissions to rwxr-xr-x (0o755)
             try FileManager.default.setAttributes(

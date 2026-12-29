@@ -182,10 +182,8 @@ public enum YouTubeUIScript {
             if (window.__mooziacUIInjected) return;
             window.__mooziacUIInjected = true;
 
-            // Ensure dark mode is active on documentElement
-            try {
-                document.documentElement.setAttribute('dark', 'true');
-            } catch(e) {}
+            // Dark/light mode is controlled dynamically by YouTubeGlassTheme's __mooziacApplyHostTheme
+            // so Light/White Liquid Glass themes never get forced back to dark="true".
 
             function isEditable(el) {
                 if (!el) return false;

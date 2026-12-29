@@ -159,6 +159,16 @@ public final class AppVolumeManager {
         lastReportedPercent = -1
     }
 
+    /// Level every native player should run at right now.
+    public var playerOutputVolume: Float {
+        let base: Float = isAppVolumeOnly ? mediaVolume : 1.0
+        let gain: Float = isLoudnessNormalizationEnabled ? currentLoudnessAttenuation : 1.0
+        return max(0.0, min(1.0, base * gain))
+    }
+
+    /// Web video must stay muted while the native online player owns the audio.
+    private var isBridgeActive: Bool { BridgePlayerEngine.shared.activeStream != nil }
+
     public func applyMediaVolume(_ vol: Float, smooth: Bool = false) {
         let baseVol = max(0.0, min(1.0, vol))
         let effectiveVol = isLoudnessNormalizationEnabled ? max(0.0, min(1.0, baseVol * currentLoudnessAttenuation)) : baseVol
@@ -166,14 +176,18 @@ public final class AppVolumeManager {
         // 1. Native Offline Audio (AVPlayer)
         NativeAudioPlayer.shared.setVolume(effectiveVol)
 
-        // 2. Online Audio (WebKit video & HTML5 / #movie_player)
-        applyWebVolume(effectiveVol, smooth: smooth)
+        // 2. Native online streams (InnerTube / JioSaavn / addons)
+        BridgePlayerEngine.shared.setOutputVolume(effectiveVol)
+
+        // 3. Online Audio (WebKit video & HTML5 / #movie_player)
+        if !isBridgeActive { applyWebVolume(effectiveVol, smooth: smooth) }
     }
 
     public func resetPlayerVolumeToMax(smooth: Bool = false) {
         let effectiveVol: Float = isLoudnessNormalizationEnabled ? currentLoudnessAttenuation : 1.0
         NativeAudioPlayer.shared.setVolume(effectiveVol)
-        applyWebVolume(effectiveVol, smooth: smooth)
+        BridgePlayerEngine.shared.setOutputVolume(effectiveVol)
+        if !isBridgeActive { applyWebVolume(effectiveVol, smooth: smooth) }
     }
 
     private func applyWebVolume(_ effectiveVol: Float, smooth: Bool) {

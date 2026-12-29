@@ -7,6 +7,7 @@ public final class NativeAudioPlayer: NSObject {
     public static let shared = NativeAudioPlayer()
 
     private var player: AVPlayer?
+    var activeItem: AVPlayerItem? { player?.currentItem }
     private var timeObserverToken: Any?
     private var itemEndObserverToken: Any?
     private var lastArtworkTrackID: String = ""
@@ -236,6 +237,10 @@ public final class NativeAudioPlayer: NSObject {
 
     private func playCurrentTrack() {
         guard let track = currentTrack else { return }
+        NowPlayingManager.shared.engineMode = .offline
+        BridgePlayerEngine.shared.stop(clearState: true)
+        BridgeIssueLogger.shared.info("OFFLINE_PLAYER", "Playing local file '\(track.title)' — \(track.artist) (vid=\(track.ytVideoId ?? "none"))")
+        BridgePlayerEngine.shared.onLogEvent?("[OFFLINE LOCAL] '\(track.title)' — \(track.artist)")
 
         // Persist last played track ID
         UserDefaults.standard.set(track.id, forKey: "Mooziac_LastPlayedLocalTrackId")
@@ -244,17 +249,14 @@ public final class NativeAudioPlayer: NSObject {
         cleanupObservers()
 
         let playerItem = AVPlayerItem(url: track.fileURL)
+        EqualizerEngine.shared.attach(to: playerItem)
         if player == nil {
             player = AVPlayer(playerItem: playerItem)
         } else {
             player?.replaceCurrentItem(with: playerItem)
         }
 
-        if AppVolumeManager.shared.isAppVolumeOnly {
-            player?.volume = AppVolumeManager.shared.mediaVolume
-        } else {
-            player?.volume = 1.0
-        }
+        player?.volume = AppVolumeManager.shared.playerOutputVolume
 
         setupTimeObserver()
         setupEndObserver()
@@ -296,6 +298,8 @@ public final class NativeAudioPlayer: NSObject {
     /// Plays a dropped local audio file immediately without modifying `currentQueue`,
     /// `shuffledQueue`, `currentIndex`, `PlaylistManager`, or saved playback history.
     public func playEphemeralTrack(_ track: LocalTrack) {
+        NowPlayingManager.shared.engineMode = .offline
+        BridgePlayerEngine.shared.stop(clearState: true)
         if ephemeralSnapshot == nil {
             let prevMode = NowPlayingManager.shared.engineMode
             let prevTime = (prevMode == .offline) ? getCurrentTime() : 0.0
@@ -310,17 +314,14 @@ public final class NativeAudioPlayer: NSObject {
         cleanupObservers()
 
         let playerItem = AVPlayerItem(url: track.fileURL)
+        EqualizerEngine.shared.attach(to: playerItem)
         if player == nil {
             player = AVPlayer(playerItem: playerItem)
         } else {
             player?.replaceCurrentItem(with: playerItem)
         }
 
-        if AppVolumeManager.shared.isAppVolumeOnly {
-            player?.volume = AppVolumeManager.shared.mediaVolume
-        } else {
-            player?.volume = 1.0
-        }
+        player?.volume = AppVolumeManager.shared.playerOutputVolume
 
         setupTimeObserver()
         setupEndObserver()
@@ -380,6 +381,7 @@ public final class NativeAudioPlayer: NSObject {
             currentTrack = prevTrack
             cleanupObservers()
             let item = AVPlayerItem(url: prevTrack.fileURL)
+            EqualizerEngine.shared.attach(to: item)
             if player == nil {
                 player = AVPlayer(playerItem: item)
             } else {
@@ -408,6 +410,7 @@ public final class NativeAudioPlayer: NSObject {
             return
         }
         NowPlayingManager.shared.engineMode = .offline
+        BridgePlayerEngine.shared.stop(clearState: true)
         NowPlayingManager.shared.evaluateJS("""
         (function() {
             try {

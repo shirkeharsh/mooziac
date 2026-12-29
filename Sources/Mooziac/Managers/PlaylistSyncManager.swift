@@ -37,6 +37,16 @@ public final class PlaylistSyncManager {
         return isSyncing
     }
 
+    private var lastAutoSync: Date?
+
+    /// Syncs again if the last automatic sync is over ten minutes old. Main thread only.
+    public func syncIfStale() {
+        guard isSignedIn else { return }
+        if let lastAutoSync, Date().timeIntervalSince(lastAutoSync) < 600 { return }
+        lastAutoSync = Date()
+        syncNow()
+    }
+
     // MARK: - Entry point
 
     /// Runs push then pull. Safe to call from any thread; the underlying network
@@ -139,10 +149,11 @@ public final class PlaylistSyncManager {
                 completion()
             case .success(let tracks):
                 let currentItems = LocalDatabaseManager.shared.fetchPlaylistItems(playlistID: localID)
-                let existingByVid = Dictionary(uniqueKeysWithValues: currentItems.compactMap { item -> (String, PlaylistItemRecord)? in
+                // A playlist can hold the same song twice, so keys must not be assumed unique.
+                let existingByVid = Dictionary(currentItems.compactMap { item -> (String, PlaylistItemRecord)? in
                     guard let vid = item.ytVideoId, !vid.isEmpty else { return nil }
                     return (vid, item)
-                })
+                }, uniquingKeysWith: { first, _ in first })
                 var sortOrder = currentItems.count
                 let now = Date().timeIntervalSince1970
                 var added = 0
@@ -151,6 +162,9 @@ public final class PlaylistSyncManager {
                     if let existing = existingByVid[track.videoId] {
                         if existing.ytSetVideoId == nil, let svid = track.setVideoId, !svid.isEmpty {
                             LocalDatabaseManager.shared.setPlaylistItemSetVideoId(itemID: existing.id, setVideoId: svid)
+                        }
+                        if !YTMClient.isDurationText(existing.duration), !track.duration.isEmpty {
+                            LocalDatabaseManager.shared.setPlaylistItemDuration(itemID: existing.id, duration: track.duration)
                         }
                         continue
                     }
@@ -180,47 +194,87 @@ public final class PlaylistSyncManager {
     }
 
     private func pullLikedSongs(completion: @escaping () -> Void) {
-        YTMClient.shared.fetchTracks(browseId: "FEmusic_liked_songs") { [weak self] result in
-            guard let self = self else {
-                completion()
+        YTMClient.shared.fetchLikedMusic { [weak self] result in
+            guard let self else { completion(); return }
+            if case .success(let liked) = result, !liked.tracks.isEmpty {
+                self.mergeLikedSongs(liked.tracks)
+                if liked.complete { self.applyAccountUnlikes(liked.tracks) }
+                self.finishPull(completion)
                 return
             }
-            defer {
-                self.stateLock.lock()
-                self.isPullInProgress = false
-                self.stateLock.unlock()
-            }
-            switch result {
-            case .failure(let error):
-                Log.sync.error("Pull: failed to fetch liked songs: \(error)")
-                completion()
-            case .success(let tracks):
-                let now = Date().timeIntervalSince1970
-                var added = 0
-                for track in tracks {
-                    guard !track.videoId.isEmpty else { continue }
-                    if LocalDatabaseManager.shared.isLikedSong(videoId: track.videoId) { continue }
-                    LocalDatabaseManager.shared.addLikedSong(LikedSongRecord(
-                        videoId: track.videoId,
-                        title: track.title,
-                        artist: track.artist,
-                        album: track.album,
-                        artworkUrl: track.artworkUrl,
-                        duration: Self.parseDuration(track.duration),
-                        dateLiked: now,
-                        synced: true,
-                        sourceType: "ytm"
-                    ))
-                    added += 1
+            // Fall back to the older list. It only adds songs, never removes them.
+            YTMClient.shared.fetchTracks(browseId: "FEmusic_liked_songs") { [weak self] result in
+                guard let self else { completion(); return }
+                switch result {
+                case .success(let tracks):
+                    self.mergeLikedSongs(tracks)
+                case .failure(let error):
+                    Log.sync.error("Pull: failed to fetch liked songs: \(error)")
                 }
-                if added > 0 {
-                    Log.sync.info("Pull: imported \(added) liked song(s)")
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
-                    }
-                }
-                completion()
+                self.finishPull(completion)
             }
+        }
+    }
+
+    private func finishPull(_ completion: @escaping () -> Void) {
+        stateLock.lock()
+        isPullInProgress = false
+        stateLock.unlock()
+        completion()
+    }
+
+    private func mergeLikedSongs(_ tracks: [YTMClient.Track]) {
+        let now = Date().timeIntervalSince1970
+        let pendingUnlikes = PendingUnlikes.all
+        var added = 0
+        for track in tracks {
+            guard !track.videoId.isEmpty, !pendingUnlikes.contains(track.videoId) else { continue }
+            if LocalDatabaseManager.shared.isLikedSong(videoId: track.videoId) {
+                let seconds = Self.parseDuration(track.duration)
+                if seconds > 0 {
+                    LocalDatabaseManager.shared.fillLikedSongDuration(videoId: track.videoId, duration: seconds)
+                }
+                continue
+            }
+            LocalDatabaseManager.shared.addLikedSong(LikedSongRecord(
+                videoId: track.videoId,
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                artworkUrl: track.artworkUrl,
+                duration: Self.parseDuration(track.duration),
+                // Keeps the account's newest-first order.
+                dateLiked: now - Double(added) * 0.001,
+                synced: true,
+                sourceType: "ytm"
+            ))
+            added += 1
+        }
+        if added > 0 {
+            Log.sync.info("Pull: imported \(added) liked song(s)")
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
+            }
+        }
+    }
+
+    /// Removes songs unliked elsewhere. Only songs seen in an earlier account
+    /// fetch are candidates, so a partial response cannot wipe local likes.
+    private func applyAccountUnlikes(_ tracks: [YTMClient.Track]) {
+        let key = "MooziacLastAccountLikes"
+        let current = Set(tracks.map(\.videoId))
+        let previous = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        let gone = previous.subtracting(current)
+        // A sudden loss of most likes is more likely a bad response: change nothing.
+        if !previous.isEmpty && gone.count > max(5, previous.count / 2) { return }
+        UserDefaults.standard.set(Array(current), forKey: key)
+        guard !gone.isEmpty else { return }
+        for record in LocalDatabaseManager.shared.fetchLikedSongs()
+        where record.synced && record.sourceType != "local" && gone.contains(record.videoId) {
+            LocalDatabaseManager.shared.removeLikedSong(videoId: record.videoId)
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
         }
     }
 
@@ -498,8 +552,13 @@ public final class PlaylistSyncManager {
     }
 
     private func pushUnsyncedLikedSongs(completion: @escaping () -> Void) {
-        let unsynced = LocalDatabaseManager.shared.fetchUnsyncedLikedSongs()
-        pushUnsyncedLikedSongs(remaining: unsynced, completion: completion)
+        pushPendingUnlikes(Array(PendingUnlikes.all)) { [weak self] in
+            guard let self else { completion(); return }
+            // Local files without a YouTube ID cannot be liked on the account.
+            let unsynced = LocalDatabaseManager.shared.fetchUnsyncedLikedSongs()
+                .filter { PendingUnlikes.isVideoID($0.videoId) }
+            self.pushUnsyncedLikedSongs(remaining: unsynced, completion: completion)
+        }
     }
 
     private func pushUnsyncedLikedSongs(remaining: [LikedSongRecord], completion: @escaping () -> Void) {
@@ -522,6 +581,20 @@ public final class PlaylistSyncManager {
                 LocalDatabaseManager.shared.setLikedSongSynced(videoId: record.videoId)
             }
             self.pushUnsyncedLikedSongs(remaining: nextList, completion: completion)
+        }
+    }
+
+    private func pushPendingUnlikes(_ ids: [String], completion: @escaping () -> Void) {
+        guard let id = ids.first else { completion(); return }
+        YTMClient.shared.like(videoId: id, liked: false) { [weak self] result in
+            switch result {
+            case .success:
+                PendingUnlikes.remove(id)
+            case .failure(let error):
+                self?.recordPushFailure(error, context: "Failed to unlike \(id)")
+            }
+            guard let self else { completion(); return }
+            self.pushPendingUnlikes(Array(ids.dropFirst()), completion: completion)
         }
     }
 
@@ -590,5 +663,27 @@ enum PlaylistOrderPlanner {
                 "movedSetVideoIdSuccessor": desired[index + 1]
             ]
         }
+    }
+}
+
+/// Unlikes that the account has not confirmed yet, so a sync cannot bring them back.
+enum PendingUnlikes {
+    private static let key = "MooziacPendingUnlikes"
+
+    static func isVideoID(_ id: String) -> Bool {
+        id.count == 11 && !id.contains("/")
+    }
+
+    static var all: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    static func add(_ id: String) {
+        guard isVideoID(id) else { return }
+        UserDefaults.standard.set(Array(all.union([id])), forKey: key)
+    }
+
+    static func remove(_ id: String) {
+        UserDefaults.standard.set(Array(all.subtracting([id])), forKey: key)
     }
 }

@@ -980,7 +980,7 @@ final class NativeLocalPlayerView: NSView, AVPictureInPictureControllerDelegate 
     @objc private func loopTapped() {
         isLooping.toggle()
         if usingMPV { mpvLayer.setLoop(isLooping) }
-        loopButton.contentTintColor = isLooping ? NSColor(red: 1.0, green: 0.72, blue: 0.78, alpha: 1.0) : NSColor(white: 1, alpha: 0.6)
+        loopButton.contentTintColor = isLooping ? NativeTheme.youtubeRed : NSColor(white: 1, alpha: 0.6)
     }
 
     private func updateTracksButtonAvailability(available: Bool) {

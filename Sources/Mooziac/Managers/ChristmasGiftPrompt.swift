@@ -136,8 +136,7 @@ public final class ChristmasGiftWindowController: NSWindowController, NSWindowDe
     private static func makeFestiveIcon(size: CGFloat) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
             let appIcon = NSApp.applicationIconImage ?? Bundle.main.image(forResource: "MenuBarIcon")
-            appIcon?.draw(in: NSRect(x: 4, y: 2, width: size - 12, height: size - 12))
-            StatusItemManager.drawMiniSantaCap(origin: NSPoint(x: size * 0.42, y: size * 0.62), scale: size / 18.0 * 0.55)
+            appIcon?.draw(in: NSRect(x: 2, y: 2, width: size - 4, height: size - 4))
             return true
         }
         img.isTemplate = false

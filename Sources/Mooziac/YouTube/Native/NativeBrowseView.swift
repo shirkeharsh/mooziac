@@ -34,7 +34,7 @@ private final class ChannelLinkButton: NSButton {
     private func applyAttributedTitle() {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
-            .foregroundColor: isHovered ? NSColor.white : baseColor
+            .foregroundColor: isHovered ? NativeTheme.textPrimary : baseColor
         ]
         if isHovered {
             attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -232,8 +232,8 @@ private final class HeroShadeView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         gradient.colors = [
-            NSColor(red: 0.07, green: 0.04, blue: 0.16, alpha: 0.0).cgColor,
-            NSColor(red: 0.07, green: 0.04, blue: 0.16, alpha: 0.78).cgColor
+            NSColor.black.withAlphaComponent(0.0).cgColor,
+            NSColor.black.withAlphaComponent(0.74).cgColor
         ]
         gradient.locations = [0.25, 1.0]
         gradient.startPoint = CGPoint(x: 0.5, y: 1)
@@ -282,7 +282,7 @@ final class VideoCardView: NSView {
         badge.translatesAutoresizingMaskIntoConstraints = false
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 7
-        badge.layer?.backgroundColor = NSColor(red: 0.07, green: 0.04, blue: 0.16, alpha: 0.78).cgColor
+        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.76).cgColor
         thumb.addSubview(badge)
 
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -291,7 +291,7 @@ final class VideoCardView: NSView {
         badge.addSubview(badgeLabel)
 
         titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = NativeTheme.textPrimary
         titleLabel.maximumNumberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
 
@@ -363,6 +363,7 @@ final class VideoCardView: NSView {
         let fallback = video.kind == .video ? URL(string: "https://i.ytimg.com/vi/\(video.id)/hqdefault.jpg") : nil
         thumb.setURL(video.thumbnailURL, fallbackURL: fallback)
         titleLabel.stringValue = video.title
+        titleLabel.textColor = NativeTheme.textPrimary
 
         channelButton.configure(
             name: video.channel,
@@ -373,6 +374,7 @@ final class VideoCardView: NSView {
         var meta = video.meta
         if video.kind == .playlist { meta = meta.isEmpty ? "Playlist" : meta + " · Playlist" }
         metaLabel.stringValue = meta
+        metaLabel.textColor = NativeTheme.textSecondary
         metaLabel.isHidden = meta.isEmpty
 
         progress.progress = video.progress
@@ -382,7 +384,7 @@ final class VideoCardView: NSView {
         badgeLabel.stringValue = video.duration
         badge.layer?.backgroundColor = (video.isLive
             ? NativeTheme.youtubeRed.cgColor
-            : NSColor(red: 0.14, green: 0.05, blue: 0.09, alpha: 0.82).cgColor)
+            : NSColor.black.withAlphaComponent(0.76).cgColor)
     }
 
     func cancelHoverPreview() {
@@ -399,8 +401,8 @@ final class VideoCardView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         thumb.layer?.borderWidth = 1.5
-        thumb.layer?.borderColor = NSColor(white: 1, alpha: 0.45).cgColor
-        titleLabel.textColor = NSColor(red: 1.0, green: 0.84, blue: 0.88, alpha: 1.0)
+        thumb.layer?.borderColor = NativeTheme.glassBorder.cgColor
+        titleLabel.textColor = NativeTheme.youtubeRed
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -408,7 +410,7 @@ final class VideoCardView: NSView {
         if bounds.contains(pt) { return }
         thumb.layer?.borderWidth = 0
         thumb.layer?.borderColor = nil
-        titleLabel.textColor = .white
+        titleLabel.textColor = NativeTheme.textPrimary
     }
 
     override func resetCursorRects() {
@@ -486,11 +488,11 @@ final class ChannelHeaderView: NSView {
         }
 
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = NativeTheme.textPrimary
         titleLabel.lineBreakMode = .byTruncatingTail
 
         verifiedBadge.image = nativeSymbol(["checkmark.seal.fill"], pointSize: 15)
-        verifiedBadge.contentTintColor = NSColor(white: 1, alpha: 0.85)
+        verifiedBadge.contentTintColor = NativeTheme.textPrimary.withAlphaComponent(0.85)
         verifiedBadge.isHidden = true
 
         titleRow.orientation = .horizontal
@@ -504,7 +506,7 @@ final class ChannelHeaderView: NSView {
         statsLabel.lineBreakMode = .byTruncatingTail
 
         descLabel.font = .systemFont(ofSize: 12.5)
-        descLabel.textColor = NSColor(white: 1, alpha: 0.72)
+        descLabel.textColor = NativeTheme.textSecondary
         descLabel.lineBreakMode = .byTruncatingTail
         descLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -512,7 +514,7 @@ final class ChannelHeaderView: NSView {
         moreDescButton.isBordered = false
         moreDescButton.bezelStyle = .inline
         moreDescButton.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        moreDescButton.contentTintColor = .white
+        moreDescButton.contentTintColor = NativeTheme.textPrimary
         moreDescButton.target = self
         moreDescButton.action = #selector(moreDescTapped)
 
@@ -534,9 +536,9 @@ final class ChannelHeaderView: NSView {
         webButton.isBordered = false
         webButton.wantsLayer = true
         webButton.layer?.cornerRadius = 16
-        webButton.layer?.backgroundColor = NSColor(white: 1, alpha: 0.12).cgColor
+        webButton.layer?.backgroundColor = NativeTheme.glassStrongFill.cgColor
         webButton.image = nativeSymbol(["safari", "arrow.up.right.square"], pointSize: 14)
-        webButton.contentTintColor = .white
+        webButton.contentTintColor = NativeTheme.textPrimary
         webButton.toolTip = "Open Channel in Browser View"
         webButton.target = self
         webButton.action = #selector(webTapped)
@@ -629,8 +631,8 @@ final class ChannelHeaderView: NSView {
 
     private func applySubscribeAppearance(isSubscribed: Bool) {
         let title = isSubscribed ? "Subscribed ✓" : "Subscribe"
-        let fg: NSColor = isSubscribed ? .white : NSColor(white: 0.08, alpha: 1)
-        let bg: NSColor = isSubscribed ? NSColor(white: 1, alpha: 0.14) : .white
+        let fg: NSColor = isSubscribed ? NativeTheme.textPrimary : .white
+        let bg: NSColor = isSubscribed ? NativeTheme.glassStrongFill : NativeTheme.youtubeRed
         subscribeButton.layer?.backgroundColor = bg.cgColor
         subscribeButton.attributedTitle = NSAttributedString(
             string: "  \(title)  ",
@@ -652,9 +654,11 @@ final class ChannelHeaderView: NSView {
             btn.wantsLayer = true
             btn.layer?.cornerRadius = 15
             btn.layer?.backgroundColor = tab.isSelected
-                ? NSColor.white.cgColor
-                : NSColor(white: 1, alpha: 0.10).cgColor
-            let fg: NSColor = tab.isSelected ? NSColor(white: 0.08, alpha: 1) : .white
+                ? NativeTheme.textPrimary.cgColor
+                : NativeTheme.glassFill.cgColor
+            let fg: NSColor = tab.isSelected
+                ? (NativeTheme.textPrimary == .white ? NSColor(white: 0.08, alpha: 1) : .white)
+                : NativeTheme.textPrimary
             btn.attributedTitle = NSAttributedString(
                 string: "   \(tab.title)   ",
                 attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: fg]
@@ -733,10 +737,14 @@ final class NativeBrowseView: NSView, NSCollectionViewDataSource, NSCollectionVi
     var onDeleteLocal: ((NativeVideo) -> Void)?
     var onRemoveFromHistory: ((NativeVideo) -> Void)?
     var onClearHistory: (() -> Void)?
+    var onAddToPlaylist: ((NativeVideo, String) -> Void)?
+    var onCreatePlaylistAndAdd: ((NativeVideo) -> Void)?
+    var onRemoveFromPlaylist: ((NativeVideo, String) -> Void)?
     var onSelectChip: ((NativeChip) -> Void)?
     var onNeedMore: (() -> Void)?
     var onRetry: (() -> Void)?
     var isHistoryMode = false
+    var activeLibraryPlaylistId: String?
 
     private let scrollView = NSScrollView()
     private let collectionView = BrowseCollectionView()
@@ -894,6 +902,18 @@ final class NativeBrowseView: NSView, NSCollectionViewDataSource, NSCollectionVi
 
     func setLoading(_ loading: Bool) {
         if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+    }
+
+    func refreshTheme(isLight: Bool) {
+        layer?.backgroundColor = NSColor.clear.cgColor
+        spinner.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        retryButton.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        messageLabel.textColor = NativeTheme.textSecondary
+        collectionView.backgroundColors = [.clear]
+        scrollView.drawsBackground = false
+        scrollView.contentView.drawsBackground = false
+        collectionView.reloadData()
+        needsDisplay = true
     }
 
     func showMessage(_ text: String?, canRetry: Bool, preserveChips: Bool = false) {
@@ -1057,11 +1077,12 @@ final class NativeBrowseView: NSView, NSCollectionViewDataSource, NSCollectionVi
     private func contextMenu(for path: IndexPath) -> NSMenu? {
         guard path.section == 1, path.item < videos.count else { return nil }
         let video = videos[path.item]
+        let menu = NSMenu()
+        let play = menu.addItem(withTitle: "Play", action: #selector(ctxPlay(_:)), keyEquivalent: "")
+        play.target = self
+        play.representedObject = video
+
         if video.localFileURL != nil {
-            let menu = NSMenu()
-            let play = menu.addItem(withTitle: "Play", action: #selector(ctxPlay(_:)), keyEquivalent: "")
-            play.target = self
-            play.representedObject = video
             let finder = menu.addItem(withTitle: "Reveal in Finder", action: #selector(ctxReveal(_:)), keyEquivalent: "")
             finder.target = self
             finder.representedObject = video
@@ -1071,20 +1092,50 @@ final class NativeBrowseView: NSView, NSCollectionViewDataSource, NSCollectionVi
             del.representedObject = video
             return menu
         }
+
+        // Save to Library / Playlist submenu for any YouTube video card
+        let saveItem = menu.addItem(withTitle: "Save to Library / Playlist", action: nil, keyEquivalent: "")
+        let saveSub = NSMenu(title: "Save to Library / Playlist")
+        let playlists = YouTubeDatabaseManager.shared.fetchPlaylists()
+        for pl in playlists {
+            let item = NSMenuItem(title: pl.name, action: #selector(ctxAddToPlaylist(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = (video, pl.id)
+            saveSub.addItem(item)
+        }
+        if !playlists.isEmpty { saveSub.addItem(.separator()) }
+        let newPl = NSMenuItem(title: "+ New Playlist…", action: #selector(ctxCreatePlaylistAndAdd(_:)), keyEquivalent: "")
+        newPl.target = self
+        newPl.representedObject = video
+        saveSub.addItem(newPl)
+        saveItem.submenu = saveSub
+
+        if let pid = activeLibraryPlaylistId {
+            let removePl = menu.addItem(withTitle: "Remove from Playlist", action: #selector(ctxRemoveFromPlaylist(_:)), keyEquivalent: "")
+            removePl.target = self
+            removePl.representedObject = (video, pid)
+        }
+
+        if video.channelBrowseId != nil || !video.channel.isEmpty {
+            let chan = menu.addItem(withTitle: "Open Channel", action: #selector(ctxOpenChannel(_:)), keyEquivalent: "")
+            chan.target = self
+            chan.representedObject = video
+        }
+        if video.watchURL != nil {
+            let copy = menu.addItem(withTitle: "Copy Video Link", action: #selector(ctxCopyLink(_:)), keyEquivalent: "")
+            copy.target = self
+            copy.representedObject = video
+        }
+
         if isHistoryMode {
-            let menu = NSMenu()
-            let play = menu.addItem(withTitle: "Play", action: #selector(ctxPlay(_:)), keyEquivalent: "")
-            play.target = self
-            play.representedObject = video
+            menu.addItem(.separator())
             let remove = menu.addItem(withTitle: "Remove from Watch History", action: #selector(ctxRemoveHistory(_:)), keyEquivalent: "")
             remove.target = self
             remove.representedObject = video
-            menu.addItem(.separator())
             let clear = menu.addItem(withTitle: "Clear Watch History…", action: #selector(ctxClearHistory(_:)), keyEquivalent: "")
             clear.target = self
-            return menu
         }
-        return nil
+        return menu
     }
 
     @objc private func ctxPlay(_ sender: NSMenuItem) {
@@ -1101,5 +1152,29 @@ final class NativeBrowseView: NSView, NSCollectionViewDataSource, NSCollectionVi
     }
     @objc private func ctxClearHistory(_ sender: NSMenuItem) {
         onClearHistory?()
+    }
+    @objc private func ctxAddToPlaylist(_ sender: NSMenuItem) {
+        if let pair = sender.representedObject as? (NativeVideo, String) {
+            onAddToPlaylist?(pair.0, pair.1)
+        }
+    }
+    @objc private func ctxCreatePlaylistAndAdd(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? NativeVideo {
+            onCreatePlaylistAndAdd?(v)
+        }
+    }
+    @objc private func ctxRemoveFromPlaylist(_ sender: NSMenuItem) {
+        if let pair = sender.representedObject as? (NativeVideo, String) {
+            onRemoveFromPlaylist?(pair.0, pair.1)
+        }
+    }
+    @objc private func ctxOpenChannel(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? NativeVideo { onOpenChannel?(v) }
+    }
+    @objc private func ctxCopyLink(_ sender: NSMenuItem) {
+        if let v = sender.representedObject as? NativeVideo, let url = v.watchURL {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        }
     }
 }

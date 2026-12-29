@@ -4,12 +4,30 @@ import CryptoKit
 import ImageIO
 
 enum NativeTheme {
-    static let glassFill = NSColor(white: 1, alpha: 0.07)
-    static let glassStrongFill = NSColor(white: 1, alpha: 0.14)
-    static let glassBorder = NSColor(white: 1, alpha: 0.14)
-    static let textPrimary = NSColor.white
-    static let textSecondary = NSColor(white: 1, alpha: 0.66)
-    static let youtubeRed = NSColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
+    static var glassFill = NSColor(white: 1, alpha: 0.07)
+    static var glassStrongFill = NSColor(white: 1, alpha: 0.14)
+    static var glassBorder = NSColor(white: 1, alpha: 0.14)
+    static var textPrimary = NSColor.white
+    static var textSecondary = NSColor(white: 1, alpha: 0.66)
+    static var youtubeRed = NSColor.controlAccentColor
+
+    /// Syncs YouTube's native glass interface to Mooziac's exact active GlassPalette theme.
+    static func apply(
+        isLight: Bool,
+        accent: NSColor,
+        glassFill: NSColor? = nil,
+        glassStrongFill: NSColor? = nil,
+        glassBorder: NSColor? = nil,
+        textPrimary: NSColor? = nil,
+        textSecondary: NSColor? = nil
+    ) {
+        self.glassFill = glassFill ?? (isLight ? NSColor.black.withAlphaComponent(0.045) : NSColor(white: 1, alpha: 0.07))
+        self.glassStrongFill = glassStrongFill ?? (isLight ? NSColor.black.withAlphaComponent(0.09) : NSColor(white: 1, alpha: 0.14))
+        self.glassBorder = glassBorder ?? (isLight ? NSColor.black.withAlphaComponent(0.10) : NSColor(white: 1, alpha: 0.14))
+        self.textPrimary = textPrimary ?? (isLight ? NSColor.labelColor : .white)
+        self.textSecondary = textSecondary ?? (isLight ? NSColor.secondaryLabelColor : NSColor(white: 1, alpha: 0.66))
+        self.youtubeRed = accent
+    }
 }
 
 /// Frosted-looking rounded panel: soft white fill + hairline border over the gradient backdrop.
@@ -51,15 +69,15 @@ final class GradientBackdropView: NSView {
         wantsLayer = true
 
         base.colors = [
-            NSColor(red: 0.17, green: 0.08, blue: 0.115, alpha: 1).cgColor,
-            NSColor(red: 0.24, green: 0.11, blue: 0.16, alpha: 1).cgColor,
-            NSColor(red: 0.33, green: 0.15, blue: 0.215, alpha: 1).cgColor
+            NSColor(white: 0.08, alpha: 1).cgColor,
+            NSColor(white: 0.11, alpha: 1).cgColor,
+            NSColor(white: 0.14, alpha: 1).cgColor
         ]
         base.startPoint = CGPoint(x: 0, y: 1)
         base.endPoint = CGPoint(x: 1, y: 0)
 
-        for (glow, color) in [(pinkGlow, NSColor(red: 0.84, green: 0.33, blue: 0.41, alpha: 0.38)),
-                              (blueGlow, NSColor(red: 0.65, green: 0.22, blue: 0.33, alpha: 0.34))] {
+        for (glow, color) in [(pinkGlow, NSColor(white: 1.0, alpha: 0.06)),
+                              (blueGlow, NSColor(white: 1.0, alpha: 0.04))] {
             glow.type = .radial
             glow.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
             glow.startPoint = CGPoint(x: 0.5, y: 0.5)

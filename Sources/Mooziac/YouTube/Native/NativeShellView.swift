@@ -20,10 +20,11 @@ final class NativeShellView: NSView {
         case search(String)
         case downloads
         case watchHistory
+        case library(playlistId: String?)
 
         var continuationEndpoint: String {
             switch self {
-            case .browse, .channel, .downloads, .watchHistory: return "browse"
+            case .browse, .channel, .downloads, .watchHistory, .library: return "browse"
             case .search: return "search"
             }
         }
@@ -60,6 +61,7 @@ final class NativeShellView: NSView {
         localPlayer.setTrimmerPlaybackPaused(paused)
     }
     override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
     private var sidebarWidth: NSLayoutConstraint!
     private var contentTopToSidebar: NSLayoutConstraint!
     private var contentTopToEdge: NSLayoutConstraint!
@@ -68,17 +70,24 @@ final class NativeShellView: NSView {
     private var contentLeadingFlush: NSLayoutConstraint!
     private var browseLeadingToSidebar: NSLayoutConstraint!
     private var browseLeadingToEdge: NSLayoutConstraint!
+    private var browseTopToSidebar: NSLayoutConstraint!
+    private var browseTopToEdge: NSLayoutConstraint!
     private var contentTrailingNormal: NSLayoutConstraint!
     private var contentTrailingFlush: NSLayoutConstraint!
     private var contentBottomNormal: NSLayoutConstraint!
     private var contentBottomFlush: NSLayoutConstraint!
     private var isSidebarCollapsed = false
+    private var isEmbeddedMode = false
 
     private var current: Source?
     private var history: [Source] = []
+    private var searchParams: String?
+    private var searchParamsQuery = ""
+    private var searchFilters: [NativeSearchFilterGroup] = []
     private var currentChannelHeader: NativeChannelHeader?
     private var currentChannelTabs: [NativeChannelTab] = []
     private var historyObserver: NSObjectProtocol?
+    private var playlistsObserver: NSObjectProtocol?
     private var chips: [NativeChip] = []
     private var selectedChip: String?
     private var continuation: String?
@@ -127,7 +136,9 @@ final class NativeShellView: NSView {
         contentLeadingToEdge = contentArea.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
         contentLeadingFlush = contentArea.leadingAnchor.constraint(equalTo: leadingAnchor)
         browseLeadingToSidebar = browse.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 8)
-        browseLeadingToEdge = browse.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        browseLeadingToEdge = browse.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0)
+        browseTopToSidebar = browse.topAnchor.constraint(equalTo: sidebar.topAnchor)
+        browseTopToEdge = browse.topAnchor.constraint(equalTo: topAnchor)
         contentTrailingNormal = contentArea.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
         contentTrailingFlush = contentArea.trailingAnchor.constraint(equalTo: trailingAnchor)
         contentBottomNormal = contentArea.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
@@ -154,7 +165,7 @@ final class NativeShellView: NSView {
             contentTrailingNormal,
             contentBottomNormal,
 
-            browse.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            browseTopToSidebar,
             browseLeadingToSidebar,
             browse.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             browse.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -166,6 +177,7 @@ final class NativeShellView: NSView {
         topBar.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
         topBar.onLogoTap = { [weak self] in self?.select(.home) }
         topBar.onSearch = { [weak self] query in self?.search(query) }
+        sidebar.onSelectFilter = { [weak self] params in self?.applySearchFilter(params) }
         topBar.onAvatarTap = { [weak self] view in self?.onAvatarTap?(view) }
 
         browse.onOpen = { [weak self] video in
@@ -206,6 +218,27 @@ final class NativeShellView: NSView {
         browse.onClearHistory = { [weak self] in
             self?.confirmClearHistory()
         }
+        browse.onAddToPlaylist = { video, playlistId in
+            let ok = YouTubeDatabaseManager.shared.addVideoToPlaylist(
+                playlistId: playlistId,
+                videoId: video.id,
+                title: video.title,
+                channel: video.channel,
+                duration: 0
+            )
+            FloatingHUDWindowController.shared.showCustomTextOverlay(
+                text: ok ? "Saved to Library" : "Already in playlist"
+            )
+        }
+        browse.onCreatePlaylistAndAdd = { [weak self] video in
+            self?.promptCreatePlaylist(adding: video)
+        }
+        browse.onRemoveFromPlaylist = { [weak self] video, playlistId in
+            YouTubeDatabaseManager.shared.removeVideoFromPlaylist(playlistId: playlistId, videoId: video.id)
+            if case .library(let pid)? = self?.current {
+                self?.loadLibrary(playlistId: pid)
+            }
+        }
         browse.onSelectChip = { [weak self] chip in self?.selectChip(chip) }
         browse.onNeedMore = { [weak self] in self?.loadMore() }
         browse.onRetry = { [weak self] in self?.reloadCurrent() }
@@ -227,11 +260,22 @@ final class NativeShellView: NSView {
             guard let self, self.current == .watchHistory, !self.browse.isHidden else { return }
             self.loadWatchHistory()
         }
+        playlistsObserver = NotificationCenter.default.addObserver(
+            forName: YouTubeDatabaseManager.playlistsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, case .library(let pid)? = self.current, !self.browse.isHidden else { return }
+            self.loadLibrary(playlistId: pid)
+        }
     }
 
     deinit {
         if let historyObserver {
             NotificationCenter.default.removeObserver(historyObserver)
+        }
+        if let playlistsObserver {
+            NotificationCenter.default.removeObserver(playlistsObserver)
         }
     }
 
@@ -314,8 +358,64 @@ final class NativeShellView: NSView {
 
     // MARK: Navigation
 
+    func setEmbeddedMode(_ embedded: Bool) {
+        isEmbeddedMode = embedded
+        backdrop.isHidden = embedded
+        topBar.isHidden = embedded
+        sidebar.isHidden = embedded || !browse.isHidden
+        if embedded {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            contentArea.layer?.backgroundColor = NSColor.clear.cgColor
+            browse.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+        browseTopToSidebar.isActive = !embedded
+        browseTopToEdge.isActive = embedded
+        if embedded {
+            contentTopToSidebar.isActive = false
+            contentTopToEdge.isActive = true
+        } else {
+            contentTopToEdge.isActive = false
+            contentTopToSidebar.isActive = true
+        }
+        syncSidebarLeadingConstraints()
+        layoutSubtreeIfNeeded()
+    }
+
+    func applyHostTheme(
+        isLight: Bool,
+        accent: NSColor,
+        glassFill: NSColor? = nil,
+        glassStrongFill: NSColor? = nil,
+        glassBorder: NSColor? = nil,
+        textPrimary: NSColor? = nil,
+        textSecondary: NSColor? = nil
+    ) {
+        appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        NativeTheme.apply(
+            isLight: isLight,
+            accent: accent,
+            glassFill: glassFill,
+            glassStrongFill: glassStrongFill,
+            glassBorder: glassBorder,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary
+        )
+        layer?.backgroundColor = NSColor.clear.cgColor
+        contentArea.layer?.backgroundColor = NSColor.clear.cgColor
+        browse.refreshTheme(isLight: isLight)
+        needsDisplay = true
+    }
+
+    func selectDestination(_ destination: NativeDestination) {
+        select(destination)
+    }
+
+    func performExternalSearch(_ query: String) {
+        search(query)
+    }
+
     private func syncSidebarLeadingConstraints() {
-        let showSidebar = !sidebar.isHidden
+        let showSidebar = !isEmbeddedMode && !sidebar.isHidden
         contentLeadingToEdge.isActive = false
         contentLeadingToSidebar.isActive = false
         contentLeadingToSidebar.isActive = showSidebar
@@ -329,10 +429,10 @@ final class NativeShellView: NSView {
 
     func setLocalPlayerFullscreen(_ fullscreen: Bool) {
         if fullscreen { hideSearchSuggestions() }
-        topBar.isHidden = fullscreen
-        sidebar.isHidden = fullscreen || !browse.isHidden
+        topBar.isHidden = fullscreen || isEmbeddedMode
+        sidebar.isHidden = fullscreen || isEmbeddedMode || !browse.isHidden
         contentArea.layer?.cornerRadius = fullscreen ? 0 : 22
-        if fullscreen {
+        if fullscreen || isEmbeddedMode {
             contentTopToSidebar.isActive = false
             contentLeadingToSidebar.isActive = false
             contentLeadingToEdge.isActive = false
@@ -361,12 +461,12 @@ final class NativeShellView: NSView {
     func setBrowseVisible(_ visible: Bool) {
         browse.isHidden = !visible
         if visible {
-            topBar.isHidden = false
+            topBar.isHidden = isEmbeddedMode
             sidebarWidth.constant = isSidebarCollapsed ? 76 : 224
             sidebar.setCollapsed(isSidebarCollapsed)
         }
         // Give the web player full width when watching a video when not on Home.
-        sidebar.isHidden = !visible
+        sidebar.isHidden = isEmbeddedMode || !visible
         syncSidebarLeadingConstraints()
         layoutSubtreeIfNeeded()
     }
@@ -584,8 +684,114 @@ final class NativeShellView: NSView {
         }
     }
 
+    private func loadLibrary(playlistId: String?) {
+        current = .library(playlistId: playlistId)
+        generation += 1
+        let gen = generation
+        resetPagination()
+        browse.isHistoryMode = false
+        browse.activeLibraryPlaylistId = playlistId
+        sidebar.setSelected(.library)
+        browse.clearForLoading()
+        browse.setLoading(true)
+        onNavigationStateChange?()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let playlists = YouTubeDatabaseManager.shared.fetchPlaylists()
+            var libChips: [NativeChip] = [NativeChip(title: "All Saved", token: "lib:all", isSelected: playlistId == nil)]
+            for pl in playlists {
+                libChips.append(NativeChip(title: "\(pl.name) (\(pl.itemCount))", token: "lib:\(pl.id)", isSelected: playlistId == pl.id))
+            }
+            libChips.append(NativeChip(title: "+ New Playlist", token: "lib:new", isSelected: false))
+
+            let records: [LocalPlaylistItemRecord]
+            let activeTitle: String
+            if let pid = playlistId, let pl = playlists.first(where: { $0.id == pid }) {
+                records = YouTubeDatabaseManager.shared.fetchPlaylistVideos(playlistId: pid)
+                activeTitle = "\(pl.name) (\(pl.itemCount))"
+            } else {
+                var seen = Set<String>()
+                var all: [LocalPlaylistItemRecord] = []
+                for pl in playlists {
+                    for item in YouTubeDatabaseManager.shared.fetchPlaylistVideos(playlistId: pl.id) {
+                        if seen.insert(item.videoId).inserted {
+                            all.append(item)
+                        }
+                    }
+                }
+                records = all
+                activeTitle = "All Saved"
+            }
+
+            let items: [NativeVideo] = records.map { r in
+                NativeVideo(
+                    id: r.videoId,
+                    kind: .video,
+                    title: r.title,
+                    channel: r.channel.isEmpty ? "YouTube" : r.channel,
+                    meta: "Saved in Library",
+                    duration: Self.formatDuration(r.duration),
+                    thumbnailURL: URL(string: r.artworkUrl.isEmpty ? "https://i.ytimg.com/vi/\(r.videoId)/hqdefault.jpg" : r.artworkUrl),
+                    isLive: false,
+                    progress: 0,
+                    localFileURL: nil
+                )
+            }
+
+            DispatchQueue.main.async {
+                guard let self, case .library = self.current, self.generation == gen else { return }
+                self.browse.setLoading(false)
+                self.chips = libChips
+                self.selectedChip = activeTitle
+                if items.isEmpty {
+                    self.browse.setContent(hero: nil, videos: [], chips: libChips, selectedChip: activeTitle)
+                    self.browse.showMessage("No saved videos here yet.\nRight-click any video to save it to your Library or a playlist.", canRetry: false, preserveChips: true)
+                } else {
+                    self.browse.setContent(hero: nil, videos: items, chips: libChips, selectedChip: activeTitle)
+                }
+            }
+        }
+    }
+
+    private func promptCreatePlaylist(adding video: NativeVideo?) {
+        let alert = NSAlert()
+        alert.messageText = "New YouTube Playlist"
+        alert.informativeText = "Enter a name for your playlist."
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.placeholderString = "Watch Later"
+        alert.accessoryView = input
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return }
+            let pid = YouTubeDatabaseManager.shared.createPlaylist(name: name)
+            if let video {
+                _ = YouTubeDatabaseManager.shared.addVideoToPlaylist(
+                    playlistId: pid,
+                    videoId: video.id,
+                    title: video.title,
+                    channel: video.channel,
+                    duration: 0
+                )
+                FloatingHUDWindowController.shared.showCustomTextOverlay(text: "Saved to \(name)")
+            } else {
+                loadLibrary(playlistId: pid)
+            }
+        }
+    }
+
     private func select(_ destination: NativeDestination) {
+        updateFilters([])
         closeLocalPlayer()
+        if destination == .library {
+            onWillNavigateNative?()
+            topBar.setQuery("")
+            let src = Source.library(playlistId: nil)
+            if history.last != src { history.append(src) }
+            loadLibrary(playlistId: nil)
+            return
+        }
         if destination == .downloads {
             onWillNavigateNative?()
             topBar.setQuery("")
@@ -614,6 +820,57 @@ final class NativeShellView: NSView {
         onWillNavigateNative?()
         let source = Source.search(query)
         if history.last != source { history.append(source) }
+        load(source)
+    }
+
+    private func updateFilters(_ groups: [NativeSearchFilterGroup]) {
+        searchFilters = groups
+        sidebar.setFilters(groups, isFiltering: searchParams != nil)
+    }
+
+    /// The same filters as a menu, for the Mooziac window's left panel.
+    func presentSearchFilterMenu(from anchor: NSView) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func addLabel(_ title: String) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        if searchFilters.isEmpty {
+            addLabel("Search for something first")
+        }
+        for group in searchFilters {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            addLabel(group.title)
+            for filter in group.filters {
+                let item = NSMenuItem(title: filter.title, action: #selector(onFilterMenuItem(_:)), keyEquivalent: "")
+                item.target = self
+                item.indentationLevel = 1
+                item.state = filter.isSelected ? .on : .off
+                item.representedObject = filter.params
+                item.isEnabled = !filter.isSelected
+                menu.addItem(item)
+            }
+        }
+        if searchParams != nil {
+            menu.addItem(.separator())
+            let clear = NSMenuItem(title: "Clear filters", action: #selector(onFilterMenuItem(_:)), keyEquivalent: "")
+            clear.target = self
+            menu.addItem(clear)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.maxX, y: anchor.bounds.midY), in: anchor)
+    }
+
+    @objc private func onFilterMenuItem(_ sender: NSMenuItem) {
+        if !isBrowseVisible { onWillNavigateNative?() }
+        applySearchFilter(sender.representedObject as? String)
+    }
+
+    private func applySearchFilter(_ params: String?) {
+        guard let source = current, case .search(let query) = source else { return }
+        searchParams = params
+        searchParamsQuery = query
         load(source)
     }
 
@@ -689,6 +946,17 @@ final class NativeShellView: NSView {
     }
 
     private func selectChip(_ chip: NativeChip) {
+        if let token = chip.token, token.hasPrefix("lib:") {
+            let id = String(token.dropFirst(4))
+            if id == "new" {
+                promptCreatePlaylist(adding: nil)
+            } else if id == "all" {
+                loadLibrary(playlistId: nil)
+            } else {
+                loadLibrary(playlistId: id)
+            }
+            return
+        }
         selectedChip = chip.title
         let activeSource = current ?? .browse(Self.homeID)
         // The first chip ("All") has no token: it simply means reloading the active feed.
@@ -724,6 +992,12 @@ final class NativeShellView: NSView {
     }
 
     private func load(_ source: Source, keepChips: Bool = false) {
+        // Filters belong to one search: drop them when moving to anything else.
+        if source != .search(searchParamsQuery) {
+            searchParams = nil
+            searchParamsQuery = ""
+        }
+        if source != current { updateFilters([]) }
         current = source
         generation += 1
         let gen = generation
@@ -733,20 +1007,28 @@ final class NativeShellView: NSView {
         switch source {
         case .browse(let id):
             browse.isHistoryMode = false
+            browse.activeLibraryPlaylistId = nil
             sidebar.setSelected(NativeDestination.allCases.first { $0.browseId == id })
         case .channel:
             browse.isHistoryMode = false
+            browse.activeLibraryPlaylistId = nil
             sidebar.setSelected(nil)
             topBar.setQuery("")
         case .search(let query):
             browse.isHistoryMode = false
+            browse.activeLibraryPlaylistId = nil
             sidebar.setSelected(nil)
             topBar.setQuery(query)
         case .downloads:
+            browse.activeLibraryPlaylistId = nil
             loadDownloads()
             return
         case .watchHistory:
+            browse.activeLibraryPlaylistId = nil
             loadWatchHistory()
+            return
+        case .library(let playlistId):
+            loadLibrary(playlistId: playlistId)
             return
         }
 
@@ -781,8 +1063,8 @@ final class NativeShellView: NSView {
         case .browse(let id): InnerTubeClient.shared.browse(id: id, completion: handler)
         case .channel(let id, _, let params, _):
             InnerTubeClient.shared.browse(id: id, params: params, completion: handler)
-        case .search(let query): InnerTubeClient.shared.search(query: query, completion: handler)
-        case .downloads, .watchHistory: break
+        case .search(let query): InnerTubeClient.shared.search(query: query, params: searchParams, completion: handler)
+        case .downloads, .watchHistory, .library: break
         }
     }
 
@@ -860,6 +1142,11 @@ final class NativeShellView: NSView {
             currentChannelTabs = []
         }
 
+        if case .search = source, source == current {
+            updateFilters(page.searchFilters)
+            BridgeIssueLogger.shared.info("YT_SEARCH", "filter groups received: \(page.searchFilters.count)")
+        }
+
         guard !page.videos.isEmpty || currentChannelHeader != nil else {
             browse.showMessage(emptyMessage(for: source), canRetry: true)
             return
@@ -874,8 +1161,10 @@ final class NativeShellView: NSView {
             chips = []
         }
 
-        let hero = showHero ? page.videos.first : nil
-        let grid = showHero ? Array(page.videos.dropFirst()) : page.videos
+        // Home shows the last played video in the large banner, falling back to the feed's first video.
+        let lastPlayed = showHero ? lastPlayedVideo() : nil
+        let hero = showHero ? (lastPlayed ?? page.videos.first) : nil
+        let grid = showHero ? page.videos.filter { $0.id != hero?.id } : page.videos
         browse.setContent(
             hero: hero,
             channelHeader: currentChannelHeader,
@@ -890,10 +1179,32 @@ final class NativeShellView: NSView {
         }
     }
 
+    /// Read from the saved watch history, so it survives app restarts.
+    private func lastPlayedVideo() -> NativeVideo? {
+        guard let record = YouTubeDatabaseManager.shared.fetchHistory(limit: 1).first else { return nil }
+        let position = record.lastPosition
+        let finished = record.duration > 0 && position >= record.duration * 0.95
+        let resume = (position > 5 && !finished) ? Int(position) : 0
+        var video = NativeVideo(
+            id: record.videoId,
+            kind: .video,
+            title: record.title,
+            channel: record.channel.isEmpty ? "YouTube" : record.channel,
+            meta: resume > 0 ? "Continue from \(Self.formatDuration(position))" : "Watched \(record.relativePlayedTimeString)",
+            duration: Self.formatDuration(record.duration),
+            thumbnailURL: URL(string: record.artworkUrl),
+            isLive: false,
+            progress: record.duration > 0 ? min(max(position / record.duration, 0), 1) : 0
+        )
+        video.resumeSeconds = resume
+        return video
+    }
+
     private func emptyMessage(for source: Source) -> String {
         switch source {
         case .search(let q): return "No results for “\(q)”."
         case .downloads: return "No downloaded videos yet."
+        case .library: return "No saved videos yet.\nRight-click any video to save it to your Library or a playlist."
         case .watchHistory: return "No watch history yet."
         case .browse(let id):
             if id == Self.homeID { return "Nothing to show yet.\nTry again in a moment." }

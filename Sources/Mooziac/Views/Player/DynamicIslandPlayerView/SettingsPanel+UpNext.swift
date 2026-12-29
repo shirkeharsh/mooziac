@@ -6,7 +6,7 @@ import AppKit
 /// `sourceIndex` is the position in the engine's own list (YouTube Music queue,
 /// autoplay suggestions, or the native offline queue) and is what playback actions use.
 struct UpNextEntry: Equatable {
-    enum Kind { case queue, autoplay, offline, jam }
+    enum Kind { case queue, bridge, bridgeQueued, autoplay, offline, jam }
 
     var id: String
     var kind: Kind
@@ -75,6 +75,12 @@ extension DynamicIslandPlayerView {
             DispatchQueue.main.async { completion(entries) }
             return
         }
+        let bridge = BridgePlayerEngine.shared
+        if bridge.activeStream != nil || bridge.nextUpTrack != nil {
+            let entries = Self.bridgeUpNextEntries()
+            DispatchQueue.main.async { completion(entries) }
+            return
+        }
         NowPlayingManager.shared.fetchUpNextSnapshot { snapshot in
             var entries = DynamicIslandPlayerView.makeUpNextEntries(from: snapshot)
             if entries.isEmpty {
@@ -83,6 +89,58 @@ extension DynamicIslandPlayerView {
             }
             completion(entries)
         }
+    }
+
+    private static func bridgeUpNextEntries() -> [UpNextEntry] {
+        let bridge = BridgePlayerEngine.shared
+        var result: [UpNextEntry] = []
+        let state = NowPlayingManager.shared.currentState
+        let curTitle = (bridge.activeStream?.matchedTitle.isEmpty == false ? bridge.activeStream!.matchedTitle : (bridge.activeQuery?.title ?? state.title))
+        let curArtist = (bridge.activeStream?.matchedArtist.isEmpty == false ? bridge.activeStream!.matchedArtist : (bridge.activeQuery?.artist ?? state.artist))
+        let curVid = bridge.activeQuery?.videoId ?? state.videoId
+        if !curTitle.isEmpty && curTitle != "Not Playing" {
+            let curDur = bridge.duration > 0 ? formatUpNextDuration(bridge.duration) : ""
+            result.append(UpNextEntry(
+                id: "bc-\(curVid)",
+                kind: .bridge,
+                sourceIndex: -1,
+                title: curTitle,
+                artist: curArtist,
+                duration: curDur,
+                videoId: curVid,
+                isCurrent: true,
+                track: nil
+            ))
+        }
+        let userItems = bridge.userQueue
+        for (idx, q) in userItems.enumerated() {
+            result.append(UpNextEntry(
+                id: "bu-\(idx)-\(q.videoId)-\(q.title)",
+                kind: .bridgeQueued,
+                sourceIndex: idx,
+                title: q.title,
+                artist: q.artist,
+                duration: q.durationSec > 0 ? formatUpNextDuration(q.durationSec) : "",
+                videoId: q.videoId,
+                isCurrent: false,
+                track: nil
+            ))
+        }
+        let radioOffset = userItems.count
+        for (idx, q) in bridge.upNextQueue.enumerated() {
+            result.append(UpNextEntry(
+                id: "br-\(idx)-\(q.videoId)",
+                kind: .bridge,
+                sourceIndex: radioOffset + idx,
+                title: q.title,
+                artist: q.artist,
+                duration: q.durationSec > 0 ? formatUpNextDuration(q.durationSec) : "",
+                videoId: q.videoId,
+                isCurrent: false,
+                track: nil
+            ))
+        }
+        return result
     }
 
     private func jamUpNextEntries() -> [UpNextEntry] {
@@ -1697,6 +1755,8 @@ extension DynamicIslandPlayerView {
         case .queue:
             NowPlayingManager.shared.playQueueTarget(index: entry.sourceIndex, videoId: entry.videoId)
             ensureQueueSongStarted(entry)
+        case .bridge, .bridgeQueued:
+            BridgePlayerEngine.shared.playFromCombinedQueue(at: entry.sourceIndex)
         case .autoplay:
             NowPlayingManager.shared.playAutomixItem(at: entry.sourceIndex)
         case .offline:
@@ -1721,7 +1781,11 @@ extension DynamicIslandPlayerView {
                 return
             }
             if !entry.videoId.isEmpty {
-                container.navigateToVideo(videoId: entry.videoId)
+                if StreamBridgeResolver.shared.isHookEnabled {
+                    PlaylistManager.shared.playOnlineVideo(videoId: entry.videoId, overrideTitle: entry.title, overrideArtist: entry.artist)
+                } else {
+                    container.navigateToVideo(videoId: entry.videoId)
+                }
             } else if !entry.title.isEmpty {
                 let query = entry.artist.isEmpty ? entry.title : "\(entry.title) \(entry.artist)"
                 StatusItemManager.shared?.mainViewController.playSearchQuery(query)
@@ -1739,6 +1803,8 @@ extension DynamicIslandPlayerView {
         switch entry.kind {
         case .queue:
             NowPlayingManager.shared.removeQueueItem(at: entry.sourceIndex)
+        case .bridge, .bridgeQueued:
+            BridgePlayerEngine.shared.removeFromCombinedQueue(at: entry.sourceIndex)
         case .offline:
             if let track = entry.track {
                 NativeAudioPlayer.shared.removeFromQueue(trackID: track.id)
@@ -1798,7 +1864,8 @@ extension DynamicIslandPlayerView {
         let destination = old[toPos]
 
         // The playing song stays on top and suggestions can't move: put things back.
-        guard moved.canModify, destination.kind == moved.kind, !destination.isCurrent else {
+        let bothBridge = (moved.kind == .bridge || moved.kind == .bridgeQueued) && (destination.kind == .bridge || destination.kind == .bridgeQueued)
+        guard moved.canModify, (destination.kind == moved.kind || bothBridge), !destination.isCurrent else {
             showToastBanner(message: "⚠️ Songs can only be moved below the playing song", isWarning: true)
             upNextRenderedSignature = ""
             refreshPlaylistsSection(filterQuery: playlistSearchField?.stringValue ?? "")
@@ -1808,6 +1875,8 @@ extension DynamicIslandPlayerView {
         switch moved.kind {
         case .queue:
             NowPlayingManager.shared.moveQueueItem(from: moved.sourceIndex, to: destination.sourceIndex)
+        case .bridge, .bridgeQueued:
+            BridgePlayerEngine.shared.moveInCombinedQueue(from: moved.sourceIndex, to: destination.sourceIndex)
         case .offline:
             NativeAudioPlayer.shared.moveInQueue(from: moved.sourceIndex, to: destination.sourceIndex)
         case .jam:
@@ -1984,6 +2053,8 @@ final class UpNextRowView: NSView {
         case .autoplay: artistText = entry.artist.isEmpty ? "Autoplay suggestion" : "\(entry.artist) • Autoplay"
         case .offline: artistText = entry.artist.isEmpty ? "Offline Audio" : entry.artist
         case .queue: artistText = entry.artist.isEmpty ? "YouTube Music" : entry.artist
+        case .bridgeQueued: artistText = entry.artist.isEmpty ? "Queued" : "\(entry.artist) • Queued"
+        case .bridge: artistText = entry.artist.isEmpty ? "Up Next" : entry.artist
         case .jam:
             let base = entry.artist.isEmpty ? "YouTube Music" : entry.artist
             if let by = entry.addedBy, !by.isEmpty {

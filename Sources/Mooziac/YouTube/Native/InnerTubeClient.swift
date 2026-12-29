@@ -223,8 +223,12 @@ final class InnerTubeClient: NSObject, WKNavigationDelegate {
         request(endpoint: "browse", body: body, completion: completion)
     }
 
-    func search(query: String, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
-        request(endpoint: "search", body: ["query": query], completion: completion)
+    func search(query: String, params: String? = nil, completion: @escaping (Result<NativeFeedPage, Error>) -> Void) {
+        var body: [String: Any] = ["query": query]
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        request(endpoint: "search", body: body, completion: completion)
     }
 
     /// `endpoint` is "browse" or "search", whichever produced the token.
@@ -372,11 +376,44 @@ enum InnerTubeParser {
         }
 
         walk(root)
+        page.searchFilters = searchFilters(from: root)
         if let rootDict = root as? [String: Any] {
             page.channelTabs = extractChannelTabs(from: rootDict)
             page.channelHeader = extractChannelHeader(from: rootDict, fallbackChannelId: page.channelTabs.first?.browseId)
         }
         return page
+    }
+
+    /// The filter menu YouTube sends with search results. Each option carries its own `params`.
+    private static func searchFilters(from root: Any) -> [NativeSearchFilterGroup] {
+        var groups: [NativeSearchFilterGroup] = []
+
+        func walk(_ node: Any) {
+            if let array = node as? [Any] {
+                array.forEach(walk)
+                return
+            }
+            guard let dict = node as? [String: Any] else { return }
+            guard let group = dict["searchFilterGroupRenderer"] as? [String: Any] else {
+                dict.values.forEach(walk)
+                return
+            }
+            let filters = (group["filters"] as? [[String: Any]] ?? []).compactMap { item -> NativeSearchFilter? in
+                guard let f = item["searchFilterRenderer"] as? [String: Any] else { return nil }
+                let title = text(f["label"])
+                let endpoint = (f["navigationEndpoint"] as? [String: Any])?["searchEndpoint"] as? [String: Any]
+                let params = endpoint?["params"] as? String
+                let selected = (f["status"] as? String) == "FILTER_STATUS_SELECTED"
+                guard !title.isEmpty, params != nil || selected else { return nil }
+                return NativeSearchFilter(title: title, params: params, isSelected: selected)
+            }
+            if !filters.isEmpty {
+                groups.append(NativeSearchFilterGroup(title: text(group["title"]), filters: filters))
+            }
+        }
+
+        walk(root)
+        return groups
     }
 
     // MARK: Helpers

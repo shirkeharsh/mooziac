@@ -24,6 +24,8 @@ public final class MooziacConnectServer {
     private var stateTimer: Timer?
     private var beaconTimer: Timer?
     private var udpSocket: Int32 = -1
+    /// A handoff whose seek is still waiting for the new video to load (main thread only).
+    private var pendingTransfer: (id: String, position: Double, play: Bool)?
     private let queue = DispatchQueue(label: "app.mooziac.connect", qos: .userInitiated)
 
     public var connectedCount: Int { authenticated.count }
@@ -130,7 +132,8 @@ public final class MooziacConnectServer {
             "v": 1,
             "name": deviceName,
             "os": "macOS",
-            "port": Int(Self.controlPort)
+            "port": Int(Self.controlPort),
+            "pin": pin
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
         var addr = sockaddr_in()
@@ -250,8 +253,10 @@ public final class MooziacConnectServer {
             let np = NowPlayingManager.shared
             switch action {
             case "play":
+                self.pendingTransfer?.play = true
                 if !np.currentState.isPlaying { np.togglePlayPause() }
             case "pause":
+                self.pendingTransfer?.play = false
                 if np.currentState.isPlaying { np.togglePlayPause() }
             case "toggle":
                 np.togglePlayPause()
@@ -260,6 +265,7 @@ public final class MooziacConnectServer {
             case "prev":
                 np.previousTrack()
             case "seek":
+                self.pendingTransfer = nil
                 if let sec = (obj["value"] as? NSNumber)?.doubleValue {
                     np.seek(to: max(0, sec))
                 }
@@ -271,10 +277,50 @@ public final class MooziacConnectServer {
                 if let vid = obj["videoId"] as? String, !vid.isEmpty {
                     let title = obj["title"] as? String ?? ""
                     let artist = obj["artist"] as? String ?? ""
-                    np.playOnlineVideoId(vid, title: title, artist: artist, artworkUrl: "", autoplay: true)
+                    let artworkUrl = obj["artworkUrl"] as? String ?? ""
+                    np.playOnlineVideoId(vid, title: title, artist: artist, artworkUrl: artworkUrl, autoplay: true)
+                }
+            case "transfer_playback":
+                if let vid = obj["videoId"] as? String, !vid.isEmpty {
+                    let title = obj["title"] as? String ?? ""
+                    let artist = obj["artist"] as? String ?? ""
+                    let artworkUrl = obj["artworkUrl"] as? String ?? ""
+                    let shouldPlay = (obj["isPlaying"] as? Bool) ?? true
+                    let posSec = ((obj["positionMs"] as? NSNumber)?.doubleValue ?? 0) / 1000.0
+                    if let vol = (obj["volume"] as? NSNumber)?.doubleValue {
+                        AppVolumeManager.shared.setEffectiveVolume(Float(max(0.0, min(1.0, vol))))
+                    }
+                    np.playOnlineVideoId(vid, title: title, artist: artist, artworkUrl: artworkUrl, autoplay: shouldPlay)
+                    if posSec > 0.5 {
+                        self.pendingTransfer = (vid, posSec, shouldPlay)
+                        self.seekWhenLoaded(vid, attempt: 0)
+                    } else {
+                        self.pendingTransfer = nil
+                    }
                 }
             default:
                 break
+            }
+        }
+    }
+
+    /// Seeks once the transferred video is really loaded instead of after a fixed delay.
+    private func seekWhenLoaded(_ videoId: String, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self = self, let pending = self.pendingTransfer, pending.id == videoId else { return }
+            let np = NowPlayingManager.shared
+            let st = np.currentState
+            guard st.videoId == videoId else {
+                self.pendingTransfer = nil
+                return
+            }
+            let loaded = attempt >= 3 && st.duration > pending.position && (st.isPlaying || !pending.play)
+            if loaded || attempt >= 25 {
+                np.seek(to: pending.position)
+                if !pending.play { np.setRemotePlayState(isPlaying: false) }
+                self.pendingTransfer = nil
+            } else {
+                self.seekWhenLoaded(videoId, attempt: attempt + 1)
             }
         }
     }
@@ -306,7 +352,7 @@ public final class MooziacConnectServer {
 
     private func buildStatePayload() -> [String: Any] {
         let st = NowPlayingManager.shared.currentState
-        return [
+        var payload: [String: Any] = [
             "type": "state",
             "name": deviceName,
             "os": "macOS",
@@ -319,6 +365,13 @@ public final class MooziacConnectServer {
             "durationMs": Int64(max(0, st.duration * 1000)),
             "volume": Double(max(0.0, min(1.0, AppVolumeManager.shared.getEffectiveVolume())))
         ]
+        // While loading a handoff, report the target instead of 0 or the previous song's timing.
+        if let pending = pendingTransfer, pending.id == st.videoId {
+            payload["positionMs"] = Int64(pending.position * 1000)
+            payload["durationMs"] = Int64(0)
+            payload["isPlaying"] = pending.play
+        }
+        return payload
     }
 
     private func notifyStatus() {

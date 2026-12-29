@@ -307,8 +307,8 @@ public final class YouTubeDatabaseManager {
         dbQueue.async { [weak self] in
             guard let self = self, let db = self.db else { return }
 
-            // 15-second debounce per video (kept on the database queue so only one thread touches it)
-            if self.lastLoggedVideoId == cleanVid && now - self.lastLoggedAt < 15 { return }
+            // 5-second debounce per video (kept on the database queue so only one thread touches it)
+            if self.lastLoggedVideoId == cleanVid && now - self.lastLoggedAt < 5 { return }
             self.lastLoggedVideoId = cleanVid
             self.lastLoggedAt = now
 

@@ -4,11 +4,29 @@ import QuartzCore
 final class InteractiveArtworkImageView: NSImageView {
     var onClick: (() -> Void)?
     var onTwoFingerTap: (() -> Void)?
+    var onRightClick: ((NSEvent) -> Void)?
     var onMouseMove: (() -> Void)?
     private var trackingArea: NSTrackingArea?
     private var twoFingerTouchStartTime: TimeInterval?
     private var twoFingerTouchStartPositions: [ObjectIdentifier: NSPoint] = [:]
     private var lastTwoFingerTriggerTime: CFTimeInterval = 0
+
+    /// Covers the large hero box edge to edge (NSImageView itself can only fit or stretch).
+    private let fillView = PassthroughFillView()
+
+    override var image: NSImage? {
+        didSet { fillView.layer?.contents = image }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillView.frame = bounds
+        // The small 44pt thumbnail keeps showing the complete image.
+        fillView.isHidden = bounds.width < 100
+        CATransaction.commit()
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -28,6 +46,13 @@ final class InteractiveArtworkImageView: NSImageView {
         // the complete image in its bounds instead of silently cropping it.
         layer?.contentsGravity = .resizeAspect
         imageScaling = .scaleProportionallyUpOrDown
+        fillView.wantsLayer = true
+        fillView.layer?.contentsGravity = .resizeAspectFill
+        fillView.layer?.masksToBounds = true
+        fillView.layer?.zPosition = 1
+        fillView.layer?.contents = image
+        fillView.isHidden = true
+        addSubview(fillView)
         allowedTouchTypes = [.indirect]
         wantsRestingTouches = false
     }
@@ -72,7 +97,11 @@ final class InteractiveArtworkImageView: NSImageView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        triggerTwoFingerTap()
+        if let onRightClick {
+            onRightClick(event)
+        } else {
+            triggerTwoFingerTap()
+        }
     }
 
     override func touchesBegan(with event: NSEvent) {
@@ -131,4 +160,8 @@ final class InteractiveArtworkImageView: NSImageView {
         anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(anim, forKey: "artworkBounce")
     }
+}
+
+private final class PassthroughFillView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

@@ -73,7 +73,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         state = .active
         appearance = NSAppearance(named: .darkAqua)
 
-        themeOverlayLayer.backgroundColor = NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
+        themeOverlayLayer.backgroundColor = NSColor(white: 0.10, alpha: 0.40).cgColor
         themeOverlayLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         themeOverlayLayer.frame = bounds
         layer?.addSublayer(themeOverlayLayer)
@@ -89,7 +89,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
             appearance = NSAppearance(named: .darkAqua)
             material = .hudWindow
             blendingMode = .behindWindow
-            themeOverlayLayer.backgroundColor = NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
+            themeOverlayLayer.backgroundColor = NSColor(white: 0.10, alpha: 0.40).cgColor
             bottomBorderLayer.backgroundColor = NSColor(white: 1.0, alpha: 0.12).cgColor
 
             let btnTint = NSColor.white
@@ -310,7 +310,7 @@ public class MooziacHeaderBarView: NSVisualEffectView {
         blendingMode = isFullscreen ? .withinWindow : .behindWindow
         themeOverlayLayer.backgroundColor = isFullscreen
             ? NSColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.88).cgColor
-            : NSColor(red: 0.12, green: 0.08, blue: 0.24, alpha: 0.40).cgColor
+            : NSColor(white: 0.10, alpha: 0.40).cgColor
 
         let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
         let iconName = isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"

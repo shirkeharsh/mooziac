@@ -6,6 +6,10 @@ final class ViewOnlyOverlayView: NSView {
     var onTwoFingerTap: (() -> Void)?
     var onMouseMove: (() -> Void)?
     private var trackingArea: NSTrackingArea?
+    private var mouseDownEvent: NSEvent?
+    private var mouseDownLocation: NSPoint = .zero
+    private var didDragWindow = false
+    private var wasDoubleClick = false
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -33,19 +37,40 @@ final class ViewOnlyOverlayView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // Intercept all mouse clicks on the visual stage so it is strictly view-only.
+        // Respect visibility & bounds so hidden overlay NEVER swallows clicks on compact artwork or controls!
+        guard !isHidden, alphaValue > 0.01, frame.contains(point) else { return nil }
         return self
     }
 
     override func mouseDown(with event: NSEvent) {
         onMouseMove?()
-        // Intercept mouse clicks to collapse hero mode back to compact player
-        onClick?()
+        mouseDownEvent = event
+        mouseDownLocation = event.locationInWindow
+        didDragWindow = false
+        wasDoubleClick = (event.clickCount >= 2)
     }
 
-    override func mouseUp(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {
         onMouseMove?()
+        if !didDragWindow {
+            let dx = event.locationInWindow.x - mouseDownLocation.x
+            let dy = event.locationInWindow.y - mouseDownLocation.y
+            if hypot(dx, dy) >= 4.0, let downEv = mouseDownEvent {
+                didDragWindow = true
+                // Smooth native macOS window dragging straight from hero mode!
+                window?.performDrag(with: downEv)
+            }
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let shouldClick = !didDragWindow && !wasDoubleClick
+        mouseDownEvent = nil
+        didDragWindow = false
+        wasDoubleClick = false
+        if shouldClick {
+            onClick?()
+        }
     }
     override func rightMouseDown(with event: NSEvent) {
         onMouseMove?()
@@ -82,6 +107,10 @@ public final class HeroLyricsView: NSView {
 
     public var hasLyrics: Bool {
         return !lines.isEmpty
+    }
+
+    public var currentLines: [LRCLine] {
+        return lines
     }
 
     public override init(frame frameRect: NSRect) {
@@ -507,10 +536,30 @@ public final class HeroLyricsView: NSView {
 }
 
 extension DynamicIslandPlayerView {
+    @objc public func toggleHeroStageModeTapped() {
+        let next: HeroVideoOverlayView.HeroStageMode = (HeroVideoOverlayView.HeroStageMode.current == .video) ? .song : .video
+        HeroVideoOverlayView.HeroStageMode.current = next
+        BridgeIssueLogger.shared.info("HERO_STAGE", "Switched hero mode → \(next.rawValue)")
+        updateVisualStageContent(state: NowPlayingManager.shared.currentState)
+        if next == .song && !heroLyricsView.hasLyrics {
+            showToastBanner(message: "No lyrics for this song")
+        }
+    }
+
+    @objc public func openHeroFullscreenTapped() {
+        HeroVideoOverlayView.shared.toggleFullscreen()
+    }
+
     public func updateVisualStageContent(state: PlaybackState? = nil) {
         let current = state ?? NowPlayingManager.shared.currentState
         let isOffline = (NowPlayingManager.shared.engineMode == .offline)
-        let hasLiveVideo = !isOffline && current.hasVideo
+        let activeVid = BridgePlayerEngine.shared.activeQuery?.videoId ?? current.videoId
+        let hasLiveVideo = !isOffline && (current.hasVideo || (StreamBridgeResolver.shared.isHookEnabled && !activeVid.isEmpty))
+        let stageMode = HeroVideoOverlayView.HeroStageMode.current
+        // Always respect user's Hero toggle:
+        // - `.video` → live video (if available)
+        // - `.song`  → release video, show lyrics if found, else crisp album artwork
+        let showVideo = hasLiveVideo && (stageMode == .video)
         var currentArt: NSImage? = (artworkImageView.image !== AppArtworkHelper.defaultArtwork) ? artworkImageView.image : nil
         if currentArt == nil, !current.artworkUrl.isEmpty {
             currentArt = AppArtworkHelper.shared.getMemoryCachedImage(forKey: current.artworkUrl)
@@ -536,19 +585,51 @@ extension DynamicIslandPlayerView {
                 artworkImageView.isHidden = false
                 heroAmbientImageView.isHidden = false
                 heroTrimmerOverlay.isHidden = false
+                heroModeToggleIconButton.isHidden = true
+                heroFullscreenIconButton.isHidden = true
                 return
             }
             heroTrimmerOverlay.isHidden = true
             heroOverlayView.isHidden = false
-            if hasLiveVideo {
+
+            // Sleek SF Symbol icon buttons inside hero controlsStack (beside Repeat & Heart)
+            // Action-based icon (inverted): shows what clicking will switch TO
+            //   - In Video mode → Lyrics icon (`quote.bubble.fill` / dimmed `quote.bubble`)
+            //   - In Song/Lyrics mode → Video icon (`film`)
+            heroModeToggleIconButton.isHidden = !hasLiveVideo
+            heroFullscreenIconButton.isHidden = false
+            let iconCfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .semibold)
+            let baseTint = SystemAppearanceHelper.controlButtonTint(for: PlayerDesign.current)
+            if stageMode == .video {
+                if heroLyricsView.hasLyrics {
+                    heroModeToggleIconButton.image = NSImage(systemSymbolName: "quote.bubble.fill", accessibilityDescription: "Switch to Lyrics")?.withSymbolConfiguration(iconCfg)
+                    heroModeToggleIconButton.alphaValue = 1.0
+                    heroModeToggleIconButton.toolTip = "Switch to Lyrics"
+                } else {
+                    heroModeToggleIconButton.image = NSImage(systemSymbolName: "quote.bubble", accessibilityDescription: "No Synced Lyrics")?.withSymbolConfiguration(iconCfg)
+                    heroModeToggleIconButton.alphaValue = 0.45
+                    heroModeToggleIconButton.toolTip = "No synced lyrics · Click for Artwork"
+                }
+                heroModeToggleIconButton.contentTintColor = baseTint
+            } else {
+                heroModeToggleIconButton.image = NSImage(systemSymbolName: "film", accessibilityDescription: "Switch to Video")?.withSymbolConfiguration(iconCfg)
+                heroModeToggleIconButton.alphaValue = 1.0
+                heroModeToggleIconButton.contentTintColor = baseTint
+                heroModeToggleIconButton.toolTip = "Switch to Video"
+            }
+            heroFullscreenIconButton.contentTintColor = baseTint
+
+            if showVideo {
                 heroWebHostView.isHidden = false
                 heroLyricsView.isHidden = true
                 heroLyricsView.stopTimer()
                 artworkImageView.isHidden = true
-                heroAmbientImageView.isHidden = true
+                // Keep blurred artwork visible underneath so video cross-fades cleanly (zero black flash!)
+                heroAmbientImageView.isHidden = false
                 delegate?.dynamicIslandDidToggleVisualStage(isActive: true, hostView: heroWebHostView)
             } else {
                 heroWebHostView.isHidden = true
+                delegate?.dynamicIslandDidToggleVisualStage(isActive: false, hostView: nil)
                 if heroLyricsView.hasLyrics {
                     heroLyricsView.isHidden = false
                     heroLyricsView.updateTime(current.getAccurateTime())
@@ -569,6 +650,8 @@ extension DynamicIslandPlayerView {
         } else {
             heroWebHostView.isHidden = true
             heroOverlayView.isHidden = true
+            heroModeToggleIconButton.isHidden = true
+            heroFullscreenIconButton.isHidden = true
             heroTrimmerOverlay.isHidden = true
             heroLyricsView.isHidden = true
             heroLyricsView.stopTimer()

@@ -69,10 +69,12 @@ public class LikedSongsManager {
 
     public func removeLikedSong(videoId: String) {
         LocalDatabaseManager.shared.removeLikedSong(videoId: videoId)
+        PendingUnlikes.add(videoId)
         if isSignedIn && !videoId.isEmpty {
             YTMClient.shared.like(videoId: videoId, liked: false) { result in
                 switch result {
                 case .success:
+                    PendingUnlikes.remove(videoId)
                     Log.sync.info("Successfully synced unlike for \(videoId) via InnerTube")
                 case .failure(let error):
                     Log.sync.debug("InnerTube unlike sync error: \(error)")
@@ -94,6 +96,7 @@ public class LikedSongsManager {
                                        artworkUrl: String,
                                        duration: Double) {
         if desiredLiked {
+            PendingUnlikes.remove(videoId)
             LocalDatabaseManager.shared.addLikedSong(LikedSongRecord(
                 videoId: videoId,
                 title: title,
@@ -101,8 +104,16 @@ public class LikedSongsManager {
                 album: album,
                 artworkUrl: artworkUrl,
                 duration: duration,
-                synced: isSignedIn
+                synced: false
             ))
+            // Marked synced only once YouTube Music confirms it.
+            if isSignedIn {
+                YTMClient.shared.like(videoId: videoId, liked: true) { result in
+                    if case .success = result {
+                        LocalDatabaseManager.shared.setLikedSongSynced(videoId: videoId)
+                    }
+                }
+            }
             NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
         } else {
             removeLikedSong(videoId: videoId)
@@ -116,6 +127,7 @@ public class LikedSongsManager {
                 $0.id == trackID || $0.fileURL.path == trackID
             }) else { return }
             let key = track.ytVideoId ?? track.fileURL.path
+            PendingUnlikes.remove(key)
             LocalDatabaseManager.shared.addLikedSong(LikedSongRecord(
                 videoId: key,
                 title: track.title,
@@ -123,7 +135,7 @@ public class LikedSongsManager {
                 album: track.album,
                 artworkUrl: track.artworkURL?.absoluteString ?? "",
                 duration: track.duration,
-                synced: true,
+                synced: track.ytVideoId == nil,
                 sourceType: "local"
             ))
         } else {
@@ -132,6 +144,7 @@ public class LikedSongsManager {
             }) {
                 let key = track.ytVideoId ?? track.fileURL.path
                 LocalDatabaseManager.shared.removeLikedSong(videoId: key)
+                PendingUnlikes.add(key)
             } else {
                 LocalDatabaseManager.shared.removeLikedSong(videoId: trackID)
             }

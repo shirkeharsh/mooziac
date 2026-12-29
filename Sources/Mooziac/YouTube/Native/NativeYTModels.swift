@@ -17,6 +17,7 @@ struct NativeVideo: Hashable {
     let localFileURL: URL?
     let channelBrowseId: String?
     let channelURL: URL?
+    var resumeSeconds = 0     // open the video at this position
 
     init(
         id: String,
@@ -52,7 +53,8 @@ struct NativeVideo: Hashable {
         if let localFileURL { return localFileURL }
         switch kind {
         case .video:
-            return URL(string: "https://www.youtube.com/watch?v=\(id)")
+            let start = resumeSeconds > 0 ? "&t=\(resumeSeconds)s" : ""
+            return URL(string: "https://www.youtube.com/watch?v=\(id)\(start)")
         case .playlist:
             if let videoId = firstVideoId, !videoId.isEmpty {
                 return URL(string: "https://www.youtube.com/watch?v=\(videoId)&list=\(id)")
@@ -94,7 +96,19 @@ struct NativeChannelHeader: Equatable {
     var unsubscribeParams: String?
 }
 
+struct NativeSearchFilter {
+    let title: String
+    let params: String?
+    let isSelected: Bool
+}
+
+struct NativeSearchFilterGroup {
+    let title: String
+    let filters: [NativeSearchFilter]
+}
+
 struct NativeFeedPage {
+    var searchFilters: [NativeSearchFilterGroup] = []
     var videos: [NativeVideo] = []
     var chips: [NativeChip] = []
     var continuation: String?

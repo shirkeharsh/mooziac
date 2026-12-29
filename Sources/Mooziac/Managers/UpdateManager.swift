@@ -317,8 +317,7 @@ public final class UpdateManager: NSObject, URLSessionDownloadDelegate {
     static func makeFestiveUpdateIcon(size: CGFloat) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
             let appIcon = NSApp.applicationIconImage ?? Bundle.main.image(forResource: "MenuBarIcon")
-            appIcon?.draw(in: NSRect(x: 2, y: 1, width: size - 8, height: size - 8))
-            StatusItemManager.drawMiniSantaCap(origin: NSPoint(x: size * 0.42, y: size * 0.62), scale: size / 18.0 * 0.55)
+            appIcon?.draw(in: NSRect(x: 1, y: 1, width: size - 2, height: size - 2))
             return true
         }
         img.isTemplate = false

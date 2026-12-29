@@ -25,7 +25,6 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
         get { UserDefaults.standard.object(forKey: "YTM_preventAutoplayOnWake") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "YTM_preventAutoplayOnWake") }
     }
-    let domHealthMonitor = DOMHealthMonitor()
     let notificationManager = TrackNotificationManager()
 
     var lastUserLikeToggleTime: TimeInterval = 0
@@ -50,6 +49,8 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
 
     public func playOfflineTrackDirect(_ track: LocalTrack, in queue: [LocalTrack] = []) {
         engineMode = .offline
+        // Stop & clear any active or in-flight Bridge stream so two songs can NEVER overlap.
+        BridgePlayerEngine.shared.stop(clearState: true)
         // Pause online WebKit playback cleanly and immediately
         evaluateJS("""
         (function() {
@@ -169,7 +170,6 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
         setupSleepObservers()
         setupNetworkObserver()
         setupRemoteCommands()
-        domHealthMonitor.startMonitoring()
     }
 
     func setupNetworkObserver() {

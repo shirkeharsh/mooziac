@@ -16,8 +16,8 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
     set +a
 fi
 
-APP_VERSION="1.3.3"
-APP_BUILD="32"
+APP_VERSION="2.0.0"
+APP_BUILD="34"
 APP_NAME="Mooziac.app"
 APP_BUNDLE_ID="app.mooziac.mac"
 APP_COPYRIGHT="Copyright © 2026 ThreeTen. All rights reserved."
@@ -169,9 +169,9 @@ mkdir -p "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/Mooziac"
 
 # Copy runtime assets from Resources/
-for asset in AppIcon.icns MOOZIAC_transparent.png launch_transparent.png MOOZIAC.png MenuBarIcon.png MenuBarIcon@2x.png trackpad.html macbook_panel.jpg dmg_background.png; do
+for asset in AppIcon.icns MOOZIAC_transparent.png launch_transparent.png MOOZIAC.png MenuBarIcon.png MenuBarIcon@2x.png trackpad.html macbook_panel.jpg dmg_background.png Replay/flashback_script.json; do
     if [ -f "Resources/$asset" ]; then
-        cp "Resources/$asset" "$RESOURCES_DIR/$asset"
+        cp "Resources/$asset" "$RESOURCES_DIR/$(basename "$asset")"
     fi
 done
 

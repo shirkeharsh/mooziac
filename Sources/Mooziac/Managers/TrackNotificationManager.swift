@@ -99,4 +99,12 @@ public class TrackNotificationManager: NSObject, UNUserNotificationCenterDelegat
     public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
     }
+
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let raw = response.notification.request.content.userInfo["openURL"] as? String,
+           let url = URL(string: raw) {
+            NSWorkspace.shared.open(url)
+        }
+        completionHandler()
+    }
 }
