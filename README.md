@@ -52,7 +52,6 @@
   <a href="#why-no-webview">Why No WebView</a> •
   <a href="#screenshots">Screenshots</a> •
   <a href="#lossless-addons">Lossless Addons</a> •
-  <a href="#replay-26">Replay '26</a> •
   <a href="#features">Features</a> •
   <a href="#download--install">Install</a> •
   <a href="#shortcuts--gestures-desktop">Shortcuts</a> •
@@ -155,19 +154,6 @@ Mooziac supports **multiple custom audio addons** across macOS, Windows, and And
 - **Instant Source Switching & Presets:** Tap and hold the quality badge or source selector for Liquid Glass haptic menus to jump between YouTube, enabled addons, and audio effect presets.
 - **Opt-In JioSaavn Fallback:** Disabled by default. Only queried when explicitly turned on in Settings and only used if enabled addons fail.
 - **Self-Hosted Bridge:** Pair with any local or LAN HTTP server returning `Accept-Ranges: bytes` and HTTP `206 Partial Content` (see [`tools/selfhosted_bridge.py`](tools/selfhosted_bridge.py)).
-
----
-
-## Replay '26
-
-A native, cache-first year-in-review built for smooth **120 Hz** motion on macOS (**Metal**) and Android (**OpenGL ES**):
-
-- **Cache-First Background Preparation:** Computes your top tracks, top artists, minutes listened, peak month, listening clock, and personality quietly in the background — pre-resolving playable stream URLs before ever revealing the recap.
-- **Animated Gift-Wrapped Mooziac Icon:**
-  - **macOS:** Once ready, your **menu bar icon** transforms into a crisp crimson-and-gold gift-wrapped Mooziac icon with a drop-in bounce. Click to unwrap instantly; right-click anytime to replay or share.
-  - **Android:** Your **For You / Home** logo animates as a gift-wrapped Mooziac icon until opened; long-press anytime to replay.
-- **Single-Clock Motion, Songs & Haptics:** Every slide animation, song crossfade, and haptic pulse (`NSHapticFeedbackManager` on macOS Force Touch trackpads / `VibrationEffect` on Android) locks to a single monotonic clock. Press-and-hold freezes visuals and haptics together; swipe down on Android closes smoothly.
-- **Instant Sharing:** Hardware **VideoToolbox** `1080×1920` H.264 MP4 export on macOS (generated on demand when clicking Share) and crisp 9:16 PNG card sharing via `FileProvider` on Android.
 
 ---
 
