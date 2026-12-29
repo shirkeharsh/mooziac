@@ -45,7 +45,7 @@
   </a>
 </p>
 
-**Mooziac `v2.0.0`** delivers a native, ultra-lightweight home for YouTube Music, Hi-Res Lossless Addons, and 4K YouTube videos — built natively for every platform with **Swift + AppKit** on macOS, **WinUI 3 + libmpv + NAudio** on Windows, and **Kotlin + Jetpack Compose + Media3** on Android. Direct **InnerTube** streaming eliminates persistent WebView audio playback, bringing low RAM usage, synchronized 3D lyrics, **Replay '26**, private **Listen Along** rooms, **Mooziac Connect**, SponsorBlock, and zero telemetry.
+**Mooziac `v2.0.0`** delivers a native, ultra-lightweight home for YouTube Music, Hi-Res Lossless Addons, and 4K YouTube videos — built natively for every platform with **Swift + AppKit** on macOS, **WinUI 3 + libmpv + NAudio** on Windows, and **Kotlin + Jetpack Compose + Media3** on Android. Direct **InnerTube** streaming eliminates persistent WebView audio playback, bringing ~29 MB RAM usage, synchronized 3D lyrics with translation, **10-Band EQ & Audio Effects** (`Slowed + Reverb`, `8D Audio`, `Bass Boost`), private **Listen Along** rooms, **Mooziac Connect** LAN remote control, **Smart Audio/Video Trimmer**, **SponsorBlock**, **Spotify & SoundCloud playlist import**, **Discord Rich Presence**, **Gamer & Streamer Mode**, and zero telemetry.
 
 <p align="center">
   <a href="#platforms-at-a-glance">Platforms</a> •
@@ -180,12 +180,12 @@ Mooziac supports **multiple custom audio addons** across macOS, Windows, and And
 **macOS (`v2.0.0` · Swift + AppKit)**
 - Discreet menu bar Dynamic Island player (`~29–30 MB RSS`)
 - Native **InnerTube** + **AVFoundation** engine + **Mooziac Hub**
-- **120 Hz Metal Replay '26** with gift-wrapped menu bar icon & on-demand MP4 share
+- **Audio & Pipeline** readout, 10-band EQ & DSP effects (`Slowed + Reverb`, `8D Audio`, `Muffle`)
 - 1mm trackpad edge volume slider with Taptic haptics & MultiTouch corner taps
 - 4K YouTube video player with Apple VideoToolbox GPU decode (`VP9`, `AV1`, `H.264`)
-- Native SponsorBlock & Smart Audio/Video Trimmer
-- Drag & Drop instant local audio playback
-- Native Discord Rich Presence via Unix socket
+- Native **SponsorBlock**, **uBlock Origin Lite** & **Smart Audio/Video Trimmer**
+- Drag & Drop instant local audio playback (`FLAC`, `ALAC`, `WAV`, `MP3`, `CUE`)
+- **Mooziac Connect**, Discord Rich Presence & Last.fm / ListenBrainz scrobbling
 
 </td>
 <td width="33%" valign="top">
@@ -205,8 +205,9 @@ Mooziac supports **multiple custom audio addons** across macOS, Windows, and And
 **Android (`v2.0.0` · Kotlin + Compose)**
 - Native Jetpack Compose UI with Liquid Glass panels, capsule controls & floating dock
 - InnerTube-powered streaming, search, Radio & **Multi-Addon Hi-Res FLAC** failover
-- **120 Hz OpenGL ES Replay '26** with gift-wrapped logo, music-only slides & PNG share
-- **Audio & Pipeline** readout, 10-band EQ, Slowed+Reverb/8D/Muffle DSP, crossfade & gapless playback
+- **Mooziac Connect** encrypted LAN remote control, handoff & **Chromecast** casting
+- **Audio & Pipeline** readout, 10-band EQ, `Slowed + Reverb`, `8D Audio`, `Muffle`, crossfade & gapless playback
+- **Spotify & SoundCloud** playlist import, synced lyrics & live translation
 - **MooziTouch** floating mini-player overlay with Hero Mode lyrics/video & Bluetooth device icons
 - Split APKs (`arm64-v8a`, `armeabi-v7a`, & `universal`) with GitHub Releases auto-updater
 
@@ -226,7 +227,10 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 | **Audio Engine** | **Direct InnerTube + AVFoundation / libmpv / Media3** | Hidden browser tab |
 | **RAM Footprint** | **~29–30 MB (macOS)** / lightweight native | 500 MB – 1.2+ GB |
 | **Lossless Addons** | **Multi-addon FLAC/ALAC/WAV with Range check & failover** | Not supported |
-| **Replay '26** | **120 Hz Metal / OpenGL ES interactive recap & sharing** | None |
+| **Audio Effects & EQ** | **10-band EQ, Slowed + Reverb, 8D Audio, Muffle, Speed/Pitch** | None or basic web EQ |
+| **Remote Control & Cast** | **Mooziac Connect (LAN handoff) + Chromecast / speakers** | Cloud-only or none |
+| **Smart Trimmer** | **Waveform audio & video cuts with `ffmpeg` fade export** | None |
+| **Gamer & Streamer Mode** | **OBS text/art outputs, WASAPI auto-duck & 30s clip** | None |
 | **YouTube 4K Video** | **Hardware GPU Decode + SponsorBlock** | High CPU in Browser / Electron |
 | **Synchronized Lyrics** | **Real-time 3D Dynamic Lyrics Stage + Translation** | None or basic unsynced text |
 | **Offline Audio** | **Lossless FLAC, ALAC, WAV, MP3, AAC, M4A** | Cloud only |
@@ -333,8 +337,8 @@ Produces signed split APKs (`arm64-v8a`, `armeabi-v7a`, and `universal`) under `
 
 ## Security & Privacy
 
-- **Zero Telemetry / Zero Tracking:** All playlists, cache, listening history, and Replay '26 stats are stored locally in on-device SQLite databases / DataStore with zero external analytics servers.
-- **No Unnecessary Folder Prompts:** Replay '26 caches assets strictly inside Mooziac's own app data directory (`~/Library/Application Support/Mooziac/Replay2026/clips` on macOS) — never scans your Desktop, Downloads, or Music folders.
+- **Zero Telemetry / Zero Tracking:** All playlists, cache, preferences, and listening history are stored locally in on-device SQLite databases / DataStore with zero external analytics servers.
+- **No Unnecessary Folder Prompts:** Mooziac keeps all caches and audio data strictly inside its own app data directory — never silently scans your Desktop or Downloads folders.
 - **Hardened & Encrypted:** macOS uses Apple's Hardened Runtime; Windows encrypts scrobble tokens with DPAPI; **Mooziac Connect** LAN remote control uses AES-256-GCM encryption.
 - **Opt-In Integrations:** Scrobbling (Last.fm / ListenBrainz), JioSaavn fallback, custom Lossless Addons, and Listen Along rooms only send traffic when you explicitly enable or join them.
 
@@ -345,9 +349,9 @@ Produces signed split APKs (`arm64-v8a`, `armeabi-v7a`, and `universal`) under `
 <details>
 <summary><b>macOS — Pure Swift 5.9, AppKit & Metal (Zero Third-Party Dependencies)</b></summary>
 
-- **Menu Bar Dynamic Island & Hub:** Discreet status-bar player (`~29–30 MB RSS`) with expanded Liquid Glass Hub (`LiquidGlassDockWindowController`), live audio waveforms, and drag-and-drop instant local playback (`FLAC`, `ALAC`, `WAV`, `MP3`, `AAC`, `M4A`).
+- **Menu Bar Dynamic Island & Hub:** Discreet status-bar player (`~29–30 MB RSS`) with expanded Liquid Glass Hub (`LiquidGlassDockWindowController`), live audio waveforms, and drag-and-drop instant local playback (`FLAC`, `ALAC`, `WAV`, `MP3`, `AAC`, `M4A`, `CUE`).
 - **Native InnerTube Audio Bridge:** Direct InnerTube stream resolution and multi-addon Hi-Res failover (`BridgePlayerEngine`) paired with `AVFoundation`, `CoreAudio` volume hooks, loudness leveling, crossfade, and gapless transitions.
-- **120 Hz Metal Replay '26:** Dedicated `FlashbackEngine` (`MetalRenderer`, `AudioEngine`, `MP4Exporter`) running on a single monotonic clock with gift-wrapped menubar badge (`ReplayGiftBadge`), cache-first preparation, and on-demand VideoToolbox H.264 MP4 export.
+- **Audio Effects & 10-Band EQ:** Real-time DSP processing with Preamp, Bass Boost, Reverb, Muffle, 8D Orbit, Speed, Pitch Shift/Link, presets, and one-tap Reset All.
 - **4K YouTube Video Player:** Hardware-accelerated `VideoToolbox` decoding (`VP9`, `AV1`, `H.264`), native SponsorBlock auto-skipping, distraction-free focus mode, PiP, and edge-to-edge fullscreen (`F`).
 - **Trackpad MultiTouch & Haptics:** Invisible 1mm right-edge trackpad volume slider with Taptic Engine feedback, corner-tap track controls, and global keyboard shortcuts.
 - **Smart Audio & Video Trimmer:** Inline waveform trimmer in Hero Mode and video cut-point trimmer in YouTube Mode.
@@ -373,7 +377,7 @@ Produces signed split APKs (`arm64-v8a`, `armeabi-v7a`, and `universal`) under `
 
 - **Modern Liquid Glass Compose UI:** Material 3 & Jetpack Compose interface with `Haze` blur, `ComposeMeshGradient`, `Coil 3` artwork loading, `Palette` dynamic theming, capsule bottom controls, and light/dark readability tuning.
 - **InnerTube, Lossless Addons & Media3 Engine:** `core-innertube` module powered by `NewPipeExtractor` + `Ktor`/`OkHttp` for ad-free streaming, paired with AndroidX `Media3` (`ExoPlayer`, `MediaSession`, `Transformer`), multi-addon HTTP `Range` pre-flight failover, and honest **Audio & Pipeline** telemetry.
-- **120 Hz OpenGL ES Replay '26:** Native `flashback/` engine with live database stats, parallel InnerTube stream pre-resolution, 30-row 3D piano street, pure music-only slides, `VibrationEffect` haptics, swipe-down-to-close, animated gift-wrapped For You logo, and 9:16 PNG share cards.
+- **Mooziac Connect & Chromecast:** AES-256-GCM encrypted LAN remote control and playback handoff between Android, macOS, and Windows, plus Chromecast discovery with local LAN streaming proxy.
 - **Multi-Provider Lyrics & Translation:** `core-lyrics` module supporting synchronized lyrics from LRCLIB, KuGou, BetterLyrics, and LyricsPlus.
 - **Audio Effects & Offline:** 10-band EQ, Reverb, Muffle, 8D Orbit, Speed, Pitch Shift, instant presets, one-tap Reset All, offline audio caching, **Mooziac Connect** LAN remote control, GitHub Releases updater, and split APKs (`arm64-v8a`, `armeabi-v7a`, and `universal`).
 
@@ -391,7 +395,7 @@ mooziac/
 ├── docs/                                     # Technical guides & release documentation
 ├── mooziac-jam-worker/                       # Cloudflare Worker relay for Listen Along rooms
 ├── mooziac-site/                             # Official website (mooziac.pages.dev)
-├── Resources/                                # macOS bundle assets, AppIcon, Replay script & Web Extensions
+├── Resources/                                # macOS bundle assets, AppIcon & Web Extensions
 ├── tools/
 │   └── selfhosted_bridge.py                  # Reference LAN Range-capable lossless audio bridge
 ├── Package.swift                             # SwiftPM manifest (macOS 13+, Swift 5.9)
@@ -408,7 +412,6 @@ mooziac/
 │   │   ├── Input/                            # MultiTouch gesture engine & global shortcuts
 │   │   ├── Managers/                         # SQLite3, YTMClient, ListenTogether, RatingPrompt, UpdateManager
 │   │   ├── Models/                           # State, ListenTogether, TrimCutRecord
-│   │   ├── Replay/                           # 120 Hz Metal FlashbackEngine, gift badge & MP4 exporter
 │   │   ├── Resources/                        # Embedded Swift target resources
 │   │   ├── Support/                          # Shared logging & utility helpers
 │   │   ├── Views/                            # Dynamic Island UI, Listen Along, Trimmer, Lyrics HUD, Prompts
@@ -425,7 +428,6 @@ mooziac/
 │       ├── app/                              # Compose UI, Media3, DSP, Audio Pipeline, Connect, Updater
 │       │   └── src/main/java/app/mooziac/
 │       │       ├── core/                     # Playback, addons, greeting notifier, storage & sync
-│       │       ├── flashback/                # 120 Hz OpenGL ES Replay '26 engine & GL renderer
 │       │       └── ui/                       # Liquid Glass screens, Home, For You, Settings & Player
 │       ├── core-innertube/                   # InnerTube API & NewPipeExtractor client
 │       └── core-lyrics/                      # Multi-provider synchronized lyrics & translation
@@ -436,6 +438,52 @@ mooziac/
 ├── SECURITY.md                               # Vulnerability reporting policy
 └── LICENSE                                   # GNU General Public License v3.0 (GPL-3.0)
 ```
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+<details>
+<summary><b>What is the best native YouTube Music desktop app for Mac and Windows without Electron?</b></summary>
+
+Mooziac is built natively with **Swift + AppKit** on macOS (`~29–30 MB RSS`) and **WinUI 3 + `libmpv` + `NAudio`** on Windows. Starting with `v2.0.0`, continuous WebView/Chromium audio playback is gone — music streams directly via InnerTube and native OS audio pipelines.
+
+</details>
+
+<details>
+<summary><b>Does Mooziac support lossless FLAC / Hi-Res audio?</b></summary>
+
+Yes. You can connect one or more custom **Lossless Addon** servers (FLAC, ALAC, WAV, M4A) with automatic HTTP `Range` pre-flight verification and failover, plus full offline playback for local lossless files and CUE sheets.
+
+</details>
+
+<details>
+<summary><b>How does Listen Along (synchronized group listening) work?</b></summary>
+
+Create or join a private room with a 6-character code or `mooziac://jam/<code>` link — no account required. Play together across macOS, Windows, and Android with Vote-Skip, Queue-Only mode, host approvals, and emoji reactions.
+
+</details>
+
+<details>
+<summary><b>Can I import playlists from Spotify or SoundCloud?</b></summary>
+
+Yes. Mooziac supports importing playlists from Spotify and SoundCloud, plus optional Last.fm and ListenBrainz scrobbling.
+
+</details>
+
+<details>
+<summary><b>Where can I download the older WebView version for macOS or Windows?</b></summary>
+
+Development on the old WebView playback path has ended. The final legacy WebView build for both macOS and Windows is **[`v1.3.3`](https://github.com/shirkeharsh/mooziac/releases/tag/v1.3.3)**.
+
+</details>
+
+<details>
+<summary><b>Is Mooziac free, open source, and private?</b></summary>
+
+Yes — 100% free and open source under the **GNU General Public License v3.0 (GPL-3.0)** with zero telemetry SDKs, zero ads, and local-first storage.
+
+</details>
 
 ---
 
