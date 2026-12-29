@@ -108,10 +108,26 @@ final class FlashbackController: ObservableObject {
     }
 
     static func preloadSilently(script: FlashbackScript) -> FlashbackPreloadedPayload {
-        let res = MediaLoader.loadTracks(from: nil, maxCount: 8)
-        let stats = MediaLoader.loadListeningStats(trackCount: res.tracks.count)
+        let stats = MediaLoader.loadListeningStats(trackCount: 8)
         let remoteArt = MediaLoader.fetchRemoteArtworks(for: stats)
         let clips = MediaLoader.loadMatchedSlideClips(for: stats)
+        let fromHistory = MediaLoader.loadTracksFromHistory(
+            stats: stats,
+            artCache: remoteArt,
+            matchedClips: clips,
+            maxCount: 8
+        )
+        if !fromHistory.tracks.isEmpty {
+            return FlashbackPreloadedPayload(
+                tracks: fromHistory.tracks,
+                extraCovers: fromHistory.extraCovers,
+                stats: stats,
+                artCache: remoteArt,
+                matchedClips: clips,
+                folderName: stats.sourceLabel
+            )
+        }
+        let res = MediaLoader.loadTracks(from: nil, maxCount: 8)
         return FlashbackPreloadedPayload(
             tracks: res.tracks,
             extraCovers: res.extraCovers,

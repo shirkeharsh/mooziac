@@ -171,7 +171,8 @@ enum MediaLoader {
             ]
             for i in 0..<8 {
                 let chord = makeDemoChordBuffer(index: i, seconds: 16.0)
-                let cover = makePlaceholderCover(index: i)
+                let cover = (thumbURLs.isEmpty ? nil : loadImage(from: thumbURLs[i % thumbURLs.count]))
+                    ?? makePlaceholderCover(index: i)
                 tracks.append(LoadedTrack(
                     id: i, title: titles[i].0, artist: titles[i].1, album: "Replay ’26",
                     fileURL: nil,
@@ -180,7 +181,14 @@ enum MediaLoader {
                     coverImage: cover, accentColor: extractAccentColor(from: cover, fallbackIndex: i)
                 ))
             }
-            return (tracks, [], nil)
+            var fallbackExtras: [CGImage] = []
+            for u in thumbURLs.prefix(12) {
+                if let img = loadImage(from: u), img.width >= 180 {
+                    fallbackExtras.append(img)
+                    if fallbackExtras.count >= 8 { break }
+                }
+            }
+            return (tracks, fallbackExtras, nil)
         }
 
         var ordered = tracks
@@ -842,11 +850,116 @@ enum MediaLoader {
         )
     }
 
+    static func loadTracksFromHistory(
+        stats: ListeningStats,
+        artCache: [String: CGImage],
+        matchedClips: [String: SlideAudioClip],
+        maxCount: Int = 8
+    ) -> (tracks: [LoadedTrack], extraCovers: [CGImage]) {
+        let thumbURLs = loadCachedThumbnailURLs()
+        var candidates: [(title: String, artist: String, artworkURL: String, ytVideoId: String)] = []
+        var seen = Set<String>()
+
+        func appendCandidate(title: String, artist: String, art: String, vid: String) {
+            let cleanT = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanT.isEmpty else { return }
+            let key = !vid.isEmpty ? "vid:\(vid)" : "title:\(cleanT.lowercased())"
+            guard seen.insert(key).inserted else { return }
+            candidates.append((cleanT, artist.isEmpty ? "Mooziac" : artist, art, vid))
+        }
+
+        for t in stats.topHistoryTracks {
+            appendCandidate(title: t.name, artist: t.subtitle, art: t.artworkURL, vid: t.ytVideoId)
+        }
+        for m in stats.months {
+            appendCandidate(title: m.topTrack, artist: m.label, art: m.artworkURL, vid: m.ytVideoId)
+        }
+        if !stats.busiestDaySongTitle.isEmpty {
+            appendCandidate(title: stats.busiestDaySongTitle, artist: stats.busiestDayLabel, art: stats.busiestDayArtworkURL, vid: stats.busiestDayVideoId)
+        }
+        for a in stats.topArtists {
+            appendCandidate(title: a.name, artist: "Top Artist", art: a.artworkURL, vid: a.ytVideoId)
+        }
+
+        let orderedArtValues = Array(artCache.values)
+        var cachedThumbImgs: [CGImage] = []
+        for u in thumbURLs.prefix(16) {
+            if let img = loadImage(from: u), img.width >= 120 {
+                cachedThumbImgs.append(img)
+            }
+        }
+        let allArtPool = orderedArtValues + cachedThumbImgs
+        let clipPool = Array(matchedClips.values)
+
+        var tracks: [LoadedTrack] = []
+        for (idx, item) in candidates.prefix(maxCount).enumerated() {
+            let cover = artCache[item.artworkURL]
+                ?? (allArtPool.isEmpty ? nil : allArtPool[idx % allArtPool.count])
+                ?? makePlaceholderCover(index: idx)
+
+            let realClip = matchedClips[item.ytVideoId]?.buffer
+                ?? (clipPool.isEmpty ? nil : clipPool[idx % clipPool.count].buffer)
+            let heroClip = realClip ?? makeDemoChordBuffer(index: idx, seconds: 16.0)
+            let passLen = min(Int(5.5 * targetSampleRate), Int(heroClip.frameLength))
+            let passOffset = min(max(0, Int(0.8 * targetSampleRate)), max(0, Int(heroClip.frameLength) - passLen))
+            let passClip = sliceBuffer(heroClip, startFrame: passOffset, frameCount: passLen)
+
+            tracks.append(LoadedTrack(
+                id: idx,
+                title: item.title,
+                artist: item.artist,
+                album: "Replay ’26",
+                fileURL: nil,
+                passClip: passClip,
+                heroClip: heroClip,
+                hookStartSec: 0,
+                durationSec: max(16.0, Double(heroClip.frameLength) / targetSampleRate),
+                coverImage: cover,
+                accentColor: extractAccentColor(from: cover, fallbackIndex: idx)
+            ))
+        }
+
+        guard !tracks.isEmpty else {
+            return ([], Array(allArtPool.prefix(8)))
+        }
+
+        var filled = tracks
+        while filled.count < maxCount {
+            let src = tracks[filled.count % tracks.count]
+            let cover = (allArtPool.isEmpty ? src.coverImage : allArtPool[filled.count % allArtPool.count])
+            filled.append(LoadedTrack(
+                id: filled.count,
+                title: src.title,
+                artist: src.artist,
+                album: src.album,
+                fileURL: nil,
+                passClip: src.passClip,
+                heroClip: src.heroClip,
+                hookStartSec: src.hookStartSec,
+                durationSec: src.durationSec,
+                coverImage: cover,
+                accentColor: extractAccentColor(from: cover, fallbackIndex: filled.count)
+            ))
+        }
+
+        let usedPtrs = Set(filled.prefix(maxCount).map { ObjectIdentifier($0.coverImage) })
+        var extras: [CGImage] = []
+        for img in allArtPool where !usedPtrs.contains(ObjectIdentifier(img)) {
+            extras.append(img)
+            if extras.count >= 8 { break }
+        }
+        if extras.isEmpty {
+            extras = Array(allArtPool.prefix(8))
+        }
+        return (filled, extras)
+    }
+
     // Load cached real matched chorus clips (48kHz stereo Float32) for every slide song!
     // Uses ~/Library/Caches/FlashbackEngine/clips/<yt_video_id>.m4a (instant offline load once cached!).
     static func loadMatchedSlideClips(for stats: ListeningStats) -> [String: SlideAudioClip] {
         let clipDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Caches/FlashbackEngine/clips")
+        let altClipDir = defaultAudioFolder()
         try? FileManager.default.createDirectory(at: clipDir, withIntermediateDirectories: true)
 
         var desired: [(id: String, title: String)] = []
@@ -862,12 +975,18 @@ enum MediaLoader {
 
         var out: [String: SlideAudioClip] = [:]
         let fm = FileManager.default
-        let ytdlp = ["/opt/homebrew/bin/yt-dlp",
-                     fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mooziac/bin/yt-dlp").path]
-            .first(where: { fm.isExecutableFile(atPath: $0) })
+        let ytdlpCandidates = [
+            Bundle.main.url(forResource: "yt-dlp", withExtension: nil)?.path,
+            "/opt/homebrew/bin/yt-dlp",
+            "/usr/local/bin/yt-dlp",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mooziac/bin/yt-dlp").path
+        ].compactMap { $0 }
+        let ytdlp = ytdlpCandidates.first(where: { fm.isExecutableFile(atPath: $0) })
 
         for item in desired {
-            let candidates = ["m4a", "webm", "opus", "mp3"].map { clipDir.appendingPathComponent("\(item.id).\($0)") }
+            let candidates = [clipDir, altClipDir].flatMap { dir in
+                ["m4a", "webm", "opus", "mp3"].map { dir.appendingPathComponent("\(item.id).\($0)") }
+            }
             var found = candidates.first(where: { fm.fileExists(atPath: $0.path) })
 
             if found == nil, let bin = ytdlp {
