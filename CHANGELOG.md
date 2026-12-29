@@ -4,6 +4,34 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v2.0.0] - 2026-12-30
+
+### Architecture — Native InnerTube Engine (Zero Persistent WebView Audio Playback)
+- **Eliminated WebView / WebKit Audio Playback**: macOS, Windows, and Android now stream directly through our native **InnerTube multi-client resolver** + native audio pipelines (`AVFoundation` on macOS, `libmpv` / `NAudio` on Windows, `Media3 / ExoPlayer` on Android) instead of running a hidden browser tab for playback.
+- **Measured Footprint Drop**: In live testing on macOS, the native `Mooziac` app process sits at **~29 MB RSS and 0.1% CPU** (down dramatically from heavy WebKit/Chromium music players that commonly sit at 300–600+ MB RAM). WebView/WebKit is no longer used for continuous music playback — only optional one-time sign-in or browsing mode.
+- **Legacy WebView Notice**: Development on the legacy WebView-based playback architecture has **ended**. Users who specifically want the older WebView version can continue using prior tagged releases from [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases).
+
+### Added
+- **Replay '26 (Gift-Wrapped Recap)**:
+  - **macOS**: Cache-first background history aggregator (`~/Library/Application Support/Mooziac/Replay2026/`) that drops a **gift-wrapped animated Mooziac icon** onto the menu bar only once everything is ready. Features a single-clock 9:16 Core Animation player with overshoot/slam motion, frame-locked Force Touch haptics, and fast **hardware VideoToolbox H.264 MP4 export** (`1080×1920`) for instant AirDrop/Messages sharing. Replay anytime from the menu bar right-click menu.
+  - **Android**: Cache-first Recap engine transforming the **For You / Home** logo into a **gift-wrapped animated Mooziac icon** once ready. Uses a single shared slide clock (`graphicsLayer`-only updates for zero recomposition), `slam()` damped-sine impact reveals, sorted frame-locked `VibrationEffect` haptics, press-and-hold freeze, and crisp 9:16 PNG card sharing.
+- **Multi-Addon Lossless & Hi-Res Streaming**:
+  - Add one or more custom addon URLs in Settings (declarative JSON manifest / HTTP Range FLAC, ALAC, WAV, M4A).
+  - Real `Content-Range` pre-flight verification catches broken/truncated servers (e.g., 4 MiB proxy caps) before switching off YouTube and automatically fails over to the next healthy enabled addon.
+  - **JioSaavn stays OFF by default** and is only consulted as a fallback when explicitly enabled by the user.
+  - Live **Audio & Pipeline** panel showing true format, computed bitrate (`kbps`), sample rate (`kHz`), bit depth, decoder, and DSP path.
+- **Liquid Glass UI & Audio Controls (Android)**:
+  - Compact in-sheet Liquid Glass **Audio & Pipeline** card with 2×3 spec bento grid, inline animated **Source** and **Preset** dropdowns, left-to-right upgrading progress bar sweep, crisp Apple-neutral light theme (`CRYSTAL_GLASS`), and smooth swipe-down dismissal.
+  - Hold-to-open **Audio Source** quick switcher over blurred artwork, borderless floating bottom dock capsule with thin custom glyphs, macOS-style solid skip buttons, **Reset All** EQ/Effects button with explicit ON/OFF badges, and **Share** quick action.
+
+### Removed
+- **Seasonal Holiday Icons & Prompts**: Removed all Santa caps, snowfall overlays, and one-time Christmas gift dialogs from app icons, Hub logos, menu bar/tray icons, and update windows across **macOS**, **Windows**, and **Android**.
+
+### Fixed
+- **Stale Bitrate Reset**: Switching or failing over back to native YouTube clears any lingering lossless/addon `kbps` badge immediately.
+- **Premature Hi-Res Cut-Offs**: Added HTTP/1.1 `4 MiB`-aligned progressive `Range` streaming and automatic cooldown/failover when an addon host ignores `Range` headers.
+- **Clean Branding & Licensing**: Audited source, docs, and assets for clean attribution.
+
 ## [Android 1.0.4] - 2026-12-25
 
 Merry Christmas!

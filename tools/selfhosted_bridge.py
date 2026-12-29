@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Mooziac Self-Hosted Lossless Addon Bridge (BitChord-style declarative manifest.json).
+Mooziac Self-Hosted Lossless Addon Bridge (declarative manifest.json).
 Zero external dependencies — Python 3 stdlib only.
 
 Connects your OWN legal music library to Mooziac's "Lossless Addons & Sources":
