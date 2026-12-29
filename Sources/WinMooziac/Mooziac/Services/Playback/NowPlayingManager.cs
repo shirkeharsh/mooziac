@@ -256,9 +256,16 @@ public sealed class NowPlayingManager
         PlaylistPlaybackController.Shared.ClearActiveContext();
 
         var next = CloneState(CurrentState);
+        bool isNewTrack = !string.Equals(CurrentState.VideoId, videoId, StringComparison.Ordinal);
         if (!string.IsNullOrEmpty(title)) next.Title = title;
+        else if (isNewTrack) next.Title = "Loading...";
         if (!string.IsNullOrEmpty(artist)) next.Artist = artist;
-        if (!string.IsNullOrEmpty(artworkUrl)) next.ArtworkUrl = artworkUrl;
+        else if (isNewTrack) next.Artist = "";
+        if (!string.IsNullOrEmpty(artworkUrl))
+            next.ArtworkUrl = artworkUrl;
+        else if (isNewTrack)
+            // Never leak the previous song's artwork when remote/caller omits artworkUrl (e.g. Android Connect).
+            next.ArtworkUrl = $"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg";
         next.VideoId = videoId;
         next.TrackId = videoId;
         next.IsPlaying = autoplay;

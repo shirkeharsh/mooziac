@@ -124,6 +124,7 @@ public sealed class FullscreenVideoWindow : WindowEx
         _root.PointerMoved += (_, _) => RevealHud();
         _root.KeyDown += OnKeyDown;
 
+        _playerEl.DoubleTapped += (_, e) => { e.Handled = true; SafeClose(); };
         _root.Children.Add(_playerEl);
 
         _lyricPill.CornerRadius = new CornerRadius(14);

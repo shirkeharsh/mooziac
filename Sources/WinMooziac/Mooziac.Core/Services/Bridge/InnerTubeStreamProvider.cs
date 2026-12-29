@@ -177,19 +177,26 @@ public sealed class InnerTubeStreamProvider
                         int h = fmt.TryGetProperty("height", out var hp) && hp.TryGetInt32(out int hv) ? hv : 360;
                         if (h > maxHeight) continue;
 
-                        // Windows MediaFoundation (MediaPlayerElement) reliably decodes H.264 (avc1) out of the box;
-                        // AV1 (av01) and VP9 fail silently without Microsoft Store codec extensions.
+                        // Hero/Fullscreen MediaPlayerElement is muted (audio plays from libmpv), so adaptive
+                        // H.264 (avc1) 720p/1080p streams give full clarity without needing progressive muxing!
+                        // Windows MediaFoundation decodes H.264 natively; AV1/VP9 fail without Store extensions.
                         bool isAvc1 = mime.Contains("avc1", StringComparison.OrdinalIgnoreCase);
                         bool isAv01 = mime.Contains("av01", StringComparison.OrdinalIgnoreCase);
                         bool isProgressive = key == "formats";
-                        int score = (isAvc1 ? 10000 : (isAv01 ? -10000 : 0)) + (isProgressive ? 500 : 0) + h;
+                        int bps = fmt.TryGetProperty("averageBitrate", out var abr) && abr.TryGetInt32(out int ab)
+                            ? ab
+                            : fmt.TryGetProperty("bitrate", out var br) && br.TryGetInt32(out int b) ? b : 0;
+                        int score = (isAvc1 ? 100_000 : (isAv01 ? -100_000 : 0))
+                                  + (h * 100)
+                                  + Math.Min(99, bps / 100_000)
+                                  + (isProgressive ? 1 : 0);
                         if (score > bestScore)
                         {
                             bestScore = score;
                             bestHeight = h;
                             bestUri = uri;
                             string itag = fmt.TryGetProperty("itag", out var ig) ? ig.ToString() : "?";
-                            bestInfo = $"{h}p {(isAvc1 ? "H264" : isAv01 ? "AV1" : "MP4")} itag={itag}";
+                            bestInfo = $"{h}p {(isAvc1 ? "H264" : isAv01 ? "AV1" : "MP4")} {(isProgressive ? "prog" : "adapt")} itag={itag}";
                         }
                     }
                 }

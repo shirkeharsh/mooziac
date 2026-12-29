@@ -133,7 +133,7 @@ public sealed class MooziacSettingsData
     [JsonPropertyName("connectZeroPinLan")] public bool ConnectZeroPinLan { get; set; } = true;
     [JsonPropertyName("autoMixEnabled")] public bool AutoMixEnabled { get; set; } = false;
     [JsonPropertyName("smartRadioEnabled")] public bool SmartRadioEnabled { get; set; } = true;
-    [JsonPropertyName("heroVideoMaxHeight")] public int HeroVideoMaxHeight { get; set; } = 720;
+    [JsonPropertyName("heroVideoMaxHeight")] public int HeroVideoMaxHeight { get; set; } = 1080;
 }
 
 /// <summary>

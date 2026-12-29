@@ -773,6 +773,15 @@ public sealed class NativeAudioPlayer : IDisposable
         if (!isHttp && !File.Exists(filePath)) return false;
 
         // Primary: LastWave-style native libmpv (FLAC 24-bit, Opus/WebM, AAC/M4A, HLS, HTTP reconnect, WASAPI).
+        // LoadFile dispatches onto libmpv's dedicated background command thread so the UI never freezes on song start.
+        if (MpvAudioEngine.Shared.IsAvailable)
+        {
+            _useMpv = true;
+            _activeMpvGen = MpvAudioEngine.Shared.LoadFile(filePath, autoplay: false);
+            SyncMpvEqualizer();
+            return _activeMpvGen >= 0;
+        }
+        // If not initialized yet, initialize on a background worker so the first play doesn't stall the UI thread.
         if (MpvAudioEngine.Shared.EnsureInitialized())
         {
             _useMpv = true;

@@ -35,7 +35,9 @@ using Mooziac.Services.YouTube;
 using Mooziac.Views.Components;
 using Mooziac.Views.YouTube;
 using Windows.Graphics;
+using Windows.Storage.Pickers;
 using Windows.UI;
+using WinRT.Interop;
 using WinUIEx;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
@@ -97,6 +99,7 @@ public sealed class MooziacHubWindow : WindowEx
     {
         // Hide the floating miniplayer while Hub is docked (exact macOS behavior).
         (Application.Current as App)?.TrayIconManager?.HideFlyout();
+        (Application.Current as App)?.TrayIconManager?.MarkHubActive();
 
         if (_instance is not null)
         {
@@ -169,6 +172,7 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly Button _miniNextBtn = new();
     private readonly FontIcon _miniPlayIcon = new() { Glyph = "\uE768", FontSize = 10 };
     private string _miniLastArtworkUrl = "";
+    private string _miniLastVideoId = "";
     private string _miniLastTitle = "";
     private string _miniLastArtist = "";
     private bool? _miniLastPlaying;
@@ -651,17 +655,19 @@ public sealed class MooziacHubWindow : WindowEx
         _miniDurationSec = st.Duration;
 
         string art = st.ArtworkUrl ?? "";
-        if (art != _miniLastArtworkUrl)
+        string vid = st.VideoId ?? "";
+        if (art != _miniLastArtworkUrl || (!string.IsNullOrEmpty(vid) && vid != _miniLastVideoId))
         {
             _miniLastArtworkUrl = art;
-            if (string.IsNullOrWhiteSpace(art))
+            _miniLastVideoId = vid;
+            if (string.IsNullOrWhiteSpace(art) && string.IsNullOrWhiteSpace(vid))
             {
                 _miniArtBox.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
                 _miniArtBox.Child = _miniArtFallback;
             }
             else
             {
-                _ = ApplyArtworkBrushAsync(_miniArtBox, art, fallbackVideoId: st.VideoId, hideChild: _miniArtFallback);
+                _ = ApplyArtworkBrushAsync(_miniArtBox, art, fallbackVideoId: vid, hideChild: _miniArtFallback);
             }
         }
         UpdateMiniSeekProgress();
@@ -2384,13 +2390,24 @@ public sealed class MooziacHubWindow : WindowEx
     private void BuildDownloadsTab()
     {
         var cacheCard = MakeCard(new Thickness(14, 10, 14, 10));
-        var cr = new Grid { ColumnSpacing = 10 };
+        var cr = new Grid { ColumnSpacing = 8 };
         cr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         cr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         cr.Children.Add(new TextBlock { Text = $"Stream Disk Cache: {StreamAudioCache.Shared.FormattedSummary}", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var importFilesBtn = new Button { Content = "Import Audio", FontSize = 11.5 };
+        importFilesBtn.Click += async (_, _) => await ImportAudioFilesAsync();
+        var importFolderBtn = new Button { Content = "Import Folder", FontSize = 11.5 };
+        importFolderBtn.Click += async (_, _) => await ImportFolderAsPlaylistAsync();
+        var importPlBtn = new Button { Content = "Import Playlist", FontSize = 11.5 };
+        importPlBtn.Click += async (_, _) => await ImportPlaylistFileAsync();
         var clearBtn = new Button { Content = "Clear Cache", FontSize = 11.5 };
         clearBtn.Click += (_, _) => { StreamAudioCache.Shared.Clear(); RenderActiveView(animate: false); };
-        Grid.SetColumn(clearBtn, 1); cr.Children.Add(clearBtn);
+        btnRow.Children.Add(importFilesBtn);
+        btnRow.Children.Add(importFolderBtn);
+        btnRow.Children.Add(importPlBtn);
+        btnRow.Children.Add(clearBtn);
+        Grid.SetColumn(btnRow, 1); cr.Children.Add(btnRow);
         cacheCard.Child = cr;
         _mainContent.Children.Add(cacheCard);
 
@@ -2444,6 +2461,11 @@ public sealed class MooziacHubWindow : WindowEx
         }
         if (_selectedCategory is null)
         {
+            // Surface Stream Sources / JioSaavn (OFF by default + alert) / Addons right on the top level
+            // so users don't have to dig deep into Audio & Playback.
+            _mainContent.Children.Add(MakeSectionHeader("AUDIO SOURCE & ADDONS"));
+            _mainContent.Children.Add(MakeStreamSourceCard());
+            _mainContent.Children.Add(MakeSectionHeader("ALL SETTINGS"));
             foreach (SettingsCategory cat in Enum.GetValues<SettingsCategory>())
                 _mainContent.Children.Add(MakeCategoryRow(cat));
             return;
@@ -2498,9 +2520,7 @@ public sealed class MooziacHubWindow : WindowEx
                 MakeActionRow(pName, conn ? "Linked account" : "Not connected", conn ? "Disconnect" : "Connect", () => { if (conn) ScrobbleManager.Shared.Disconnect(prov); else ScrobbleConnectWindow.ShowConnect(prov); RenderActiveView(animate: false); return Task.CompletedTask; })));
         }
 
-        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source Routing", "Auto, InnerTube First, or JioSaavn First", "stream source routing jiosaavn innertube bridge", MakeRoutingRow));
-        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Enable JioSaavn (320k Audio)", "Optional 320 kbps DES-decrypted fallback", "jiosaavn saavn 320 audio", () =>
-            MakeToggleRow("Enable JioSaavn 320k", "OFF by default (uses InnerTube primary)", SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled), on => { SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = on, "bridgeJioSaavnEnabled"); StreamBridgeResolver.Shared.IsJioSaavnEnabled = on; StreamBridgeResolver.Shared.ClearCaches(); })));
+        list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source & Addons", "Auto, InnerTube First, JioSaavn First (OFF by default)", "stream source routing jiosaavn innertube bridge addon", MakeStreamSourceCard));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "AutoMix (5s Equal-Power Crossfade)", "Cosine/sine blend between tracks", "automix crossfade transition blend", () =>
             MakeToggleRow("AutoMix (5s Crossfade)", "Smooth equal-power transitions", AutoMixEngine.Shared.IsEnabled, on => AutoMixEngine.Shared.IsEnabled = on)));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Auto-Suggest Next (Smart Radio)", "Keep playing matching tracks via WatchNext", "smart radio autosuggest queue next", () =>
@@ -2555,6 +2575,12 @@ public sealed class MooziacHubWindow : WindowEx
         list.Add(new(SettingsCategory.Gestures, "CONTROLS", "Gesture Guide", "Visual guide to drag, drop & swipe actions", "gesture guide tutorial", () =>
             MakeActionRow("Gesture Guide", "Open visual guide", "Open", () => { GestureTutorialWindow.ShowInstance(); return Task.CompletedTask; })));
 
+        list.Add(new(SettingsCategory.Library, "IMPORT", "Import Audio Files", "Copy local MP3, M4A, AAC, FLAC, WAV, AIFF, OGG or OPUS files", "import audio files mp3 m4a aac flac wav ogg opus local", () =>
+            MakeActionRow("Import Audio Files…", "MP3, M4A, AAC, FLAC, WAV, AIFF, OGG, OPUS (+ .lrc)", "Import…", ImportAudioFilesAsync)));
+        list.Add(new(SettingsCategory.Library, "IMPORT", "Add Local Folder as Playlist", "Turn a local music folder straight into a playlist", "add local folder playlist import", () =>
+            MakeActionRow("Add Local Folder as Playlist…", "Scans subfolders and imports supported tracks", "Choose Folder…", ImportFolderAsPlaylistAsync)));
+        list.Add(new(SettingsCategory.Library, "IMPORT", "Import Playlist File (.m3u8, .m3u, .json)", "Load an exported playlist file from disk", "import playlist file m3u8 m3u json", () =>
+            MakeActionRow("Import Playlist File…", "Supports .m3u8, .m3u and Mooziac .json playlists", "Import…", ImportPlaylistFileAsync)));
         list.Add(new(SettingsCategory.Library, "HISTORY", "Clear Listening History", "Remove recently played items", "history clear reset", () =>
             MakeActionRow("Listening History", $"{HistoryManager.Shared.FetchHistoryCount()} items saved", "Clear", () => { HistoryManager.Shared.ClearHistory(); RenderActiveView(animate: false); return Task.CompletedTask; })));
 
@@ -2616,21 +2642,157 @@ public sealed class MooziacHubWindow : WindowEx
         return card;
     }
 
-    private FrameworkElement MakeRoutingRow()
+    private FrameworkElement MakeStreamSourceCard()
     {
-        var card = MakeCard(new Thickness(14, 10, 14, 10));
-        var combo = new ComboBox { Header = "Stream Routing Mode", Width = 240 };
-        foreach (var mode in new[] { StreamRoutingMode.Auto, StreamRoutingMode.InnerTubeFirst, StreamRoutingMode.JioSaavnFirst }) combo.Items.Add(mode.DisplayName());
+        var card = MakeCard(new Thickness(14, 12, 14, 12));
+        var st = new StackPanel { Spacing = 10 };
+
+        // Row 1: Routing pills matching macOS makeStreamSourceRow
+        var modeRow = new Grid { ColumnSpacing = 10 };
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleCol = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        titleCol.Children.Add(new TextBlock { Text = "Stream Source", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+        titleCol.Children.Add(new TextBlock { Text = "Choose InnerTube, JioSaavn 320k, or Auto", FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+        var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var cur = StreamRoutingModeExtensions.Parse(SettingsService.Shared.Read(d => d.BridgeRoutingMode));
-        combo.SelectedIndex = cur switch { StreamRoutingMode.InnerTubeFirst => 1, StreamRoutingMode.JioSaavnFirst => 2, _ => 0 };
-        combo.SelectionChanged += (_, _) =>
+        foreach (var mode in new[] { StreamRoutingMode.Auto, StreamRoutingMode.InnerTubeFirst, StreamRoutingMode.JioSaavnFirst })
         {
-            var next = combo.SelectedIndex switch { 1 => StreamRoutingMode.InnerTubeFirst, 2 => StreamRoutingMode.JioSaavnFirst, _ => StreamRoutingMode.Auto };
-            SettingsService.Shared.Update(d => d.BridgeRoutingMode = next.ToStorageString(), "bridgeRoutingMode");
-            StreamBridgeResolver.Shared.RoutingMode = next;
+            bool sel = mode == cur;
+            var btn = new Button
+            {
+                Content = mode.DisplayName(),
+                FontSize = 11,
+                FontWeight = sel ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium,
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(11, 4, 11, 4),
+                BorderThickness = new Thickness(sel ? 0 : 1),
+                BorderBrush = new SolidColorBrush(_tokens.Divider),
+                Background = new SolidColorBrush(sel ? _tokens.Accent : _tokens.PillBg),
+                Foreground = new SolidColorBrush(sel ? _tokens.OnAccent : _tokens.TextPrimary)
+            };
+            var m = mode;
+            btn.Click += (_, _) =>
+            {
+                SettingsService.Shared.Update(d =>
+                {
+                    d.BridgeRoutingMode = m.ToStorageString();
+                    if (m == StreamRoutingMode.JioSaavnFirst) d.BridgeJioSaavnEnabled = true;
+                }, "bridgeRoutingMode");
+                StreamBridgeResolver.Shared.RoutingMode = m;
+                if (m == StreamRoutingMode.JioSaavnFirst) StreamBridgeResolver.Shared.IsJioSaavnEnabled = true;
+                StreamBridgeResolver.Shared.ClearCaches();
+                RenderActiveView(animate: false);
+            };
+            pills.Children.Add(btn);
+        }
+        Grid.SetColumn(titleCol, 0); Grid.SetColumn(pills, 1);
+        modeRow.Children.Add(titleCol); modeRow.Children.Add(pills);
+        st.Children.Add(modeRow);
+
+        // Row 2: JioSaavn toggle (OFF by default) + small amber warning
+        var saavnRow = new Grid();
+        saavnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        saavnRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var saavnText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        saavnText.Children.Add(new TextBlock { Text = "Enable JioSaavn (320k Audio)", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+        var warnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        warnRow.Children.Add(new TextBlock { Text = "⚠", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 179, 64)) });
+        warnRow.Children.Add(new TextBlock { Text = "May change song version (OFF by default)", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 193, 94)) });
+        saavnText.Children.Add(warnRow);
+        var saavnSw = new ToggleSwitch { IsOn = SettingsService.Shared.Read(d => d.BridgeJioSaavnEnabled), OnContent = "", OffContent = "", MinWidth = 44 };
+        saavnSw.Toggled += (_, _) =>
+        {
+            SettingsService.Shared.Update(d => d.BridgeJioSaavnEnabled = saavnSw.IsOn, "bridgeJioSaavnEnabled");
+            StreamBridgeResolver.Shared.IsJioSaavnEnabled = saavnSw.IsOn;
+            if (!saavnSw.IsOn && StreamBridgeResolver.Shared.RoutingMode == StreamRoutingMode.JioSaavnFirst)
+            {
+                SettingsService.Shared.Update(d => d.BridgeRoutingMode = StreamRoutingMode.InnerTubeFirst.ToStorageString(), "bridgeRoutingMode");
+                StreamBridgeResolver.Shared.RoutingMode = StreamRoutingMode.InnerTubeFirst;
+            }
+            StreamBridgeResolver.Shared.ClearCaches();
         };
-        card.Child = combo;
+        Grid.SetColumn(saavnText, 0); Grid.SetColumn(saavnSw, 1);
+        saavnRow.Children.Add(saavnText); saavnRow.Children.Add(saavnSw);
+        st.Children.Add(saavnRow);
+
+        // Row 3: Custom Addons quick enable/disable + manage button
+        var addonRow = new Grid { ColumnSpacing = 8 };
+        addonRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        addonRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        addonRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var addonText = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        addonText.Children.Add(new TextBlock { Text = "Custom Audio Addons (Lossless / FLAC)", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+        addonText.Children.Add(new TextBlock { Text = $"{AddonStreamProvider.Shared.Addons.Count} configured", FontSize = 10.5, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+        var manageAddonsBtn = new Button { Content = "Manage", FontSize = 11, Padding = new Thickness(10, 4, 10, 4) };
+        manageAddonsBtn.Click += (_, _) => { _selectedCategory = SettingsCategory.Audio; RenderActiveView(animate: false); };
+        var addonSw = new ToggleSwitch { IsOn = AddonStreamProvider.Shared.IsEnabled, OnContent = "", OffContent = "", MinWidth = 44 };
+        addonSw.Toggled += (_, _) =>
+        {
+            AddonStreamProvider.Shared.IsEnabled = addonSw.IsOn;
+            WebViewTokenBridge.Shared.PersistAddons();
+            StreamBridgeResolver.Shared.ClearCaches();
+        };
+        Grid.SetColumn(addonText, 0); Grid.SetColumn(manageAddonsBtn, 1); Grid.SetColumn(addonSw, 2);
+        addonRow.Children.Add(addonText); addonRow.Children.Add(manageAddonsBtn); addonRow.Children.Add(addonSw);
+        st.Children.Add(addonRow);
+
+        card.Child = st;
         return card;
+    }
+
+    private async Task ImportAudioFilesAsync()
+    {
+        try
+        {
+            var picker = new FileOpenPicker { ViewMode = PickerViewMode.List, SuggestedStartLocation = PickerLocationId.MusicLibrary };
+            foreach (string ext in LocalLibraryManager.SupportedExtensions)
+                picker.FileTypeFilter.Add(ext);
+            picker.FileTypeFilter.Add(".lrc");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null || files.Count == 0) return;
+            await LocalLibraryManager.Shared.ImportLocalItemsAsync(files.Select(f => f.Path).ToList());
+            RenderActiveView(animate: false);
+        }
+        catch { }
+    }
+
+    private async Task ImportFolderAsPlaylistAsync()
+    {
+        try
+        {
+            var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.MusicLibrary };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            await LocalLibraryManager.Shared.ImportLocalItemsAsync([folder.Path]);
+            RenderActiveView(animate: false);
+        }
+        catch { }
+    }
+
+    private async Task ImportPlaylistFileAsync()
+    {
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.MusicLibrary };
+            picker.FileTypeFilter.Add(".m3u8");
+            picker.FileTypeFilter.Add(".m3u");
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            byte[] data = await File.ReadAllBytesAsync(file.Path);
+            var decoded = PlaylistFileCodec.Decode(data, file.Path);
+            if (decoded.Document.Tracks.Count > 0)
+            {
+                PlaylistManager.Shared.ImportPlaylistFile(decoded.Document);
+                RenderActiveView(animate: false);
+            }
+        }
+        catch { }
     }
 
     private FrameworkElement MakeThemeRow()

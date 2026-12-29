@@ -41,6 +41,10 @@ public sealed class TrayIconManager : IDisposable
     private WindowMessageSink? _messageSink;
     private TrayIconScrollHook? _trayScrollHook;
     private bool _isQuitting;
+    private bool _lastSurfaceWasHub;
+
+    public void MarkHubActive() => _lastSurfaceWasHub = true;
+    public void MarkMiniPlayerActive() => _lastSurfaceWasHub = false;
 
     public TrayIconManager(DisplayManager displayManager)
     {
@@ -157,15 +161,31 @@ public sealed class TrayIconManager : IDisposable
 
     private void OnTrayLeftClick()
     {
+        if (MooziacHubWindow.IsOpen && _lastSurfaceWasHub)
+        {
+            MooziacHubWindow.ShowInstance();
+            return;
+        }
         if (_flyoutWindow is null) return;
         PointInt32? anchor = GetCursorPos(out var pt) ? new PointInt32(pt.X, pt.Y) : null;
         _flyoutWindow.Toggle(anchor);
+    }
+
+    public void ShowLastActiveSurface()
+    {
+        if (MooziacHubWindow.IsOpen || _lastSurfaceWasHub)
+        {
+            MooziacHubWindow.ShowInstance();
+            return;
+        }
+        ShowFlyout(useCursorAnchor: false);
     }
 
     public void ShowFlyout() => ShowFlyout(useCursorAnchor: true);
 
     public void ShowFlyout(bool useCursorAnchor)
     {
+        _lastSurfaceWasHub = false;
         if (_flyoutWindow is null) return;
         PointInt32? anchor = useCursorAnchor && GetCursorPos(out var pt) ? new PointInt32(pt.X, pt.Y) : null;
         _flyoutWindow.ShowAnimated(anchor);

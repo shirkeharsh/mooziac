@@ -66,6 +66,13 @@ public sealed class MpvAudioEngine : IDisposable
     private volatile bool _running;
     private bool _initAttempted;
     private int _loadGen;
+    private long _cachedPosBits = BitConverter.DoubleToInt64Bits(0.0);
+    private long _cachedDurBits = BitConverter.DoubleToInt64Bits(0.0);
+    private double _lastPosPollSec;
+    private int _pollInFlight;
+    private readonly System.Threading.Channels.Channel<Action> _cmdChannel =
+        System.Threading.Channels.Channel.CreateUnbounded<Action>(new() { SingleReader = true, SingleWriter = false });
+    private Thread? _cmdThread;
 
     private FnMpvCreate? _mpvCreate;
     private FnMpvInitialize? _mpvInitialize;
@@ -170,6 +177,8 @@ public sealed class MpvAudioEngine : IDisposable
                 LoadedFrom = loadedPath;
                 IsAvailable = true;
                 _running = true;
+                _cmdThread = new Thread(CommandLoop) { IsBackground = true, Name = "Mooziac-libmpv-cmd" };
+                _cmdThread.Start();
                 _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "Mooziac-libmpv-events" };
                 _eventThread.Start();
                 BridgeIssueLogger.Shared.Info("MPV", $"Initialized libmpv from {loadedPath}");
@@ -224,46 +233,60 @@ public sealed class MpvAudioEngine : IDisposable
 
     public int LoadFile(string pathOrUrl, bool autoplay, string? httpHeaders = null)
     {
-        if (!EnsureInitialized()) return -1;
-        lock (_lock)
+        int gen = Interlocked.Increment(ref _loadGen);
+        Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(0.0));
+        Volatile.Write(ref _cachedDurBits, BitConverter.DoubleToInt64Bits(0.0));
+        EnqueueCommand(() =>
         {
-            int gen = Interlocked.Increment(ref _loadGen);
-            if (!string.IsNullOrWhiteSpace(httpHeaders))
-                SetPropUnsafe("http-header-fields", httpHeaders);
-            else
-                SetPropUnsafe("http-header-fields", "");
-            SetPropUnsafe("pause", autoplay ? "no" : "yes");
-            CommandUnsafe("loadfile", pathOrUrl, "replace");
-            return gen;
-        }
+            if (gen != Volatile.Read(ref _loadGen)) return; // superseded by newer skip
+            if (!EnsureInitialized()) return;
+            lock (_lock)
+            {
+                if (gen != Volatile.Read(ref _loadGen)) return;
+                if (!string.IsNullOrWhiteSpace(httpHeaders))
+                    SetPropUnsafe("http-header-fields", httpHeaders);
+                else
+                    SetPropUnsafe("http-header-fields", "");
+                SetPropUnsafe("pause", autoplay ? "no" : "yes");
+                CommandUnsafe("loadfile", pathOrUrl, "replace");
+            }
+        });
+        return gen;
     }
 
-    public void Play()
+    public void Play() => EnqueueCommand(() =>
     {
         lock (_lock) { if (_ctx != IntPtr.Zero) SetPropUnsafe("pause", "no"); }
-    }
+    });
 
-    public void Pause()
+    public void Pause() => EnqueueCommand(() =>
     {
         lock (_lock) { if (_ctx != IntPtr.Zero) SetPropUnsafe("pause", "yes"); }
-    }
+    });
 
     public void Stop()
     {
-        lock (_lock)
+        Interlocked.Increment(ref _loadGen);
+        Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(0.0));
+        Volatile.Write(ref _cachedDurBits, BitConverter.DoubleToInt64Bits(0.0));
+        EnqueueCommand(() =>
         {
-            Interlocked.Increment(ref _loadGen);
-            if (_ctx != IntPtr.Zero) CommandUnsafe("stop");
-        }
+            lock (_lock) { if (_ctx != IntPtr.Zero) CommandUnsafe("stop"); }
+        });
     }
 
     public void Seek(double seconds)
     {
-        lock (_lock)
+        double clamped = Math.Max(0.0, seconds);
+        Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(clamped));
+        EnqueueCommand(() =>
         {
-            if (_ctx != IntPtr.Zero)
-                CommandUnsafe("seek", Math.Max(0.0, seconds).ToString("F3", CultureInfo.InvariantCulture), "absolute");
-        }
+            lock (_lock)
+            {
+                if (_ctx != IntPtr.Zero)
+                    CommandUnsafe("seek", clamped.ToString("F3", CultureInfo.InvariantCulture), "absolute");
+            }
+        });
     }
 
     public void SetVolume(float volume01)
@@ -271,38 +294,97 @@ public sealed class MpvAudioEngine : IDisposable
         // libmpv applies a cubic perceptual curve ((vol/100)^3); convert linear gain so low sliders stay audible.
         float clamped = Math.Clamp(volume01, 0f, 1f);
         double pct = Math.Cbrt(clamped) * 100.0;
-        lock (_lock)
+        EnqueueCommand(() =>
         {
-            if (_ctx != IntPtr.Zero)
-                SetPropUnsafe("volume", pct.ToString("F1", CultureInfo.InvariantCulture));
+            lock (_lock)
+            {
+                if (_ctx != IntPtr.Zero)
+                    SetPropUnsafe("volume", pct.ToString("F1", CultureInfo.InvariantCulture));
+            }
+        });
+    }
+
+    public double GetPosition()
+    {
+        SchedulePositionPoll();
+        return BitConverter.Int64BitsToDouble(Volatile.Read(ref _cachedPosBits));
+    }
+
+    public double GetDuration()
+    {
+        SchedulePositionPoll();
+        return BitConverter.Int64BitsToDouble(Volatile.Read(ref _cachedDurBits));
+    }
+
+    private void EnqueueCommand(Action work) => _cmdChannel.Writer.TryWrite(work);
+
+    private void SchedulePositionPoll()
+    {
+        double now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (now - Volatile.Read(ref _lastPosPollSec) < 0.12) return;
+        if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
+        Volatile.Write(ref _lastPosPollSec, now);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                double pos = GetDoubleProp("time-pos");
+                double dur = GetDoubleProp("duration");
+                Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(pos));
+                Volatile.Write(ref _cachedDurBits, BitConverter.DoubleToInt64Bits(dur));
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _pollInFlight, 0);
+            }
+        });
+    }
+
+    private void CommandLoop()
+    {
+        var reader = _cmdChannel.Reader;
+        while (_running)
+        {
+            try
+            {
+                if (!reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult()) break;
+                while (reader.TryRead(out var action))
+                {
+                    if (!_running) break;
+                    try { action(); } catch (Exception ex) { BridgeIssueLogger.Shared.Warn("MPV", $"Command failed: {ex.Message}"); }
+                }
+            }
+            catch { break; }
         }
     }
 
-    public double GetPosition() => GetDoubleProp("time-pos");
-    public double GetDuration() => GetDoubleProp("duration");
-
     public void ApplyEqualizer(bool enabled, float preampDb, float[] freqs, float[] gains)
     {
-        lock (_lock)
+        float[] gCopy = (float[])gains.Clone();
+        float[] fCopy = (float[])freqs.Clone();
+        EnqueueCommand(() =>
         {
-            if (_ctx == IntPtr.Zero) return;
-            if (!enabled)
+            lock (_lock)
             {
-                SetPropUnsafe("af", "");
-                return;
+                if (_ctx == IntPtr.Zero) return;
+                if (!enabled)
+                {
+                    SetPropUnsafe("af", "");
+                    return;
+                }
+                var parts = new List<string>();
+                if (Math.Abs(preampDb) > 0.05f)
+                    parts.Add($"volume=volume={preampDb.ToString("F2", CultureInfo.InvariantCulture)}dB");
+                for (int i = 0; i < Math.Min(fCopy.Length, gCopy.Length); i++)
+                {
+                    if (Math.Abs(gCopy[i]) < 0.05f) continue;
+                    string f = fCopy[i].ToString("F0", CultureInfo.InvariantCulture);
+                    string g = gCopy[i].ToString("F2", CultureInfo.InvariantCulture);
+                    parts.Add($"equalizer=f={f}:t=q:w=1.41:g={g}");
+                }
+                SetPropUnsafe("af", parts.Count > 0 ? $"lavfi=[{string.Join(",", parts)}]" : "");
             }
-            var parts = new List<string>();
-            if (Math.Abs(preampDb) > 0.05f)
-                parts.Add($"volume=volume={preampDb.ToString("F2", CultureInfo.InvariantCulture)}dB");
-            for (int i = 0; i < Math.Min(freqs.Length, gains.Length); i++)
-            {
-                if (Math.Abs(gains[i]) < 0.05f) continue;
-                string f = freqs[i].ToString("F0", CultureInfo.InvariantCulture);
-                string g = gains[i].ToString("F2", CultureInfo.InvariantCulture);
-                parts.Add($"equalizer=f={f}:t=q:w=1.41:g={g}");
-            }
-            SetPropUnsafe("af", parts.Count > 0 ? $"lavfi=[{string.Join(",", parts)}]" : "");
-        }
+        });
     }
 
     private double GetDoubleProp(string name)
@@ -391,6 +473,7 @@ public sealed class MpvAudioEngine : IDisposable
     public void Dispose()
     {
         _running = false;
+        _cmdChannel.Writer.TryComplete();
         lock (_lock)
         {
             if (_ctx != IntPtr.Zero)

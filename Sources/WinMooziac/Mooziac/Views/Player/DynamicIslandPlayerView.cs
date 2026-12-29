@@ -225,6 +225,20 @@ public sealed class DynamicIslandPlayerView : Grid
 
         _pill.PointerEntered += (_, _) => { if (_isHeroExpanded) ResetHeroIdleTimer(); };
         _pill.PointerMoved += (_, _) => { if (_isHeroExpanded) ResetHeroIdleTimer(); };
+        _pill.DoubleTapped += (_, e) =>
+        {
+            // Ignore double-clicks on interactive buttons/sliders/inputs (matches macOS Core.swift:2395).
+            if (e.OriginalSource is DependencyObject d)
+            {
+                for (DependencyObject? cur = d; cur is not null && !ReferenceEquals(cur, _pill); cur = VisualTreeHelper.GetParent(cur))
+                {
+                    if (cur is Button or TextBox or Slider or ToggleSwitch or ComboBox or ReactiveIconButton or CircularProgressDownloadButton or WaveformProgressView)
+                        return;
+                }
+            }
+            e.Handled = true;
+            SetDrawerMode(_drawerMode == IslandDrawerMode.Preferences ? IslandDrawerMode.None : IslandDrawerMode.Preferences);
+        };
     }
 
     private void BuildLayout()
@@ -447,7 +461,11 @@ public sealed class DynamicIslandPlayerView : Grid
             };
             _hubWindowBtn.Content = _hubLogoImage;
         }
-        _hubWindowBtn.Click += (_, _) => MooziacHubWindow.ShowInstance();
+        _hubWindowBtn.Click += (_, _) =>
+        {
+            _hubWindowBtn.AnimatePop();
+            MooziacHubWindow.ShowInstance();
+        };
         ConfigureBtn(_jamTopBtn, "\uE7F6", 11.5, "Listen Together (Lounge)", 18, AppIcons.Headphones);
         _jamActiveDot.Width = 5;
         _jamActiveDot.Height = 5;
@@ -475,21 +493,21 @@ public sealed class DynamicIslandPlayerView : Grid
 
         _mainStack.Children.Add(_compactHeaderRow);
 
-        // Centered 7-icon Transport Bar (tight macOS button sizing and spacing)
+        // Centered 7-icon Transport Bar (exact macOS Core.swift:677-683 sizes & spacing=7)
         _controlsStack.Orientation = Orientation.Horizontal;
         _controlsStack.HorizontalAlignment = HorizontalAlignment.Center;
         _controlsStack.VerticalAlignment = VerticalAlignment.Center;
         _controlsStack.Background = new SolidColorBrush(Colors.Transparent);
-        _controlsStack.Spacing = 8;
+        _controlsStack.Spacing = 7;
         _controlsStack.Margin = new Thickness(14, 6, 14, 0);
 
-        ConfigureBtn(_addToPlaylistBtn, "\uE8FD", 11.5, "Playlists, History & Downloads", 20, AppIcons.Playlists);
-        ConfigureBtn(_repeatBtn, "\uE8EE", 11.5, "Repeat Track", 20, AppIcons.Repeat);
-        ConfigureBtn(_prevBtn, "\uE892", 11.5, "Previous Track", 20, AppIcons.Previous);
-        ConfigureBtn(_playPauseBtn, "\uE768", 13.5, "Play / Pause", 22, AppIcons.Play);
-        ConfigureBtn(_nextBtn, "\uE893", 11.5, "Next Track", 20, AppIcons.Next);
-        ConfigureBtn(_likeBtn, "\uEB51", 12.0, "Like Track", 20, AppIcons.HeartOutline);
-        ConfigureBtn(_searchBtn, "\uE721", 11.5, "Search Songs or /video", 20, AppIcons.Search);
+        ConfigureBtn(_addToPlaylistBtn, "\uE8FD", 13.5, "Playlists, History & Downloads", 24, AppIcons.Playlists);
+        ConfigureBtn(_repeatBtn, "\uE8EE", 14.0, "Repeat Track", 24, AppIcons.Repeat);
+        ConfigureBtn(_prevBtn, "\uE892", 14.3, "Previous Track", 24, AppIcons.Previous);
+        ConfigureBtn(_playPauseBtn, "\uE768", 16.0, "Play / Pause", 26, AppIcons.Play);
+        ConfigureBtn(_nextBtn, "\uE893", 14.3, "Next Track", 24, AppIcons.Next);
+        ConfigureBtn(_likeBtn, "\uEB51", 16.0, "Like Track", 24, AppIcons.HeartOutline);
+        ConfigureBtn(_searchBtn, "\uE721", 15.5, "Search Songs or /video", 24, AppIcons.Search);
 
         _controlsStack.Children.Add(_addToPlaylistBtn);
         _controlsStack.Children.Add(_repeatBtn);
@@ -1643,7 +1661,7 @@ public sealed class DynamicIslandPlayerView : Grid
         _heroLoadedVideoId = videoId;
         _heroVideoReady = false;
         int cap = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
-        int targetCap = Math.Min(cap, 720);
+        int targetCap = Math.Min(cap, 1080);
         string cacheKey = $"{videoId}|{targetCap}";
         (Uri Url, string QualityLabel)? resolved = null;
         if (_heroVideoUrlCache.TryGetValue(cacheKey, out var cached) && DateTimeOffset.UtcNow < cached.Expires)

@@ -49,6 +49,8 @@ public partial class App : Application
         _ = HistoryManager.Shared;
         NetworkMonitor.Shared.StartMonitoring();
         Mooziac.Services.Connect.MooziacConnectServer.Shared.Start();
+        // Pre-warm libmpv off the UI thread so the very first play starts instantaneously with zero freeze.
+        _ = Task.Run(() => Mooziac.Services.Audio.MpvAudioEngine.Shared.EnsureInitialized());
         Program.LogStartup("Core singletons initialized");
 
         var displayManager = new DisplayManager();
@@ -123,7 +125,7 @@ public partial class App : Application
                 _trayIconManager?.HandleProtocolUri(uri);
                 return;
             }
-            _trayIconManager?.ShowFlyout();
+            _trayIconManager?.ShowLastActiveSurface();
         });
     }
 }

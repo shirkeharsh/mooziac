@@ -518,4 +518,114 @@ public sealed class LocalLibraryManager
 
         return bestScore > 0 ? best : null;
     }
+
+    public sealed record LocalImportResult(int ImportedFiles, List<(string PlaylistId, string Name, int TrackCount)> CreatedPlaylists);
+
+    /// <summary>
+    /// Copies supported audio files (.mp3, .m4a, .aac, .wav, .flac, .aiff, .aif, .ogg, .opus + .lrc)
+    /// into MusicFolderPath, and converts any selected folder into a local playlist (mirrors macOS LocalLibraryManager).
+    /// </summary>
+    public Task<LocalImportResult> ImportLocalItemsAsync(IReadOnlyList<string> sourcePaths) => Task.Run(() =>
+    {
+        int importedFiles = 0;
+        var createdPlaylists = new List<(string PlaylistId, string Name, int TrackCount)>();
+        string destRoot = MusicFolderPath;
+        Directory.CreateDirectory(destRoot);
+
+        foreach (string rawPath in sourcePaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            if (Directory.Exists(rawPath))
+            {
+                string folderName = new DirectoryInfo(rawPath).Name;
+                if (string.IsNullOrWhiteSpace(folderName)) folderName = "Imported Folder";
+                var audioFiles = new List<string>();
+                try
+                {
+                    audioFiles = Directory.EnumerateFiles(rawPath, "*.*", SearchOption.AllDirectories)
+                        .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)))
+                        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+                catch { }
+                if (audioFiles.Count == 0) continue;
+
+                string? plId = PlaylistManager.Shared.CreatePlaylist(folderName);
+                int added = 0;
+                foreach (string src in audioFiles)
+                {
+                    string target = CopyUniqueToLibrary(src, destRoot);
+                    if (target.Length == 0) continue;
+                    importedFiles++;
+                    if (!string.IsNullOrEmpty(plId))
+                    {
+                        var meta = ExtractMetadata(target);
+                        PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
+                            Id: Guid.NewGuid().ToString(),
+                            PlaylistId: plId,
+                            SortOrder: added,
+                            RefType: "local",
+                            RefId: target,
+                            YtVideoId: null,
+                            YtSetVideoId: null,
+                            Title: meta.Title,
+                            Artist: meta.Artist,
+                            ArtworkUrl: meta.ArtworkPath ?? "",
+                            Duration: StringHelpers.FormatTime(meta.Duration),
+                            DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                        added++;
+                    }
+                }
+                if (!string.IsNullOrEmpty(plId) && added > 0)
+                    createdPlaylists.Add((plId, folderName, added));
+            }
+            else if (File.Exists(rawPath))
+            {
+                string ext = Path.GetExtension(rawPath);
+                if (!SupportedExtensions.Contains(ext) && !ext.Equals(".lrc", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string target = CopyUniqueToLibrary(rawPath, destRoot);
+                if (target.Length > 0 && !ext.Equals(".lrc", StringComparison.OrdinalIgnoreCase))
+                {
+                    importedFiles++;
+                    // Copy matching sidecar .lrc if present beside source file
+                    string sidecar = Path.ChangeExtension(rawPath, ".lrc");
+                    if (File.Exists(sidecar))
+                    {
+                        try { File.Copy(sidecar, Path.ChangeExtension(target, ".lrc"), overwrite: false); } catch { }
+                    }
+                }
+            }
+        }
+
+        if (importedFiles > 0)
+            ScanLibrarySynchronous();
+
+        return new LocalImportResult(importedFiles, createdPlaylists);
+    });
+
+    private static string CopyUniqueToLibrary(string srcPath, string destRoot)
+    {
+        try
+        {
+            string fileName = Path.GetFileName(srcPath);
+            string dest = Path.Combine(destRoot, fileName);
+            if (string.Equals(Path.GetFullPath(srcPath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                return dest;
+            if (File.Exists(dest))
+            {
+                string stem = Path.GetFileNameWithoutExtension(fileName);
+                string ext = Path.GetExtension(fileName);
+                int n = 2;
+                while (File.Exists(dest))
+                    dest = Path.Combine(destRoot, $"{stem} ({n++}){ext}");
+            }
+            File.Copy(srcPath, dest, overwrite: false);
+            return dest;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
 }
