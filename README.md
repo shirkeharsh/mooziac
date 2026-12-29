@@ -83,8 +83,8 @@ Starting with **`v2.0.0`**, Mooziac replaces continuous WebView audio playback w
 - **Windows (`v2.0.0`):** WinUI 3 + .NET 8 + `libmpv` + `NAudio` native audio pipeline (zero persistent Chromium playback loop; WebView2 is reserved only for optional login and embedded Shorts/YouTube views).
 - **Android (`v2.0.0`):** Kotlin + Jetpack Compose + `Media3 / ExoPlayer` with HTTP/1.1 Range-verified progressive streaming and multi-client failover.
 
-> **Looking for the legacy WebView version?**
-> Development on the WebView-based playback engine has officially **stopped**. If you specifically need the old WebView build, download a prior tagged release (`v1.3.3`, `v1.2.8`, etc.) from [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases).
+> **Looking for the legacy WebView version (macOS & Windows)?**
+> Development on the WebView-based playback engine has officially **stopped**. If you specifically need the old WebView build for **macOS or Windows**, download the final legacy WebView release **[`v1.3.3`](https://github.com/shirkeharsh/mooziac/releases/tag/v1.3.3)** (or earlier tags on [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases)).
 
 ---
 
@@ -258,8 +258,8 @@ Most desktop players are heavy Electron wrappers that bundle a full Chromium bro
 - App source URL: `https://github.com/shirkeharsh/mooziac`
 - APK Filter RegEx: `arm64-v8a\.apk$` (or `armeabi-v7a.*\.apk$` for 32-bit / `universal\.apk$` for universal)
 
-### Legacy WebView Releases
-Development on the old WebView/WebKit-based playback path has stopped. If you need an older build that used embedded WebView playback, browse archived tags (`v1.3.3`, `v1.2.8`, and earlier) at **[github.com/shirkeharsh/mooziac/releases](https://github.com/shirkeharsh/mooziac/releases)**.
+### Legacy WebView Releases (macOS & Windows)
+Development on the old WebView/WebKit-based playback path has stopped. For the final **macOS** (`Mooziac.dmg` / `Mooziac.zip`) and **Windows** (`Mooziac-Setup-win-x64.exe` / `Mooziac.exe`) WebView build, use **[`v1.3.3`](https://github.com/shirkeharsh/mooziac/releases/tag/v1.3.3)** (or browse earlier archived tags at **[github.com/shirkeharsh/mooziac/releases](https://github.com/shirkeharsh/mooziac/releases)**).
 
 ---
 

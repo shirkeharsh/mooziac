@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Architecture — Native InnerTube Engine (Zero Persistent WebView Audio Playback)
 - **Eliminated WebView / WebKit Audio Playback**: macOS, Windows, and Android now stream directly through our native **InnerTube multi-client resolver** + native audio pipelines (`AVFoundation` on macOS, `libmpv` / `NAudio` on Windows, `Media3 / ExoPlayer` on Android) instead of running a hidden browser tab for playback.
 - **Measured Footprint Drop**: In live testing on macOS, the native `Mooziac` app process sits at **~29 MB RSS and 0.1% CPU** (down dramatically from heavy WebKit/Chromium music players that commonly sit at 300–600+ MB RAM). WebView/WebKit is no longer used for continuous music playback — only optional one-time sign-in or browsing mode.
-- **Legacy WebView Notice**: Development on the legacy WebView-based playback architecture has **ended**. Users who specifically want the older WebView version can continue using prior tagged releases from [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases).
+- **Legacy WebView Notice (macOS & Windows)**: Development on the legacy WebView-based playback architecture has **ended**. Users who specifically want the older WebView version for **macOS or Windows** can download the final WebView release **[`v1.3.3`](https://github.com/shirkeharsh/mooziac/releases/tag/v1.3.3)** (or browse earlier tags on [GitHub Releases](https://github.com/shirkeharsh/mooziac/releases)).
 
 ### Added
 - **Replay '26 (Gift-Wrapped Recap)**:
