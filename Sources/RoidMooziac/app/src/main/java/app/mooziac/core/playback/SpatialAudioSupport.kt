@@ -57,17 +57,21 @@ object SpatialAudioSupport {
     }
 
     fun formatCodecLabel(mimeType: String?): String? {
-        val m = mimeType?.lowercase() ?: return null
+        val m = mimeType?.lowercase()?.trim() ?: return null
         return when {
             m == MIME_EAC3_JOC || m.contains("eac3-joc") -> "DOLBY ATMOS"
             m == MIME_AC4 -> "DOLBY ATMOS (AC-4)"
             m == MIME_EAC3 -> "DOLBY DIGITAL+"
             m == "audio/ac3" -> "DOLBY DIGITAL"
-            m == "audio/mp4a-latm" -> "AAC"
-            m == "audio/mpeg" -> "MP3"
-            m == "audio/flac" -> "FLAC"
-            m == "audio/alac" -> "ALAC"
-            else -> mimeType.substringAfter('/').uppercase()
+            m.contains("flac") -> "FLAC"
+            m.contains("alac") -> "ALAC"
+            m.contains("wav") || m.contains("vnd.wave") -> "WAV"
+            m.contains("aiff") -> "AIFF"
+            m.contains("opus") || m.contains("webm") -> "Opus"
+            m.contains("vorbis") || m.contains("ogg") -> "Vorbis"
+            m.contains("mp4a") || m.contains("aac") || m.contains("m4a") || m == "audio/mp4" -> "AAC"
+            m.contains("mpeg") || m.contains("mp3") -> "MP3"
+            else -> null
         }
     }
 

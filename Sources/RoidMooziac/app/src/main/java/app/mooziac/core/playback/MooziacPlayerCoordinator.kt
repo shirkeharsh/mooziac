@@ -100,6 +100,9 @@ data class PlayerUiState(
     val meshColors: List<Color> = DefaultMeshColors,
     val isUpgradingQuality: Boolean = false,
     val activeQualitySource: String? = null,
+    val activeAddonId: String? = null,
+    val activeQualityReason: String? = null,
+    val activeQualityLatencyMs: Int = 0,
     val error: String? = null,
 ) {
     /** Icon state for play/pause buttons: stays on "pause" while the next song loads or buffers. */
@@ -199,6 +202,13 @@ class MooziacPlayerCoordinator(
     var controller: MediaController? = null
         private set
 
+    /** True while the desktop is the speaker and this phone is only the remote. */
+    internal val casting = MutableStateFlow(false)
+    private class PendingCast(val id: String, val startMs: Long, val deadline: Long)
+    private var pendingCast: PendingCast? = null
+    private var castHoldUntil = 0L
+    private var castEndArmedFor: String? = null
+
     private var connectionJob: Job? = null
     private var positionJob: Job? = null
     private var resolveJob: Job? = null
@@ -253,9 +263,24 @@ class MooziacPlayerCoordinator(
     }
     private var tracker = PlaybackTracker()
     private var autoRetriedTrackId: String? = null
+    private var prematureRecoveredTrackId: String? = null
+    private var lastObservedTrackId: String? = null
+    private var lastObservedPosMs: Long = 0L
+    private var lastObservedDurMs: Long = 0L
+    private var lastObservedSourceName: String? = null
+    private var lastObservedIsExternal: Boolean = false
+
+    private fun resetObservedStream() {
+        lastObservedTrackId = null
+        lastObservedPosMs = 0L
+        lastObservedDurMs = 0L
+        lastObservedSourceName = null
+        lastObservedIsExternal = false
+    }
 
     init {
         connectController()
+        observeRemote()
         observeJamEvents()
         observePlaybackPrefs()
         observeLikes()
@@ -273,7 +298,16 @@ class MooziacPlayerCoordinator(
         preloadNextJob?.cancel()
         preloadedTrackId = null
         preloadedLoudnessGain = 1f
-        _state.value = _state.value.copy(isUpgradingQuality = false, activeQualitySource = null)
+        resetObservedStream()
+        AudioPipelineState.resetTrack()
+        (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = null
+        _state.value = _state.value.copy(
+            isUpgradingQuality = false,
+            activeQualitySource = null,
+            activeAddonId = null,
+            activeQualityReason = null,
+            activeQualityLatencyMs = 0,
+        )
         autoplayJob?.cancel()
         prefetchJob?.cancel()
         extrasJob?.cancel()
@@ -290,6 +324,7 @@ class MooziacPlayerCoordinator(
     fun switchMode(youTube: Boolean) {
         modeChosen = true
         if (_youtubeMode.value == youTube) return
+        if (casting.value) endCasting()
         val previous = _state.value
         val position = controller?.takeIf {
             previous.currentTrack != null && it.currentMediaItem?.mediaId == previous.currentTrack.id
@@ -366,7 +401,7 @@ class MooziacPlayerCoordinator(
                     // While paused, Media3 supplies seeks, timeline changes and the final position.
                     val trackId = _state.value.currentTrack?.id
                     val buffering = player.playbackState == Player.STATE_BUFFERING
-                    if (player.currentMediaItem?.mediaId == trackId) {
+                    if (!casting.value && player.currentMediaItem?.mediaId == trackId) {
                         _state.value = _state.value.copy(
                             playWhenReady = player.playWhenReady,
                             isBuffering = buffering,
@@ -404,6 +439,14 @@ class MooziacPlayerCoordinator(
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (casting.value) {
+                        // Play from the notification or a headset button: keep the phone silent and control the desktop.
+                        if (isPlaying) {
+                            mc.pause()
+                            togglePlayPause()
+                        }
+                        return
+                    }
                     if (_state.value.currentTrack == null || mc.currentMediaItem?.mediaId != _state.value.currentTrack?.id) return
                     _state.value = _state.value.copy(isPlaying = isPlaying)
                     if (isPlaying) startPositionLoop()
@@ -431,6 +474,19 @@ class MooziacPlayerCoordinator(
                     if (playWhenReady) jamClient.publishPlay(seconds) else jamClient.publishPause(seconds)
                 }
 
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && oldPosition.mediaItem != null) {
+                        val oldId = oldPosition.mediaItem?.mediaId
+                        if (oldId != null && oldId == lastObservedTrackId) {
+                            lastObservedPosMs = maxOf(lastObservedPosMs, oldPosition.positionMs.coerceAtLeast(0L))
+                        }
+                    }
+                }
+
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     val nextId = mediaItem?.mediaId ?: return
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
@@ -443,6 +499,10 @@ class MooziacPlayerCoordinator(
                     }
                     if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
                     if (_state.value.currentTrack?.id == nextId) return
+                    val active = _state.value.currentTrack
+                    if (active != null && tryRecoverPrematureAddonEnd(active, lastObservedPosMs, lastObservedDurMs)) {
+                        return
+                    }
                     handleAutoTransition(nextId)
                 }
 
@@ -454,14 +514,43 @@ class MooziacPlayerCoordinator(
                         userJustSelectedTrack = false
                     } else if (playbackState == Player.STATE_ENDED && mc.playWhenReady) {
                         if (_state.value.isYouTubePlayback) ytTaste?.checkpoint(active.id, mc.currentPosition, mc.duration, force = true)
+                        val endPosMs = maxOf(mc.currentPosition.coerceAtLeast(0L), lastObservedPosMs)
+                        val durMs = mc.duration.takeIf { it > 0L } ?: lastObservedDurMs.takeIf { it > 0L } ?: (active.durationSec * 1000L)
+                        if (tryRecoverPrematureAddonEnd(active, endPosMs, durMs)) return
                         handleTrackEnded()
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (casting.value) return
                     timber.log.Timber.e(error, "ExoPlayer playback error: %s", error.errorCodeName)
                     val failing = _state.value.currentTrack ?: return
                     if (mc.currentMediaItem?.mediaId != failing.id) return
+                    // Detect servers/workers that cap responses (e.g., 4 MiB Range-ignored):
+                    // stop looping on the broken addon, mark it truncated, and fail over cleanly!
+                    var cause: Throwable? = error.cause
+                    var rangeIgnoredMsg: String? = null
+                    while (cause != null) {
+                        if (cause is RangeIgnoredException || cause.message?.contains("Content-Range mismatch") == true) {
+                            rangeIgnoredMsg = cause.message ?: "Server ignored Range header"
+                            break
+                        }
+                        cause = cause.cause
+                    }
+                    if (rangeIgnoredMsg != null && !failing.isLocal && !_state.value.isVideoMode) {
+                        val failedAddonId = _state.value.activeAddonId
+                        val failedSrcName = _state.value.activeQualitySource ?: "Addon"
+                        val failedHost = mc.currentMediaItem?.localConfiguration?.uri?.host.orEmpty()
+                        val resumeMs = maxOf(mc.currentPosition.coerceAtLeast(0L), lastObservedPosMs)
+                        app.mooziac.core.stream.ExternalAudioProvider.markStreamTruncated(
+                            addonId = failedAddonId,
+                            videoId = failing.id,
+                            host = failedHost,
+                            reason = "Server only served first 4 MB (Range ignored)",
+                        )
+                        failoverFromBrokenAddon(failing, resumeMs, "$failedSrcName only served first 4 MB")
+                        return
+                    }
                     // Changing songs cannot fix a player or audio output failure.
                     val playerFailure = when (error.errorCode) {
                         PlaybackException.ERROR_CODE_UNSPECIFIED,
@@ -500,6 +589,8 @@ class MooziacPlayerCoordinator(
     }
 
     private fun updatePosition(player: Player) {
+        // The desktop owns the clock while casting; the paused local player must not overwrite it.
+        if (casting.value) return
         val state = _state.value
         val track = state.currentTrack ?: return
         if (player.currentMediaItem?.mediaId != track.id) return
@@ -508,6 +599,17 @@ class MooziacPlayerCoordinator(
         if (state.positionMs != pos || state.durationMs != dur) {
             _state.value = state.copy(positionMs = pos, durationMs = dur)
         }
+        if (lastObservedTrackId != track.id) {
+            lastObservedTrackId = track.id
+            lastObservedPosMs = pos
+            lastObservedDurMs = dur
+        } else {
+            lastObservedPosMs = pos
+            if (dur > 0L) lastObservedDurMs = dur
+        }
+        lastObservedSourceName = state.activeQualitySource
+        lastObservedIsExternal = !track.isLocal && !state.isVideoMode &&
+            (state.activeAddonId != null || (!state.activeQualitySource.isNullOrBlank() && state.activeQualitySource != "YouTube Music"))
         if (!player.isPlaying) return
         if (state.isYouTubePlayback && !state.isLoading) ytTaste?.checkpoint(track.id, pos, dur)
 
@@ -856,6 +958,147 @@ class MooziacPlayerCoordinator(
         advanceInQueue(current.queue, index)
     }
 
+    /** "Play on desktop": move the current song and position there and silence the phone. */
+    fun startCasting() {
+        if (casting.value || !app.mooziac.core.connect.MooziacConnectClient.state.value.connected) return
+        val st = _state.value
+        val track = st.currentTrack ?: return
+        if (track.isLocal || st.isVideoMode || musicRoom != null) {
+            android.widget.Toast.makeText(context, "Only online songs outside a Lounge can play on the computer", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val position = controller?.takeIf { it.currentMediaItem?.mediaId == track.id }?.currentPosition ?: st.positionMs
+        val found = st.queue.indexOfFirst { it.id == track.id }
+        casting.value = true
+        if (found >= 0) castTrack(st.queue, found, position, st.isMiniPlayerDocked)
+        else castTrack(listOf(track), 0, position, st.isMiniPlayerDocked)
+    }
+
+    /** "This phone": pause the desktop and resume here from the same position. */
+    fun stopCasting() {
+        if (!casting.value) return
+        val st = _state.value
+        endCasting()
+        startTrack(st.queue, st.queueIndex, videoMode = false, playWhenReady = st.isPlaying, startMs = st.positionMs)
+    }
+
+    private fun endCasting() {
+        casting.value = false
+        pendingCast = null
+        app.mooziac.core.connect.MooziacConnectClient.sendCommand("pause")
+    }
+
+    private fun castTrack(queue: List<MooziacTrack>, index: Int, startMs: Long, miniPlayerDocked: Boolean) {
+        val track = queue.getOrNull(index) ?: return
+        positionJob?.cancel()
+        volumeFadeJob?.cancel()
+        resolveJob?.cancel()
+        losslessUpgradeJob?.cancel()
+        preloadNextJob?.cancel()
+        preloadedTrackId = null
+        controller?.let {
+            it.pause()
+            it.volume = 1f
+            if (it.mediaItemCount > 1) it.removeMediaItems(1, it.mediaItemCount)
+        }
+        if (originalQueue.none { it.id == track.id }) originalQueue = queue
+        pendingCast = PendingCast(track.id, startMs, android.os.SystemClock.elapsedRealtime() + 8_000L)
+        castEndArmedFor = null
+        _state.value = _state.value.loadingTrack(
+            queue, index, startMs, true, false, false, miniPlayerDocked,
+            videoQualityHeight = _state.value.videoQualityHeight,
+        ).copy(isLoading = false, isPlaying = true)
+        app.mooziac.core.connect.MooziacConnectClient.transferPlayback(
+            videoId = track.id,
+            title = track.title,
+            artist = track.artist,
+            artworkUrl = track.artworkUrl,
+            positionMs = startMs,
+            isPlaying = true,
+        )
+        loadExtras(track, false)
+        maybePrefetchUpNext(queue, index)
+    }
+
+    // Ignore state the desktop sent before it received our last command.
+    private fun holdRemoteClock() {
+        castHoldUntil = android.os.SystemClock.elapsedRealtime() + 1_500L
+    }
+
+    private fun observeRemote() {
+        scope.launch {
+            app.mooziac.core.connect.MooziacConnectClient.state.collect { remote ->
+                if (!casting.value) return@collect
+                if (!remote.connected) {
+                    casting.value = false
+                    pendingCast = null
+                    val st = _state.value
+                    startTrack(st.queue, st.queueIndex, videoMode = false, playWhenReady = false, startMs = st.positionMs)
+                    android.widget.Toast.makeText(context, "Computer disconnected. Paused on this phone.", android.widget.Toast.LENGTH_SHORT).show()
+                    return@collect
+                }
+                if (remote.videoId.isBlank()) return@collect
+                val now = android.os.SystemClock.elapsedRealtime()
+                pendingCast?.let { p ->
+                    val arrived = remote.videoId == p.id && remote.positionMs >= p.startMs - 3_000L
+                    if (!arrived && now < p.deadline) return@collect
+                    pendingCast = null
+                }
+                if (remote.videoId != _state.value.currentTrack?.id) adoptRemoteTrack(remote)
+                val st = _state.value
+                val held = now < castHoldUntil
+                val duration = remote.durationMs.takeIf { it > 0 } ?: st.durationMs
+                val playing = if (held) st.isPlaying else remote.isPlaying
+                _state.value = st.copy(
+                    positionMs = if (held) st.positionMs else remote.positionMs,
+                    durationMs = duration,
+                    isPlaying = playing,
+                    playWhenReady = playing,
+                    isLoading = false,
+                    isBuffering = false,
+                )
+                if (held || duration < 10_000L) return@collect
+                // Move to the phone's next song just before the desktop picks one of its own.
+                val expected = (st.currentTrack?.durationSec ?: 0) * 1000L
+                if (expected > 0 && kotlin.math.abs(duration - expected) > 5_000L) return@collect
+                if (remote.positionMs < duration - 5_000L) {
+                    castEndArmedFor = remote.videoId
+                } else if (remote.isPlaying && remote.positionMs >= duration - 1_500L && castEndArmedFor == remote.videoId) {
+                    castEndArmedFor = null
+                    when {
+                        st.sleepAtEndOfTrack -> {
+                            _state.value = _state.value.copy(sleepAtEndOfTrack = false, sleepTimerRemainingSec = null)
+                            togglePlayPause()
+                        }
+                        st.repeatMode == MooziacRepeatMode.ONE -> seekTo(0L)
+                        else -> skipNext()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Someone changed the song on the desktop: show it on the phone too. */
+    private fun adoptRemoteTrack(remote: app.mooziac.core.connect.RemotePlaybackState) {
+        val st = _state.value
+        var queue = st.queue
+        var index = queue.indexOfFirst { it.id == remote.videoId }
+        if (index < 0) {
+            index = (st.queueIndex + 1).coerceIn(0, queue.size)
+            val added = MooziacTrack(
+                id = remote.videoId,
+                title = remote.title,
+                artist = remote.artist,
+                artworkUrl = remote.artworkUrl,
+                durationSec = (remote.durationMs / 1000L).toInt(),
+            )
+            queue = queue.toMutableList().apply { add(index, added) }
+            originalQueue = originalQueue + added
+        }
+        _state.value = st.copy(currentTrack = queue[index], queue = queue, queueIndex = index, lyrics = null)
+        loadExtras(queue[index], false)
+    }
+
     // Skips and autoplay keep the queue's origin and the player's placement.
     private fun advanceInQueue(queue: List<MooziacTrack>, index: Int) {
         val current = _state.value
@@ -882,6 +1125,14 @@ class MooziacPlayerCoordinator(
     ) {
         val track = queue.getOrNull(index) ?: return
         if (!applyingJamState && !isYouTubePlayback && guestLocked()) return
+        if (casting.value) {
+            if (!videoMode && !isYouTubePlayback && !track.isLocal && app.mooziac.core.connect.MooziacConnectClient.state.value.connected) {
+                castTrack(queue, index, startMs, miniPlayerDocked)
+                return
+            }
+            // Device files and videos cannot be sent to the desktop.
+            endCasting()
+        }
         positionJob?.cancel()
         volumeFadeJob?.cancel()
         prefetchJob?.cancel()
@@ -900,6 +1151,7 @@ class MooziacPlayerCoordinator(
             resolveJob?.cancel()
             losslessUpgradeJob?.cancel()
             preloadNextJob?.cancel()
+            resetObservedStream()
             val targetGain = preloadedLoudnessGain
             preloadedTrackId = null
             preloadedLoudnessGain = 1f
@@ -956,6 +1208,8 @@ class MooziacPlayerCoordinator(
         }
         tracker = PlaybackTracker()
         if (autoRetriedTrackId != track.id) autoRetriedTrackId = null
+        if (prematureRecoveredTrackId != track.id) prematureRecoveredTrackId = null
+        resetObservedStream()
 
         if (!applyingJamState && musicRoom?.canControl == true) {
             jamClient.publishTrack(track, startMs / 1000.0, playWhenReady)
@@ -977,10 +1231,141 @@ class MooziacPlayerCoordinator(
         return true
     }
 
-    private fun resolveAndStart(track: MooziacTrack, videoMode: Boolean, seekMs: Long, playWhenReady: Boolean = true) {
+    private fun failoverFromBrokenAddon(track: MooziacTrack, resumePosMs: Long, reason: String) {
+        if (prematureRecoveredTrackId == track.id) {
+            resolveAndStart(
+                track = track,
+                videoMode = false,
+                seekMs = resumePosMs,
+                playWhenReady = true,
+                skipExternalUpgrade = true,
+                fallbackReasonNote = "$reason — resumed on YouTube",
+            )
+            return
+        }
+        prematureRecoveredTrackId = track.id
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = scope.launch {
+            val httpClient = (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.httpClient
+                ?: okhttp3.OkHttpClient()
+            // Try any remaining healthy addon first (truncated one was just skipped via truncatedCache).
+            val altOutcome = app.mooziac.core.stream.ExternalAudioProvider.resolveWithOutcome(
+                context = context,
+                httpClient = httpClient,
+                videoId = track.id,
+                title = track.title,
+                artist = track.artist,
+                durationSec = track.durationSec,
+                preferredAddonId = null,
+            )
+            val alt = altOutcome.result
+                ?: app.mooziac.core.stream.JioSaavnProvider.takeIf { it.isEnabled(context) }?.resolve(
+                    context = context,
+                    httpClient = httpClient,
+                    videoId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    durationSec = track.durationSec,
+                )?.takeIf { (it.bitrateKbps ?: 0) >= 256 }
+            ensureActive()
+            if (_state.value.currentTrack?.id != track.id || _state.value.isVideoMode) return@launch
+            val mc = controller?.takeIf { it.isConnected }
+            if (alt != null && mc != null) {
+                streamResolver.registerExternalHeaders(alt.url, alt.headers)
+                val badge = alt.badgeLabel()
+                val extras = Bundle().apply {
+                    putString("external_lossless_badge", badge)
+                    putBoolean("bypass_cache", true)
+                }
+                val item = MediaItem.Builder()
+                    .setMediaId(track.id)
+                    .setUri(alt.url)
+                    .setMimeType(alt.mimeType)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            .setExtras(extras)
+                            .build(),
+                    )
+                    .build()
+                clearPreloadedNext(mc)
+                AudioPipelineState.resetTrack()
+                mc.setMediaItem(item, resumePosMs)
+                mc.playWhenReady = true
+                mc.prepare()
+                lastObservedTrackId = track.id
+                lastObservedSourceName = alt.addonName.ifBlank { "External Addon" }
+                lastObservedIsExternal = true
+                (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = badge
+                AudioPipelineState.sourceHost = runCatching { Uri.parse(alt.url).host.orEmpty() }.getOrDefault("")
+                if (alt.sampleRateHz != null && alt.sampleRateHz > 0) AudioPipelineState.inputSampleRateHz = alt.sampleRateHz
+                if (alt.bitDepth != null && alt.bitDepth > 0) AudioPipelineState.inputBitDepth = alt.bitDepth
+                if (alt.bitrateKbps != null && alt.bitrateKbps > 0) AudioPipelineState.inputBitrateKbps = alt.bitrateKbps
+                _state.value = _state.value.copy(
+                    activeQualitySource = alt.addonName.ifBlank { "External Addon" },
+                    activeAddonId = alt.addonId.takeIf { it.isNotBlank() },
+                    activeQualityReason = "$reason — switched to ${alt.addonName}",
+                    activeQualityLatencyMs = alt.latencyMs,
+                    error = null,
+                )
+            } else {
+                resetObservedStream()
+                resolveAndStart(
+                    track = track,
+                    videoMode = false,
+                    seekMs = resumePosMs,
+                    playWhenReady = true,
+                    skipExternalUpgrade = true,
+                    fallbackReasonNote = "$reason — resumed on YouTube",
+                )
+            }
+        }
+    }
+
+    private fun tryRecoverPrematureAddonEnd(track: MooziacTrack, endPosMs: Long, durMs: Long): Boolean {
+        if (!lastObservedIsExternal || lastObservedTrackId != track.id) return false
+        if (track.isLocal || _state.value.isVideoMode) return false
+        if (durMs < 45_000L || endPosMs !in 5_000L..(durMs - 20_000L)) return false
+        if (prematureRecoveredTrackId == track.id) return false
+
+        val srcLabel = lastObservedSourceName ?: "Addon"
+        val host = controller?.currentMediaItem?.localConfiguration?.uri?.host.orEmpty()
+        app.mooziac.core.stream.ExternalAudioProvider.markStreamTruncated(
+            addonId = _state.value.activeAddonId,
+            videoId = track.id,
+            host = host,
+            reason = "Stream ended early at ${endPosMs / 1000}s",
+        )
+        android.util.Log.w(
+            "MooziacAudio",
+            "premature-end track=${track.id} pos=${endPosMs}ms dur=${durMs}ms source=$srcLabel — failing over",
+        )
+        failoverFromBrokenAddon(track, endPosMs, "$srcLabel ended early at ${endPosMs / 1000}s")
+        return true
+    }
+
+    private fun resolveAndStart(
+        track: MooziacTrack,
+        videoMode: Boolean,
+        seekMs: Long,
+        playWhenReady: Boolean = true,
+        skipExternalUpgrade: Boolean = false,
+        fallbackReasonNote: String? = null,
+    ) {
+        if (casting.value) endCasting()
         resolveJob?.cancel()
         losslessUpgradeJob?.cancel()
-        _state.value = _state.value.copy(isUpgradingQuality = false, activeQualitySource = null)
+        AudioPipelineState.resetTrack()
+        (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = null
+        _state.value = _state.value.copy(
+            isUpgradingQuality = false,
+            activeQualitySource = if (skipExternalUpgrade) "YouTube Music" else null,
+            activeAddonId = null,
+            activeQualityReason = fallbackReasonNote,
+            activeQualityLatencyMs = 0,
+        )
         resolveJob = scope.launch {
             _state.value = _state.value.copy(
                 isLoading = true, playWhenReady = playWhenReady, isVideoMode = videoMode, error = null,
@@ -1044,7 +1429,7 @@ class MooziacPlayerCoordinator(
 
             // Dual-engine seamless upgrade: start fast on YouTube Music, swap to external lossless FLAC/ALAC when matched.
             if (!track.isLocal && !videoMode) {
-                tryUpgradeToExternalLossless(track, artUri)
+                if (!skipExternalUpgrade) tryUpgradeToExternalLossless(track, artUri)
                 preloadNextInExoPlayer()
             }
             if (!startPlaying) return@launch
@@ -1129,7 +1514,7 @@ class MooziacPlayerCoordinator(
     private fun preloadNextInExoPlayer() {
         preloadNextJob?.cancel()
         val startState = _state.value
-        if (startState.isVideoMode || startState.isYouTubePlayback || musicRoom != null) return
+        if (startState.isVideoMode || startState.isYouTubePlayback || musicRoom != null || lastObservedIsExternal) return
         val anchorId = startState.currentTrack?.id ?: return
         val (_, nextTrack) = nextQueuedIndexAndTrack(startState) ?: return
         if (nextTrack.id == anchorId || nextTrack.id == preloadedTrackId) return
@@ -1188,6 +1573,7 @@ class MooziacPlayerCoordinator(
         }
         losslessUpgradeJob?.cancel()
         preloadNextJob?.cancel()
+        resetObservedStream()
         loudnessGain = preloadedLoudnessGain
         preloadedTrackId = null
         preloadedLoudnessGain = 1f
@@ -1216,38 +1602,246 @@ class MooziacPlayerCoordinator(
         preloadNextInExoPlayer()
     }
 
+    /** Re-runs external lossless / JioSaavn upgrade on demand for the currently playing track. */
+    fun upgradeCurrentTrackQuality() {
+        val track = _state.value.currentTrack ?: return
+        if (track.isLocal || _state.value.isVideoMode) return
+        val artUri = track.artworkUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        tryUpgradeToExternalLossless(track, artUri)
+    }
+
+    /** Switches the live stream instantly at the current playback position between auto, addon:<id>, addon, saavn, and ytm. */
+    fun switchCurrentStreamSource(targetSource: String) {
+        val track = _state.value.currentTrack ?: return
+        if (track.isLocal || _state.value.isVideoMode) return
+        losslessUpgradeJob?.cancel()
+        losslessUpgradeJob = scope.launch {
+            _state.value = _state.value.copy(isUpgradingQuality = true, activeQualityReason = null)
+            try {
+                val httpClient = (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.httpClient
+                    ?: okhttp3.OkHttpClient()
+                val mc = controller?.takeIf { it.isConnected } ?: return@launch
+                val artUri = track.artworkUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+
+                val swap: StreamSwap = when {
+                    targetSource == "auto" -> {
+                        // Best verified addon first; if enabled in Settings and better than YouTube, JioSaavn 320 kbps next; else YouTube.
+                        app.mooziac.core.stream.ExternalAudioProvider.setPreferredAddonId(context, null)
+                        val outcome = app.mooziac.core.stream.ExternalAudioProvider.resolveWithOutcome(
+                            context = context, httpClient = httpClient,
+                            videoId = track.id, title = track.title, artist = track.artist, durationSec = track.durationSec,
+                        )
+                        val ar = outcome.result
+                        if (ar != null) {
+                            StreamSwap(ar.url, ar.mimeType, ar.badgeLabel(), ar.addonName.ifBlank { "Lossless Addon" }, ar.headers, ar.addonId, ar.fallbackReason ?: "Auto best quality", ar.latencyMs, ar.sampleRateHz, ar.bitDepth, ar.bitrateKbps)
+                        } else {
+                            val saavn = if (app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)) {
+                                app.mooziac.core.stream.JioSaavnProvider.resolve(
+                                    context = context, httpClient = httpClient,
+                                    videoId = track.id, title = track.title, artist = track.artist, durationSec = track.durationSec,
+                                )?.takeIf { (it.bitrateKbps ?: 0) >= 256 }
+                            } else null
+                            if (saavn != null) {
+                                val note = listOfNotNull(outcome.fallbackReason, "using JioSaavn (${saavn.badgeLabel()})").joinToString(" — ")
+                                StreamSwap(saavn.url, saavn.mimeType, saavn.badgeLabel(), saavn.addonName.ifBlank { "JioSaavn" }, saavn.headers, null, note, saavn.latencyMs, saavn.sampleRateHz, saavn.bitDepth, saavn.bitrateKbps)
+                            } else {
+                                val r = streamResolver.resolve(track.id, preferVideo = false) ?: return@launch
+                                val fmt = if (r.mimeType.contains("opus", true)) "Opus" else "AAC"
+                                StreamSwap(r.url, r.mimeType, fmt, "YouTube Music", r.headers, null, outcome.fallbackReason ?: "Fallback to YouTube", 0)
+                            }
+                        }
+                    }
+                    targetSource.startsWith("addon:") || targetSource == "addon" -> {
+                        val targetId = targetSource.removePrefix("addon:").takeIf { targetSource.startsWith("addon:") && it.isNotBlank() }
+                        if (targetId != null) app.mooziac.core.stream.ExternalAudioProvider.setPreferredAddonId(context, targetId)
+                        val outcome = app.mooziac.core.stream.ExternalAudioProvider.resolveWithOutcome(
+                            context = context, httpClient = httpClient,
+                            videoId = track.id, title = track.title, artist = track.artist, durationSec = track.durationSec,
+                            preferredAddonId = targetId,
+                        )
+                        val ar = outcome.result
+                        if (ar != null) {
+                            StreamSwap(
+                                ar.url, ar.mimeType, ar.badgeLabel(), ar.addonName.ifBlank { "Lossless Addon" },
+                                ar.headers, ar.addonId, ar.fallbackReason ?: "Selected addon", ar.latencyMs, ar.sampleRateHz, ar.bitDepth, ar.bitrateKbps,
+                            )
+                        } else {
+                            // Try JioSaavn (only when enabled & >= 256 kbps), otherwise YouTube.
+                            val saavn = if (app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)) {
+                                app.mooziac.core.stream.JioSaavnProvider.resolve(
+                                    context = context, httpClient = httpClient,
+                                    videoId = track.id, title = track.title, artist = track.artist, durationSec = track.durationSec,
+                                )?.takeIf { (it.bitrateKbps ?: 0) >= 256 }
+                            } else null
+                            if (saavn != null) {
+                                val note = "Fallback: ${outcome.fallbackReason ?: "addon unavailable"} — using JioSaavn (${saavn.badgeLabel()})"
+                                StreamSwap(saavn.url, saavn.mimeType, saavn.badgeLabel(), saavn.addonName.ifBlank { "JioSaavn" }, saavn.headers, null, note, saavn.latencyMs, saavn.sampleRateHz, saavn.bitDepth, saavn.bitrateKbps)
+                            } else {
+                                val fbReason = "Fallback: ${outcome.fallbackReason ?: "addon unavailable"}"
+                                val r = streamResolver.resolve(track.id, preferVideo = false) ?: run {
+                                    _state.value = _state.value.copy(activeQualityReason = fbReason)
+                                    return@launch
+                                }
+                                val fmt = if (r.mimeType.contains("opus", true)) "Opus" else "AAC"
+                                StreamSwap(r.url, r.mimeType, fmt, "YouTube Music", r.headers, null, fbReason, 0)
+                            }
+                        }
+                    }
+                    targetSource == "saavn" -> {
+                        val r = app.mooziac.core.stream.JioSaavnProvider.resolve(
+                            context = context, httpClient = httpClient,
+                            videoId = track.id, title = track.title, artist = track.artist, durationSec = track.durationSec,
+                        ) ?: run {
+                            _state.value = _state.value.copy(activeQualityReason = "JioSaavn: no confident match")
+                            return@launch
+                        }
+                        StreamSwap(r.url, r.mimeType, r.badgeLabel(), r.addonName.ifBlank { "JioSaavn" }, r.headers, null, "Selected manually", r.latencyMs, r.sampleRateHz, r.bitDepth, r.bitrateKbps)
+                    }
+                    else -> {
+                        val r = streamResolver.resolve(track.id, preferVideo = false) ?: return@launch
+                        val fmt = if (r.mimeType.contains("opus", true)) "Opus" else "AAC"
+                        StreamSwap(r.url, r.mimeType, fmt, "YouTube Music", r.headers, null, "Selected manually", 0)
+                    }
+                }
+
+                ensureActive()
+                if (_state.value.currentTrack?.id != track.id || _state.value.isVideoMode) return@launch
+                val isExternalSource = swap.sourceName != "YouTube Music"
+                AudioPipelineState.resetTrack()
+                if (mc.currentMediaItem?.localConfiguration?.uri?.toString() != swap.url) {
+                    streamResolver.registerExternalHeaders(swap.url, swap.headers)
+                    val extras = Bundle().apply {
+                        if (isExternalSource) putString("external_lossless_badge", swap.badge)
+                        putBoolean("bypass_cache", isExternalSource)
+                    }
+                    val swapped = MediaItem.Builder()
+                        .setMediaId(track.id)
+                        .setUri(swap.url)
+                        .setMimeType(swap.mime)
+                        .setMediaMetadata(
+                            MediaMetadata.Builder()
+                                .setTitle(track.title)
+                                .setArtist(track.artist)
+                                .setAlbumTitle(track.album)
+                                .setExtras(extras)
+                                .apply { artUri?.let { setArtworkUri(it) } }
+                                .build(),
+                        )
+                        .build()
+
+                    val pos = mc.currentPosition.coerceAtLeast(0L)
+                    val keepPlaying = mc.playWhenReady
+                    clearPreloadedNext(mc)
+                    loudnessGain = 1f
+                    mc.setMediaItem(swapped, pos)
+                    mc.playWhenReady = keepPlaying
+                    mc.prepare()
+                    if (!isExternalSource) preloadNextInExoPlayer()
+                }
+                lastObservedTrackId = track.id
+                lastObservedSourceName = swap.sourceName
+                lastObservedIsExternal = isExternalSource
+
+                (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value =
+                    if (isExternalSource) swap.badge else null
+                AudioPipelineState.sourceHost = runCatching { Uri.parse(swap.url).host.orEmpty() }.getOrDefault("")
+                if (isExternalSource) {
+                    if (swap.sampleRateHz != null && swap.sampleRateHz > 0) AudioPipelineState.inputSampleRateHz = swap.sampleRateHz
+                    if (swap.bitDepth != null && swap.bitDepth > 0) AudioPipelineState.inputBitDepth = swap.bitDepth
+                    if (swap.bitrateKbps != null && swap.bitrateKbps > 0) AudioPipelineState.inputBitrateKbps = swap.bitrateKbps
+                }
+                _state.value = _state.value.copy(
+                    isUpgradingQuality = false,
+                    activeQualitySource = swap.sourceName,
+                    activeAddonId = swap.addonId,
+                    activeQualityReason = swap.reason,
+                    activeQualityLatencyMs = swap.latencyMs,
+                )
+            } finally {
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.value = _state.value.copy(isUpgradingQuality = false)
+                }
+            }
+        }
+    }
+
+    private data class StreamSwap(
+        val url: String,
+        val mime: String,
+        val badge: String,
+        val sourceName: String,
+        val headers: Map<String, String>,
+        val addonId: String? = null,
+        val reason: String? = null,
+        val latencyMs: Int = 0,
+        val sampleRateHz: Int? = null,
+        val bitDepth: Int? = null,
+        val bitrateKbps: Int? = null,
+    )
+
     private fun tryUpgradeToExternalLossless(track: MooziacTrack, artUri: Uri?) {
-        if (!app.mooziac.core.stream.ExternalAudioProvider.hasAvailableAddon(context)) return
-        if (app.mooziac.core.stream.ExternalAudioProvider.isWifiOnly(context) &&
+        // Best verified addon first; if addons fail and JioSaavn is enabled in Settings with >= 256 kbps, use JioSaavn over YouTube.
+        val hasAddon = app.mooziac.core.stream.ExternalAudioProvider.hasAvailableAddon(context)
+        val hasSaavn = app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)
+        if (!hasAddon && !hasSaavn) return
+        if (hasAddon && !hasSaavn && app.mooziac.core.stream.ExternalAudioProvider.isWifiOnly(context) &&
             !app.mooziac.core.stream.ExternalAudioProvider.isOnUnmeteredNetwork(context)
         ) return
         losslessUpgradeJob?.cancel()
         losslessUpgradeJob = scope.launch {
             _state.value = _state.value.copy(isUpgradingQuality = true)
+            val httpClient = (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.httpClient
+                ?: okhttp3.OkHttpClient()
+            var fallbackReason: String? = null
             val result = try {
-                app.mooziac.core.stream.ExternalAudioProvider.resolve(
-                    context = context,
-                    httpClient = (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.httpClient
-                        ?: okhttp3.OkHttpClient(),
-                    videoId = track.id,
-                    title = track.title,
-                    artist = track.artist,
-                    durationSec = track.durationSec,
-                )
+                val addonResult = if (hasAddon) {
+                    val addonOutcome = app.mooziac.core.stream.ExternalAudioProvider.resolveWithOutcome(
+                        context = context,
+                        httpClient = httpClient,
+                        videoId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        durationSec = track.durationSec,
+                    )
+                    fallbackReason = addonOutcome.fallbackReason
+                    addonOutcome.result
+                } else null
+                if (addonResult != null) {
+                    addonResult
+                } else if (hasSaavn) {
+                    val saavn = app.mooziac.core.stream.JioSaavnProvider.resolve(
+                        context = context,
+                        httpClient = httpClient,
+                        videoId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        durationSec = track.durationSec,
+                    )?.takeIf { (it.bitrateKbps ?: 0) >= 256 }
+                    if (saavn != null) {
+                        val note = listOfNotNull(fallbackReason, "using JioSaavn (${saavn.badgeLabel()})").joinToString(" — ")
+                        fallbackReason = note
+                        saavn.copy(fallbackReason = note)
+                    } else null
+                } else null
             } finally {
                 if (_state.value.currentTrack?.id == track.id) {
-                    _state.value = _state.value.copy(isUpgradingQuality = false)
+                    _state.value = _state.value.copy(
+                        isUpgradingQuality = false,
+                        activeQualityReason = _state.value.activeQualityReason ?: fallbackReason,
+                    )
                 }
             } ?: return@launch
 
             ensureActive()
             if (_state.value.currentTrack?.id != track.id || _state.value.isVideoMode) return@launch
             val mc = controller?.takeIf { it.isConnected } ?: return@launch
+            if (mc.currentMediaItem?.localConfiguration?.uri?.toString() == result.url) return@launch
 
             streamResolver.registerExternalHeaders(result.url, result.headers)
             val badge = result.badgeLabel()
             val extras = Bundle().apply {
                 putString("external_lossless_badge", badge)
+                putBoolean("bypass_cache", true)
             }
             val upgradedItem = MediaItem.Builder()
                 .setMediaId(track.id)
@@ -1267,16 +1861,26 @@ class MooziacPlayerCoordinator(
             val pos = mc.currentPosition.coerceAtLeast(0L)
             val keepPlaying = mc.playWhenReady
             clearPreloadedNext(mc)
+            AudioPipelineState.resetTrack()
             loudnessGain = 1f
             mc.setMediaItem(upgradedItem, pos)
             mc.playWhenReady = keepPlaying
             mc.prepare()
-            preloadNextInExoPlayer()
+            lastObservedTrackId = track.id
+            lastObservedSourceName = result.addonName.ifBlank { "External Addon" }
+            lastObservedIsExternal = true
 
             (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = badge
+            AudioPipelineState.sourceHost = runCatching { Uri.parse(result.url).host.orEmpty() }.getOrDefault("")
+            if (result.sampleRateHz != null && result.sampleRateHz > 0) AudioPipelineState.inputSampleRateHz = result.sampleRateHz
+            if (result.bitDepth != null && result.bitDepth > 0) AudioPipelineState.inputBitDepth = result.bitDepth
+            if (result.bitrateKbps != null && result.bitrateKbps > 0) AudioPipelineState.inputBitrateKbps = result.bitrateKbps
             _state.value = _state.value.copy(
                 isUpgradingQuality = false,
                 activeQualitySource = result.addonName.ifBlank { "External Addon" },
+                activeAddonId = result.addonId.takeIf { it.isNotBlank() },
+                activeQualityReason = result.fallbackReason ?: fallbackReason,
+                activeQualityLatencyMs = result.latencyMs,
             )
         }
     }
@@ -1352,6 +1956,13 @@ class MooziacPlayerCoordinator(
 
     fun togglePlayPause() {
         if (guestLocked()) return
+        if (casting.value) {
+            val play = !_state.value.isPlaying
+            app.mooziac.core.connect.MooziacConnectClient.sendCommand(if (play) "play" else "pause")
+            _state.value = _state.value.copy(isPlaying = play, playWhenReady = play)
+            holdRemoteClock()
+            return
+        }
         musicRoom?.takeIf { it.currentTrack != null && _state.value.error == null }?.let { room ->
             val position = room.estimatedPositionMs() / 1000.0
             if (room.isPlaying) jamClient.publishPause(position) else jamClient.publishPlay(position)
@@ -1403,6 +2014,12 @@ class MooziacPlayerCoordinator(
     fun seekTo(ms: Long) {
         if (guestLocked()) return
         val target = ms.coerceAtLeast(0L)
+        if (casting.value) {
+            app.mooziac.core.connect.MooziacConnectClient.sendCommand("seek", value = target / 1000.0)
+            _state.value = _state.value.copy(positionMs = target)
+            holdRemoteClock()
+            return
+        }
         controller?.seekTo(target)
         _state.value = _state.value.copy(positionMs = target)
         if (!applyingJamState && musicRoom?.canControl == true) {
@@ -1611,7 +2228,7 @@ class MooziacPlayerCoordinator(
     }
 
     fun skipPrevious() {
-        val pos = controller?.currentPosition ?: 0L
+        val pos = if (casting.value) _state.value.positionMs else controller?.currentPosition ?: 0L
         if (pos > 3_500L) {
             seekTo(0L)
             return
@@ -1638,7 +2255,28 @@ class MooziacPlayerCoordinator(
 
     fun setSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
-        controller?.playbackParameters = PlaybackParameters(clamped, 1f)
+        val pitch = if (app.mooziac.core.playback.EqSettings.linkPitchToSpeed) clamped else 1f
+        controller?.playbackParameters = PlaybackParameters(clamped, pitch)
+        _state.value = _state.value.copy(speed = clamped)
+    }
+
+    fun setSpeedAndPitch(
+        speed: Float,
+        linkPitch: Boolean,
+        pitchSemitones: Float = app.mooziac.core.playback.EqSettings.pitchShiftSemitones,
+    ) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        val clampedSt = pitchSemitones.coerceIn(-12f, 12f)
+        val pitch = if (linkPitch) {
+            clamped
+        } else {
+            Math.pow(2.0, clampedSt / 12.0).toFloat().coerceIn(0.5f, 2.0f)
+        }
+        app.mooziac.core.playback.EqSettings.playbackSpeed = clamped
+        app.mooziac.core.playback.EqSettings.linkPitchToSpeed = linkPitch
+        app.mooziac.core.playback.EqSettings.pitchShiftSemitones = clampedSt
+        app.mooziac.core.playback.EqSettings.save(context)
+        controller?.playbackParameters = PlaybackParameters(clamped, pitch)
         _state.value = _state.value.copy(speed = clamped)
     }
 
@@ -1720,6 +2358,7 @@ class MooziacPlayerCoordinator(
             if (isActive && remaining <= 0) {
                 controller?.pause()
                 controller?.volume = 1f
+                if (casting.value && _state.value.isPlaying) togglePlayPause()
                 _state.value = _state.value.copy(sleepTimerRemainingSec = null)
             }
         }

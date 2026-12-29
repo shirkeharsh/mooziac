@@ -170,6 +170,15 @@ fun EqualizerHost() {
     var enabled by remember { mutableStateOf(EqSettings.enabled) }
     var spatialEnabled by remember { mutableStateOf(EqSettings.spatialEnabled) }
     var spatialWidth by remember { mutableFloatStateOf(EqSettings.spatialWidth) }
+    var bassBoostDb by remember { mutableFloatStateOf(EqSettings.bassBoostDb) }
+    var reverbMix by remember { mutableFloatStateOf(EqSettings.reverbMix) }
+    var muffleAmount by remember { mutableFloatStateOf(EqSettings.muffleAmount) }
+    var eightDEnabled by remember { mutableStateOf(EqSettings.eightDEnabled) }
+    var eightDSpeed by remember { mutableFloatStateOf(EqSettings.eightDSpeed) }
+    var playbackSpeed by remember { mutableFloatStateOf(EqSettings.playbackSpeed) }
+    var pitchSemitones by remember { mutableFloatStateOf(EqSettings.pitchShiftSemitones) }
+    var linkPitch by remember { mutableStateOf(EqSettings.linkPitchToSpeed) }
+    val playerCoord = remember { (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.player }
     val spatialStatus = remember { SpatialAudioSupport.query(context) }
     var pre by remember { mutableFloatStateOf(EqSettings.preampDb) }
     var preset by remember { mutableStateOf<String?>(null) }
@@ -317,30 +326,100 @@ fun EqualizerHost() {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = tokens.textPrimary)
                 }
                 Text(
-                    text = "Equalizer",
+                    text = "Audio Effects & EQ",
                     color = tokens.textPrimary,
                     fontFamily = AppDisplayFontFamily,
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = {
-                        haptics.click()
-                        if (useSystemEq) {
-                            for (i in sysGains.indices) sysGains[i] = 0f
-                            sysPreset = "Flat"
-                            commitSystem()
-                        } else {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(tokens.fieldFill)
+                        .border(0.6.dp, tokens.glassBorder, CircleShape)
+                        .clickable {
+                            haptics.confirm()
+                            // Reset EVERY EQ band, System EQ, Spatial, and Audio Effect at once!
                             for (i in 0 until EqSettings.BANDS) gains[i] = 0f
                             pre = 0f
+                            enabled = false
                             preset = "Flat"
-                            commitSoftware()
+                            if (useSystemEq) {
+                                for (i in sysGains.indices) sysGains[i] = 0f
+                                sysPreset = "Flat"
+                                sysEnabled = false
+                                commitSystem()
+                            }
+                            spatialEnabled = false
+                            spatialWidth = 0.45f
+                            bassBoostDb = 0f
+                            reverbMix = 0f
+                            muffleAmount = 0f
+                            eightDEnabled = false
+                            eightDSpeed = 0.35f
+                            playbackSpeed = 1f
+                            pitchSemitones = 0f
+                            linkPitch = false
+                            EqSettings.enabled = false
+                            EqSettings.preampDb = 0f
+                            for (i in 0 until EqSettings.BANDS) EqSettings.gains[i] = 0f
+                            EqSettings.spatialEnabled = false
+                            EqSettings.spatialWidth = 0.45f
+                            EqSettings.bassBoostDb = 0f
+                            EqSettings.reverbMix = 0f
+                            EqSettings.muffleAmount = 0f
+                            EqSettings.eightDEnabled = false
+                            EqSettings.eightDSpeed = 0.35f
+                            EqSettings.playbackSpeed = 1f
+                            EqSettings.pitchShiftSemitones = 0f
+                            EqSettings.linkPitchToSpeed = false
+                            EqSettings.save(context)
+                            playerCoord?.setSpeedAndPitch(1f, false, 0f)
+                            Toast.makeText(context, "All audio effects reset", Toast.LENGTH_SHORT).show()
                         }
-                    },
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset", tint = tokens.textSecondary)
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
+                    Text("Reset All", color = tokens.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+
+            // Live plain-English status banner showing exactly what is ON right now
+            val liveSummary = buildList {
+                if (activeEnabled) add(if (useSystemEq) "System EQ" else "10-Band EQ")
+                if (spatialEnabled) add("Spatial")
+                if (bassBoostDb > 0.2f) add("Bass +${String.format("%.1f", bassBoostDb)}dB")
+                if (reverbMix > 0.02f) add("Reverb ${round(reverbMix * 100f).toInt()}%")
+                if (muffleAmount > 0.02f) add("Muffle ${round(muffleAmount * 100f).toInt()}%")
+                if (eightDEnabled) add("8D Orbit")
+                if (abs(playbackSpeed - 1f) > 0.01f) add("Speed ${String.format("%.2f", playbackSpeed)}×")
+                if (!linkPitch && abs(pitchSemitones) > 0.1f) add("Pitch ${if (pitchSemitones > 0) "+" else ""}${String.format("%.1f", pitchSemitones)}st")
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (liveSummary.isEmpty()) tokens.fieldFill else tokens.accent.copy(alpha = 0.14f))
+                    .border(0.6.dp, if (liveSummary.isEmpty()) tokens.glassBorder else tokens.accent.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (liveSummary.isEmpty()) tokens.textTertiary else tokens.accent),
+                )
+                Text(
+                    text = if (liveSummary.isEmpty()) "All effects OFF — original unmodified sound" else "ON: ${liveSummary.joinToString(" · ")}",
+                    color = if (liveSummary.isEmpty()) tokens.textSecondary else tokens.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = if (liveSummary.isEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+                )
             }
 
             // Engine Toggle: 10-Band vs System Equalizer
@@ -391,20 +470,19 @@ fun EqualizerHost() {
                     tint = if (activeEnabled) tokens.accent else tokens.textSecondary,
                 )
                 Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (useSystemEq) "System EQ" else "10-Band EQ",
+                            color = tokens.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        EffectStatePill(active = activeEnabled, tokens = tokens)
+                    }
                     Text(
-                        text = if (useSystemEq) {
-                            if (sysEnabled) "System EQ Active" else "System EQ Bypassed"
-                        } else {
-                            if (enabled) "10-Band EQ Active" else "10-Band EQ Bypassed"
-                        },
-                        color = tokens.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = activePreset ?: if (useSystemEq) "Custom system curve" else "Custom curve",
+                        text = if (activeEnabled) (activePreset ?: "Custom frequency curve") else "Turn ON to apply frequency sliders below",
                         color = tokens.textSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                     )
                 }
                 Switch(
@@ -478,8 +556,29 @@ fun EqualizerHost() {
                                             preset = saved.name
                                             for (i in 0 until EqSettings.BANDS) gains[i] = saved.gains[i]
                                             pre = saved.preampDb
+                                            spatialEnabled = saved.spatialEnabled
+                                            spatialWidth = saved.spatialWidth
+                                            bassBoostDb = saved.bassBoostDb
+                                            reverbMix = saved.reverbMix
+                                            muffleAmount = saved.muffleAmount
+                                            eightDEnabled = saved.eightDEnabled
+                                            eightDSpeed = saved.eightDSpeed
+                                            playbackSpeed = saved.playbackSpeed
+                                            pitchSemitones = saved.pitchShiftSemitones
+                                            linkPitch = saved.linkPitchToSpeed
+                                            EqSettings.spatialEnabled = spatialEnabled
+                                            EqSettings.spatialWidth = spatialWidth
+                                            EqSettings.bassBoostDb = bassBoostDb
+                                            EqSettings.reverbMix = reverbMix
+                                            EqSettings.muffleAmount = muffleAmount
+                                            EqSettings.eightDEnabled = eightDEnabled
+                                            EqSettings.eightDSpeed = eightDSpeed
+                                            EqSettings.playbackSpeed = playbackSpeed
+                                            EqSettings.pitchShiftSemitones = pitchSemitones
+                                            EqSettings.linkPitchToSpeed = linkPitch
                                             enabled = true
                                             commitSoftware()
+                                            playerCoord?.setSpeedAndPitch(playbackSpeed, linkPitch, pitchSemitones)
                                         },
                                         onLongClick = { haptics.click(); deletePreset = saved.name },
                                     )
@@ -617,7 +716,24 @@ fun EqualizerHost() {
                                         context, "That name is used by a built-in preset", Toast.LENGTH_SHORT,
                                     ).show()
                                 } else {
-                                    customPresets = EqPresetStore.save(context, clean, gains.toList(), pre)
+                                    customPresets = EqPresetStore.save(
+                                        context,
+                                        app.mooziac.core.playback.EqPreset(
+                                            name = clean,
+                                            gains = gains.toList(),
+                                            preampDb = pre,
+                                            spatialEnabled = spatialEnabled,
+                                            spatialWidth = spatialWidth,
+                                            bassBoostDb = bassBoostDb,
+                                            reverbMix = reverbMix,
+                                            muffleAmount = muffleAmount,
+                                            eightDEnabled = eightDEnabled,
+                                            eightDSpeed = eightDSpeed,
+                                            playbackSpeed = playbackSpeed,
+                                            pitchShiftSemitones = pitchSemitones,
+                                            linkPitchToSpeed = linkPitch,
+                                        ),
+                                    )
                                     preset = clean
                                     showSave = false
                                 }
@@ -967,15 +1083,18 @@ fun EqualizerHost() {
                         tint = if (spatialEnabled || spatialStatus.spatializerEnabled) tokens.accent else tokens.textSecondary,
                     )
                     Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Spatial Audio",
+                                color = tokens.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            EffectStatePill(active = spatialEnabled, tokens = tokens)
+                        }
                         Text(
-                            text = "Spatial Audio & Dolby Atmos",
-                            color = tokens.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = spatialStatus.summaryLine(),
-                            color = if (spatialStatus.supportsDolbyAtmos || spatialStatus.spatializerEnabled) tokens.accent else tokens.textSecondary,
+                            text = "Widens stereo soundstage · ${spatialStatus.summaryLine()}",
+                            color = if (spatialEnabled) tokens.accent else tokens.textSecondary,
                             fontSize = 11.5.sp,
                         )
                     }
@@ -1016,6 +1135,267 @@ fun EqualizerHost() {
                     fontSize = 11.5.sp,
                 )
             }
+
+            // Audio Effects (Speed, Pitch Shift, Reverb, Muffle, 8D, Bass Boost)
+            Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(tokens.glassFill)
+                .border(0.8.dp, tokens.glassBorder, RoundedCornerShape(22.dp))
+                .padding(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val anyEffectActive = bassBoostDb > 0.2f || reverbMix > 0.02f || muffleAmount > 0.02f ||
+                    eightDEnabled || abs(playbackSpeed - 1f) > 0.01f || (!linkPitch && abs(pitchSemitones) > 0.1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Audio Effects",
+                            color = tokens.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        EffectStatePill(active = anyEffectActive, tokens = tokens)
+                    }
+                    Text(
+                        text = "Reset Effects",
+                        color = if (anyEffectActive) tokens.accent else tokens.textTertiary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = anyEffectActive) {
+                                haptics.confirm()
+                                bassBoostDb = 0f; reverbMix = 0f; muffleAmount = 0f
+                                eightDEnabled = false; eightDSpeed = 0.35f
+                                playbackSpeed = 1f; pitchSemitones = 0f; linkPitch = false
+                                EqSettings.bassBoostDb = 0f; EqSettings.reverbMix = 0f; EqSettings.muffleAmount = 0f
+                                EqSettings.eightDEnabled = false; EqSettings.eightDSpeed = 0.35f
+                                EqSettings.playbackSpeed = 1f; EqSettings.pitchShiftSemitones = 0f; EqSettings.linkPitchToSpeed = false
+                                EqSettings.save(context)
+                                playerCoord?.setSpeedAndPitch(1f, false, 0f)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+                Text(
+                    text = "These effects apply immediately even when the 10-Band EQ switch above is OFF.",
+                    color = tokens.textTertiary,
+                    fontSize = 11.sp,
+                )
+                // Quick one-tap presets
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("Normal", "Slowed + Reverb", "Nightcore", "Muffled Lo-Fi", "8D Concert", "Bass Boost").forEach { name ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(tokens.fieldFill)
+                                .border(0.6.dp, tokens.glassBorder, CircleShape)
+                                .clickable {
+                                    when (name) {
+                                        "Slowed + Reverb" -> {
+                                            playbackSpeed = 0.85f; linkPitch = true; pitchSemitones = 0f; reverbMix = 0.38f; muffleAmount = 0.12f; eightDEnabled = false; spatialEnabled = true; spatialWidth = 0.65f; bassBoostDb = 2f
+                                        }
+                                        "Nightcore" -> {
+                                            playbackSpeed = 1.22f; linkPitch = true; pitchSemitones = 0f; reverbMix = 0.08f; muffleAmount = 0f; eightDEnabled = false; spatialEnabled = false; bassBoostDb = 0f
+                                        }
+                                        "Muffled Lo-Fi" -> {
+                                            playbackSpeed = 0.94f; linkPitch = true; pitchSemitones = 0f; reverbMix = 0.28f; muffleAmount = 0.62f; eightDEnabled = false; spatialEnabled = false; bassBoostDb = 3f
+                                        }
+                                        "8D Concert" -> {
+                                            playbackSpeed = 1f; linkPitch = false; pitchSemitones = 0f; reverbMix = 0.26f; muffleAmount = 0f; eightDEnabled = true; eightDSpeed = 0.35f; spatialEnabled = true; spatialWidth = 0.8f; bassBoostDb = 1.5f
+                                        }
+                                        "Bass Boost" -> {
+                                            playbackSpeed = 1f; linkPitch = false; pitchSemitones = 0f; reverbMix = 0f; muffleAmount = 0f; eightDEnabled = false; spatialEnabled = false; bassBoostDb = 6.5f
+                                        }
+                                        else -> {
+                                            playbackSpeed = 1f; linkPitch = false; pitchSemitones = 0f; reverbMix = 0f; muffleAmount = 0f; eightDEnabled = false; spatialEnabled = false; spatialWidth = 0.45f; bassBoostDb = 0f
+                                        }
+                                    }
+                                    EqSettings.bassBoostDb = bassBoostDb
+                                    EqSettings.reverbMix = reverbMix
+                                    EqSettings.muffleAmount = muffleAmount
+                                    EqSettings.eightDEnabled = eightDEnabled
+                                    EqSettings.eightDSpeed = eightDSpeed
+                                    EqSettings.spatialEnabled = spatialEnabled
+                                    EqSettings.spatialWidth = spatialWidth
+                                    EqSettings.playbackSpeed = playbackSpeed
+                                    EqSettings.pitchShiftSemitones = pitchSemitones
+                                    EqSettings.linkPitchToSpeed = linkPitch
+                                    EqSettings.save(context)
+                                    playerCoord?.setSpeedAndPitch(playbackSpeed, linkPitch, pitchSemitones)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(name, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Bass Boost", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Adds punch to low drums & bass (60 Hz)", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Text(if (bassBoostDb <= 0.1f) "OFF" else "+${String.format("%.1f", bassBoostDb)} dB", color = if (bassBoostDb <= 0.1f) tokens.textTertiary else tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = bassBoostDb,
+                    onValueChange = { bassBoostDb = it; EqSettings.bassBoostDb = it },
+                    onValueChangeFinished = { EqSettings.save(context) },
+                    valueRange = 0f..12f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Reverb / Ambience", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Adds roomy hall echo", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Text(if (reverbMix <= 0.01f) "OFF" else "${round(reverbMix * 100f).toInt()}%", color = if (reverbMix <= 0.01f) tokens.textTertiary else tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = reverbMix,
+                    onValueChange = { reverbMix = it; EqSettings.reverbMix = it },
+                    onValueChangeFinished = { EqSettings.save(context) },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Muffle (Lo-Fi Filter)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Softens highs for an underwater / lo-fi vibe", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Text(if (muffleAmount <= 0.01f) "OFF" else "${round(muffleAmount * 100f).toInt()}%", color = if (muffleAmount <= 0.01f) tokens.textTertiary else tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = muffleAmount,
+                    onValueChange = { muffleAmount = it; EqSettings.muffleAmount = it },
+                    onValueChangeFinished = { EqSettings.save(context) },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("8D Orbit Audio", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            EffectStatePill(active = eightDEnabled, tokens = tokens)
+                        }
+                        Text("Moves sound smoothly left & right (best on headphones)", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = eightDEnabled,
+                        onCheckedChange = { on ->
+                            haptics.toggle(on)
+                            eightDEnabled = on
+                            EqSettings.eightDEnabled = on
+                            EqSettings.save(context)
+                        },
+                        colors = mooziacSwitchColors(tokens),
+                    )
+                }
+                if (eightDEnabled) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("8D Orbit Speed", color = tokens.textSecondary, fontSize = 12.sp)
+                        Text("${String.format("%.2f", eightDSpeed)} Hz", color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Slider(
+                        value = eightDSpeed,
+                        onValueChange = { eightDSpeed = it; EqSettings.eightDSpeed = it },
+                        onValueChangeFinished = { EqSettings.save(context) },
+                        valueRange = 0.1f..1.2f,
+                        colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Playback Speed", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Changes tempo (1.00× = original speed)", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Text(if (abs(playbackSpeed - 1f) < 0.01f) "Normal" else "${String.format("%.2f", playbackSpeed)}×", color = if (abs(playbackSpeed - 1f) < 0.01f) tokens.textTertiary else tokens.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = playbackSpeed,
+                    onValueChange = {
+                        playbackSpeed = it
+                        playerCoord?.setSpeedAndPitch(it, linkPitch, pitchSemitones)
+                    },
+                    onValueChangeFinished = { EqSettings.save(context) },
+                    valueRange = 0.5f..2f,
+                    colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Link Pitch to Speed", color = tokens.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        Text("ON = vinyl Slowed/Nightcore tone · OFF = keep voice pitch", color = tokens.textTertiary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = linkPitch,
+                        onCheckedChange = { on ->
+                            haptics.toggle(on)
+                            linkPitch = on
+                            playerCoord?.setSpeedAndPitch(playbackSpeed, on, pitchSemitones)
+                        },
+                        colors = mooziacSwitchColors(tokens),
+                    )
+                }
+                if (!linkPitch) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Pitch Shift", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        val sign = if (pitchSemitones > 0f) "+" else ""
+                        Text("$sign${String.format("%.1f", pitchSemitones)} st", color = tokens.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Slider(
+                        value = pitchSemitones,
+                        onValueChange = {
+                            pitchSemitones = it
+                            playerCoord?.setSpeedAndPitch(playbackSpeed, false, it)
+                        },
+                        onValueChangeFinished = { EqSettings.save(context) },
+                        valueRange = -12f..12f,
+                        colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.fieldFill),
+                    )
+                }
+                Text(
+                    text = "Tip: Tap \"+ Save current\" at the top to save your EQ curve and all Audio Effects together as a preset.",
+                    color = tokens.textTertiary,
+                    fontSize = 11.sp,
+                )
+            }
         }
+        }
+    }
+}
+
+@Composable
+private fun EffectStatePill(active: Boolean, tokens: app.mooziac.ui.theme.MooziacUiTokens) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .background(if (active) tokens.accent.copy(alpha = 0.18f) else tokens.fieldFill)
+            .border(0.6.dp, if (active) tokens.accent.copy(alpha = 0.55f) else tokens.glassBorder, RoundedCornerShape(99.dp))
+            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+    ) {
+        Text(
+            text = if (active) "ON" else "OFF",
+            color = if (active) tokens.accent else tokens.textTertiary,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.5.sp,
+        )
     }
 }

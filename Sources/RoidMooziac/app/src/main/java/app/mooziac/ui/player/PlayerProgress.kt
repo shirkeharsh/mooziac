@@ -1,5 +1,6 @@
 package app.mooziac.ui.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -108,6 +109,7 @@ internal fun Modifier.seekGestures(
 ): Modifier {
     val scrub = rememberUpdatedState(onScrub)
     val seek = rememberUpdatedState(onSeek)
+    val haptics = app.mooziac.ui.chrome.rememberMooziacHaptics()
     if (railStyle == ProgressBarStyle.VINYL) {
         // Only the visible ring around the Full Artwork clock is a seek target.
         return seekSemantics(fraction, onSeek).pointerInput(trackId, railStyle) {
@@ -124,6 +126,8 @@ internal fun Modifier.seekGestures(
                 }
                 down.consume()
                 var target = position(offset)
+                var lastStep = (target * 20f).toInt()
+                haptics.tab()
                 scrub.value(target)
                 try {
                     val completed = drag(down.id) { change ->
@@ -131,10 +135,18 @@ internal fun Modifier.seekGestures(
                         val point = change.position - center
                         if (point.getDistance() >= inner) {
                             target = position(point)
+                            val step = (target * 20f).toInt()
+                            if (step != lastStep) {
+                                lastStep = step
+                                haptics.tab()
+                            }
                             scrub.value(target)
                         }
                     }
-                    if (completed) seek.value(target)
+                    if (completed) {
+                        haptics.click()
+                        seek.value(target)
+                    }
                 } finally {
                     scrub.value(null)
                 }
@@ -142,10 +154,14 @@ internal fun Modifier.seekGestures(
         }
     }
     val taps = pointerInput(trackId, railStyle) {
-        detectTapGestures { seek.value(railPosition(railStyle, size.width, it.x).coerceIn(0f, 1f)) }
+        detectTapGestures {
+            haptics.click()
+            seek.value(railPosition(railStyle, size.width, it.x).coerceIn(0f, 1f))
+        }
     }
     return taps.seekSemantics(fraction, onSeek).pointerInput(trackId, railStyle) {
         var target = 0f
+        var lastStep = -1
         var dragging = false
         try {
             detectHorizontalDragGestures(
@@ -153,10 +169,13 @@ internal fun Modifier.seekGestures(
                     dragging = true
                     val at = railPosition(railStyle, size.width, start.x)
                     target = at.coerceIn(0f, 1f)
+                    lastStep = (target * 10f).toInt()
+                    haptics.tab()
                     scrub.value(target)
                 },
                 onDragEnd = {
                     dragging = false
+                    haptics.click()
                     seek.value(target)
                     scrub.value(null)
                 },
@@ -167,6 +186,11 @@ internal fun Modifier.seekGestures(
             ) { change, _ ->
                 change.consume()
                 target = railPosition(railStyle, size.width, change.position.x).coerceIn(0f, 1f)
+                val step = (target * 10f).toInt()
+                if (step != lastStep) {
+                    lastStep = step
+                    haptics.tab()
+                }
                 scrub.value(target)
             }
         } finally {
@@ -201,11 +225,20 @@ internal fun ProgressTrack(
     modifier: Modifier,
     playing: Boolean = false,
     scrubbing: Boolean = false,
+    upgrading: Boolean = false,
 ) {
     val phase = if (style == ProgressBarStyle.WAVEFORM && playing && !app.mooziac.ui.theme.LocalLowPower.current) {
         rememberInfiniteTransition(label = "Waveform").animateFloat(
             initialValue = 0f, targetValue = (PI * 2).toFloat(),
             animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "Wave phase",
+        )
+    } else null
+    val upgradeSweep = if (upgrading && style != ProgressBarStyle.VINYL) {
+        rememberInfiniteTransition(label = "UpgradeSweep").animateFloat(
+            initialValue = -0.32f,
+            targetValue = 1.32f,
+            animationSpec = infiniteRepeatable(tween(1150, easing = FastOutSlowInEasing)),
+            label = "UpgradeSweepPos",
         )
     } else null
     Canvas(modifier) {
@@ -257,6 +290,33 @@ internal fun ProgressTrack(
                     ProgressBarStyle.CLASSIC -> drawCircle(ink, (if (scrubbing) 6.dp else 4.dp).toPx(), thumb)
                     ProgressBarStyle.SPOTIFY -> drawCircle(ink, (if (scrubbing) 8.dp else 6.dp).toPx(), thumb)
                     else -> Unit
+                }
+            }
+        }
+        // Sleek left-to-right liquid glass sweep along the bar while upgrading stream quality.
+        upgradeSweep?.let { sweepState ->
+            val span = end.x - start.x
+            if (span > 1f) {
+                val band = span * 0.30f
+                val headX = start.x + span * sweepState.value
+                val segStart = (headX - band).coerceIn(start.x, end.x)
+                val segEnd = headX.coerceIn(start.x, end.x)
+                if (segEnd > segStart + 1f) {
+                    val shimmerBrush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.5f to ink.copy(alpha = 0.88f),
+                            1f to Color.Transparent,
+                        ),
+                        startX = segStart,
+                        endX = segEnd,
+                    )
+                    val sweepStroke = when (style) {
+                        ProgressBarStyle.MINIMAL -> 2.2.dp
+                        ProgressBarStyle.WAVEFORM -> 3.5.dp
+                        else -> 4.4.dp
+                    }.toPx()
+                    drawLine(shimmerBrush, Offset(segStart, y), Offset(segEnd, y), sweepStroke, StrokeCap.Round)
                 }
             }
         }

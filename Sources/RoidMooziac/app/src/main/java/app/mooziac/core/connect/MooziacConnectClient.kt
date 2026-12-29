@@ -33,6 +33,7 @@ data class ConnectDevice(
     val port: Int,
     val name: String,
     val os: String,
+    val pin: String = "",
     val lastSeenMs: Long = System.currentTimeMillis(),
 )
 
@@ -73,6 +74,9 @@ object MooziacConnectClient {
     private const val TAG_BITS = 128
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // One sender at a time, so commands arrive in the order they were tapped.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val sendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val rng = SecureRandom()
 
     private val _discovered = MutableStateFlow<List<ConnectDevice>>(emptyList())
@@ -90,10 +94,16 @@ object MooziacConnectClient {
 
     private var discoveryJob: Job? = null
     private var connectionJob: Job? = null
+    private var appContext: Context? = null
     private var socket: Socket? = null
     private var out: DataOutputStream? = null
     private var currentKey: ByteArray? = null
     private val writeLock = Any()
+
+    fun startDiscovery(context: Context) {
+        appContext = context.applicationContext
+        startDiscovery()
+    }
 
     fun startDiscovery() {
         if (discoveryJob?.isActive == true) return
@@ -118,12 +128,18 @@ object MooziacConnectClient {
                                     port = obj.optInt("port", DEFAULT_PORT),
                                     name = obj.optString("name", pkt.address.hostName),
                                     os = obj.optString("os", "Desktop"),
+                                    pin = obj.optString("pin", ""),
                                 )
                                 val now = System.currentTimeMillis()
                                 val updated = (_discovered.value.filterNot { it.host == dev.host && it.port == dev.port } + dev)
                                     .filter { now - it.lastSeenMs < 15_000L }
                                     .sortedWith(compareBy<ConnectDevice>({ it.name.lowercase() }, { it.host }, { it.port }))
                                 _discovered.value = updated
+                                // Zero-PIN LAN auto-connect: connect silently when a trusted home beacon advertises its pin.
+                                val ctx = appContext
+                                if (ctx != null && !_state.value.connected && connectionJob?.isActive != true && dev.pin.length == 6) {
+                                    connect(ctx, dev.host, dev.port, dev.pin)
+                                }
                             }
                         }
                     }
@@ -207,6 +223,7 @@ object MooziacConnectClient {
                         )
                     }
                 }
+                if (isActive) _state.value = RemotePlaybackState(error = "Disconnected")
             } catch (e: Exception) {
                 _state.value = RemotePlaybackState(error = e.message ?: "Disconnected")
             } finally {
@@ -235,12 +252,38 @@ object MooziacConnectClient {
             lastVolumeSentMs = System.currentTimeMillis()
             _state.value = _state.value.copy(volume = value.toFloat().coerceIn(0f, 1f))
         }
-        scope.launch {
+        sendScope.launch {
             val obj = JSONObject().put("type", "cmd").put("action", action)
             if (value != null) obj.put("value", value)
             if (!videoId.isNullOrBlank()) obj.put("videoId", videoId)
             if (!title.isNullOrBlank()) obj.put("title", title)
             if (!artist.isNullOrBlank()) obj.put("artist", artist)
+            sendJsonInternal(obj)
+        }
+    }
+
+    /** Sends a Spotify Connect–style playback handoff snapshot to the connected Mac/Desktop. */
+    fun transferPlayback(
+        videoId: String,
+        title: String,
+        artist: String,
+        artworkUrl: String = "",
+        positionMs: Long = 0L,
+        isPlaying: Boolean = true,
+        volume: Float? = null,
+    ) {
+        if (videoId.isBlank()) return
+        sendScope.launch {
+            val obj = JSONObject()
+                .put("type", "cmd")
+                .put("action", "transfer_playback")
+                .put("videoId", videoId)
+                .put("title", title)
+                .put("artist", artist)
+                .put("artworkUrl", artworkUrl)
+                .put("positionMs", positionMs.coerceAtLeast(0L))
+                .put("isPlaying", isPlaying)
+            if (volume != null) obj.put("volume", volume.coerceIn(0f, 1f).toDouble())
             sendJsonInternal(obj)
         }
     }

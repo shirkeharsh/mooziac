@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -45,6 +48,9 @@ data class ExternalLosslessResult(
     val bitrateKbps: Int?,
     val headers: Map<String, String>,
     val addonName: String = "",
+    val addonId: String = "",
+    val latencyMs: Int = 0,
+    val fallbackReason: String? = null,
 ) {
     val codecShort: String
         get() = when {
@@ -52,7 +58,10 @@ data class ExternalLosslessResult(
             mimeType.contains("alac", ignoreCase = true) -> "ALAC"
             mimeType.contains("wav", ignoreCase = true) || mimeType.contains("x-wav", ignoreCase = true) -> "WAV"
             mimeType.contains("aiff", ignoreCase = true) -> "AIFF"
-            else -> mimeType.substringAfter('/').uppercase().ifBlank { "LOSSLESS" }
+            mimeType.contains("opus", ignoreCase = true) || mimeType.contains("webm", ignoreCase = true) -> "Opus"
+            mimeType.contains("aac", ignoreCase = true) || mimeType.contains("mp4", ignoreCase = true) || mimeType.contains("m4a", ignoreCase = true) -> "AAC"
+            mimeType.contains("mp3", ignoreCase = true) || mimeType.contains("mpeg", ignoreCase = true) -> "MP3"
+            else -> ""
         }
 
     val isLossless: Boolean
@@ -61,19 +70,38 @@ data class ExternalLosslessResult(
             mimeType.contains("wav", true) ||
             mimeType.contains("aiff", true)
 
+    val qualityScore: Double
+        get() {
+            val base = when {
+                isLossless -> 10_000.0 + (bitDepth ?: 16) * 100.0 + (sampleRateHz ?: 44_100) / 100.0
+                codecShort == "Opus" -> 1_010.0
+                codecShort == "MP3" -> 950.0
+                else -> 1_000.0
+            }
+            return base + (bitrateKbps ?: 0)
+        }
+
     fun badgeLabel(): String {
         val parts = mutableListOf<String>()
-        if (isLossless) parts.add("LOSSLESS")
-        parts.add(codecShort)
-        if (bitDepth != null && bitDepth > 0) parts.add("${bitDepth}-bit")
+        if (isLossless) {
+            val hiRes = (bitDepth ?: 0) >= 24 || (sampleRateHz ?: 0) > 48_000
+            parts.add(if (hiRes) "HI-RES LOSSLESS" else "LOSSLESS")
+        }
+        if (bitDepth != null && bitDepth > 0 && isLossless) parts.add("${bitDepth}-bit")
         if (sampleRateHz != null && sampleRateHz > 0) {
             val khz = sampleRateHz / 1000f
-            val label = if (khz % 1f == 0f) "${khz.toInt()} kHz" else "${khz} kHz"
+            val label = if (khz % 1f == 0f) "${khz.toInt()} kHz" else "%.1f kHz".format(khz)
             parts.add(label)
-        } else if (bitrateKbps != null && bitrateKbps > 0) {
+        }
+        if (bitrateKbps != null && bitrateKbps > 0) {
             parts.add("$bitrateKbps kbps")
         }
-        return parts.joinToString(" · ")
+        if (parts.isEmpty() && codecShort.isNotEmpty()) {
+            parts.add(codecShort)
+        } else if (!isLossless && codecShort.isNotEmpty() && bitrateKbps == null) {
+            parts.add(codecShort)
+        }
+        return parts.joinToString(" · ").ifBlank { if (isLossless) "LOSSLESS" else "Audio" }
     }
 }
 
@@ -101,9 +129,26 @@ object ExternalAudioProvider {
     private const val KEY_TOKEN = "token"
     private const val KEY_ADDONS = "addons_json"
     private const val KEY_TOKENS_MAP = "addon_tokens_json"
+    private const val KEY_PREFERRED_ADDON = "preferred_addon_id"
+    private const val KEY_STRICT_MODE = "strict_addon_only"
 
-    private const val COOLDOWN_MS = 2L * 60L * 1000L
+    private const val COOLDOWN_MS = 45L * 1000L
+    private const val TRUNCATED_TTL_MS = 60L * 60L * 1000L
+    private const val PROBE_OFFSET = 4L * 1024L * 1024L
     private const val MAX_MISS_CACHE = 200
+
+    data class AddonRuntimeStatus(
+        val ok: Boolean,
+        val message: String,
+        val latencyMs: Int,
+        val updatedAtMs: Long,
+    )
+
+    data class ResolveOutcome(
+        val result: ExternalLosslessResult?,
+        val fallbackReason: String?,
+        val attemptSummary: String,
+    )
 
     @Volatile
     private var cachedEnabled: Boolean? = null
@@ -114,10 +159,145 @@ object ExternalAudioProvider {
     @Volatile
     private var cachedAddons: List<AudioAddon>? = null
 
+    @Volatile
+    private var cachedPreferredAddonId: String? = null
+
+    @Volatile
+    private var cachedStrictAddonOnly: Boolean? = null
+
     private val cooldownUntilByAddon = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val runtimeStatusByAddon = java.util.concurrent.ConcurrentHashMap<String, AddonRuntimeStatus>()
+    private val truncatedUntilByAddonTrack = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val missCache: MutableSet<String> = java.util.Collections.synchronizedSet(
         java.util.LinkedHashSet<String>(),
     )
+
+    fun runtimeStatus(addonId: String): AddonRuntimeStatus? = runtimeStatusByAddon[addonId]
+
+    fun isTrackTruncated(addonId: String, videoId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val key = "$addonId|$videoId"
+        val until = truncatedUntilByAddonTrack[key] ?: return false
+        if (nowMs >= until) {
+            truncatedUntilByAddonTrack.remove(key)
+            return false
+        }
+        return true
+    }
+
+    fun markStreamTruncated(
+        addonId: String?,
+        videoId: String,
+        host: String,
+        reason: String,
+    ) {
+        if (!addonId.isNullOrBlank()) {
+            truncatedUntilByAddonTrack["$addonId|$videoId"] = System.currentTimeMillis() + TRUNCATED_TTL_MS
+            runtimeStatusByAddon[addonId] = AddonRuntimeStatus(false, reason, 0, System.currentTimeMillis())
+        }
+        android.util.Log.w("MooziacAudio", "mark-truncated addon=$addonId id=$videoId host=$host reason=$reason")
+    }
+
+    /**
+     * Quick 2-byte pre-flight Range probe at 4 MiB for lossless streams >= 40s.
+     * Catches proxies/workers that ignore Range and cap responses to the first 4 MiB
+     * BEFORE playback swaps off YouTube, preventing 24-second cut-offs and loops.
+     */
+    private fun verifyFullStream(
+        httpClient: OkHttpClient,
+        result: ExternalLosslessResult,
+        durationSec: Int,
+    ): Pair<Boolean, String> {
+        if (!result.isLossless || durationSec in 1..39) return true to ""
+        val probeClient = httpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .build()
+        val reqB = Request.Builder()
+            .url(result.url)
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=$PROBE_OFFSET-${PROBE_OFFSET + 1L}")
+            .get()
+        result.headers.forEach { (k, v) ->
+            if (!k.equals("Range", ignoreCase = true) && !k.equals("Accept-Encoding", ignoreCase = true)) {
+                reqB.header(k, v)
+            }
+        }
+        return runCatching {
+            probeClient.newCall(reqB.build()).execute().use { resp ->
+                val code = resp.code
+                val crange = resp.header("Content-Range")
+                val clen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                val host = resp.request.url.host
+                when (code) {
+                    206 -> {
+                        val match = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE).find(crange.orEmpty())
+                        val start = match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+                        val end = match?.groupValues?.getOrNull(2)?.toLongOrNull() ?: -1L
+                        val total = match?.groupValues?.getOrNull(3)?.takeIf { it != "*" }?.toLongOrNull() ?: -1L
+                        if (start in 0L until PROBE_OFFSET || (end in 0L until PROBE_OFFSET)) {
+                            val totalMb = if (total > 0L) " of ${total / (1024 * 1024)} MB" else ""
+                            val msg = "Server capped at ${((end + 1L).coerceAtLeast(PROBE_OFFSET)) / (1024 * 1024)} MB$totalMb (Range ignored)"
+                            android.util.Log.w("MooziacAudio", "probe-rejected host=$host code=206 crange=$crange")
+                            false to msg
+                        } else {
+                            android.util.Log.i("MooziacAudio", "probe-ok host=$host code=206 crange=$crange")
+                            true to ""
+                        }
+                    }
+                    416 -> {
+                        val total = Regex("""bytes\s+\*/(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(crange.orEmpty())?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+                        if (total > PROBE_OFFSET) {
+                            false to "Server rejected Range past 4 MB"
+                        } else {
+                            true to ""
+                        }
+                    }
+                    200 -> {
+                        if (clen in 1L..PROBE_OFFSET && durationSec >= 75) {
+                            android.util.Log.w("MooziacAudio", "probe-rejected host=$host code=200 clen=$clen dur=$durationSec")
+                            false to "Server capped stream at ${clen / (1024 * 1024)} MB"
+                        } else {
+                            true to ""
+                        }
+                    }
+                    else -> true to ""
+                }
+            }
+        }.getOrElse {
+            // Do not falsely reject healthy hosts on transient probe timeouts.
+            true to ""
+        }
+    }
+
+    fun getPreferredAddonId(context: Context): String? {
+        cachedPreferredAddonId?.let { return it.ifBlank { null } }
+        val v = plainPrefs(context).getString(KEY_PREFERRED_ADDON, "") ?: ""
+        cachedPreferredAddonId = v
+        return v.ifBlank { null }
+    }
+
+    fun setPreferredAddonId(context: Context, addonId: String?) {
+        val clean = addonId?.trim().orEmpty()
+        plainPrefs(context).edit().putString(KEY_PREFERRED_ADDON, clean).apply()
+        cachedPreferredAddonId = clean
+    }
+
+    fun isStrictAddonOnly(context: Context): Boolean {
+        cachedStrictAddonOnly?.let { return it }
+        val v = plainPrefs(context).getBoolean(KEY_STRICT_MODE, false)
+        cachedStrictAddonOnly = v
+        return v
+    }
+
+    fun setStrictAddonOnly(context: Context, strict: Boolean) {
+        plainPrefs(context).edit().putBoolean(KEY_STRICT_MODE, strict).apply()
+        cachedStrictAddonOnly = strict
+    }
 
     private fun isCoolingDown(addonId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val until = cooldownUntilByAddon[addonId] ?: return false
@@ -128,9 +308,15 @@ object ExternalAudioProvider {
         return true
     }
 
-    private fun markAddonUnreachable(addon: AudioAddon) {
+    private fun markAddonUnreachable(addon: AudioAddon, reason: String = "unreachable", latencyMs: Int = 0) {
         cooldownUntilByAddon[addon.id] = System.currentTimeMillis() + COOLDOWN_MS
-        Timber.w("Addon %s unreachable; pausing checks for 2 min", addon.name)
+        runtimeStatusByAddon[addon.id] = AddonRuntimeStatus(false, reason, latencyMs, System.currentTimeMillis())
+        Timber.w("Addon %s unreachable (%s); pausing checks for 45s", addon.name, reason)
+    }
+
+    private fun markAddonStatus(addon: AudioAddon, ok: Boolean, message: String, latencyMs: Int) {
+        if (ok) cooldownUntilByAddon.remove(addon.id)
+        runtimeStatusByAddon[addon.id] = AddonRuntimeStatus(ok, message, latencyMs, System.currentTimeMillis())
     }
 
     private fun recordMiss(key: String) {
@@ -321,10 +507,85 @@ object ExternalAudioProvider {
         return "$base/resolve" to "$base/health"
     }
 
+    private fun isMuzo(rawUrl: String): Boolean =
+        rawUrl.toHttpUrlOrNull()?.host?.equals("data.kouzu.in", ignoreCase = true) == true
+
     private fun extractEmbeddedAddonKey(rawUrl: String): String? {
-        val match = Regex("/addon/([^/?#]+)").find(rawUrl) ?: return null
+        Regex("(muzo|mz)_live_[A-Za-z0-9_-]+").find(rawUrl)?.value?.let { return it }
+        val match = Regex("/(?:addon|a)/([^/?#]+)").find(rawUrl) ?: return null
         val candidate = match.groupValues[1].trim()
         return candidate.takeIf { it.length >= 8 && !it.equals("manifest.json", ignoreCase = true) }
+    }
+
+    private fun resolveMuzo(
+        addon: AudioAddon,
+        client: OkHttpClient,
+        videoId: String,
+        durationSec: Int,
+    ): Pair<ExternalLosslessResult?, String> {
+        val key = addon.token.trim().ifBlank { extractEmbeddedAddonKey(addon.url).orEmpty() }
+        if (key.isBlank()) return null to "missing API key (use muzo_live_… in token)"
+        if (videoId.isBlank()) return null to "no YouTube ID"
+        val endpoint = "https://data.kouzu.in/api/v1/stream/lossless?id=$videoId"
+        val req = Request.Builder()
+            .url(endpoint)
+            .header("X-API-Key", key)
+            .header("User-Agent", "Mooziac/1.0")
+            .get()
+            .build()
+        val startNs = System.nanoTime()
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt()
+                val body = resp.body.string()
+                if (!resp.isSuccessful) {
+                    val msg = when (resp.code) {
+                        401, 403 -> "key missing or wrong (HTTP ${resp.code})"
+                        429 -> "daily quota hit (HTTP 429)"
+                        404 -> "track not cached yet (HTTP 404)"
+                        else -> "HTTP ${resp.code}"
+                    }
+                    if (resp.code == 429 || resp.code >= 500) markAddonUnreachable(addon, msg, ms)
+                    else markAddonStatus(addon, false, msg, ms)
+                    return@use null to msg
+                }
+                val outer = runCatching { JSONObject(body) }.getOrNull() ?: return@use null to "invalid JSON"
+                val inner = outer.optJSONObject("data") ?: outer
+                val directUrl = inner.optString("url", "").trim()
+                    .ifBlank { inner.optString("losslessUrl", "").trim() }
+                    .ifBlank { inner.optJSONArray("urls")?.optString(0, "")?.trim().orEmpty() }
+                if (directUrl.isBlank() || !isAllowedUrl(directUrl)) return@use null to "no stream URL"
+                val qStr = inner.optString("quality", "").lowercase()
+                val fmtStr = inner.optString("format", "").lowercase()
+                val isLossless = fmtStr == "flac" || fmtStr == "alac" || qStr.contains("lossless")
+                val mime = if (isLossless) "audio/flac" else if (fmtStr == "mp3") "audio/mpeg" else "audio/mp4"
+                val explicitKbps = inner.optInt("bitrateKbps", 0).takeIf { it > 0 } ?: inner.optInt("bitrate", 0).takeIf { it > 0 }
+                val kbps = explicitKbps ?: if (!isLossless) 256 else null
+                val bits = inner.optInt("bitDepth", 0).takeIf { it > 0 }
+                    ?: if (qStr.contains("24")) 24 else if (isLossless) 16 else null
+                val sr = inner.optInt("sampleRateHz", 0).takeIf { it > 0 } ?: inner.optInt("sampleRate", 0).takeIf { it > 0 }
+                val dur = inner.optInt("durationSec", 0).takeIf { it > 0 } ?: inner.optInt("duration", durationSec)
+                val result = ExternalLosslessResult(
+                    url = directUrl,
+                    mimeType = mime,
+                    durationSec = dur,
+                    sampleRateHz = sr,
+                    bitDepth = bits,
+                    bitrateKbps = kbps,
+                    headers = mapOf("Authorization" to "Bearer $key", "User-Agent" to "Mooziac/1.0"),
+                    addonName = addon.name,
+                    addonId = addon.id,
+                    latencyMs = ms,
+                )
+                markAddonStatus(addon, true, "OK · ${result.badgeLabel()}", ms)
+                result to ""
+            }
+        }.getOrElse { err ->
+            val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt()
+            val msg = err.javaClass.simpleName + (err.message?.let { ": $it" } ?: "")
+            markAddonUnreachable(addon, msg, ms)
+            null to msg
+        }
     }
 
     private fun parseStreamResponse(
@@ -398,6 +659,7 @@ object ExternalAudioProvider {
             bitrateKbps = bitrateKbps,
             headers = headers,
             addonName = addon.name,
+            addonId = addon.id,
         )
     }
 
@@ -461,13 +723,32 @@ object ExternalAudioProvider {
                 IllegalArgumentException("Use https:// (or http://127.0.0.1 for local ADB testing)"),
             )
         }
+        if (isMuzo(clean)) {
+            val effectiveKey = token.trim().ifBlank { extractEmbeddedAddonKey(clean).orEmpty() }
+            if (effectiveKey.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Muzo Data needs your muzo_live_ key in the token field"))
+            }
+            return@withContext Result.success(
+                AudioAddon(
+                    name = "Muzo Data",
+                    url = clean,
+                    resolveUrl = "https://data.kouzu.in/api/v1/stream/lossless",
+                    healthUrl = clean,
+                    token = effectiveKey,
+                    authHeader = cleanHeader.ifBlank { "X-API-Key" },
+                    authQueryParam = cleanQuery,
+                    enabled = true,
+                ),
+            )
+        }
+        val effectiveToken = token.trim().ifBlank { extractEmbeddedAddonKey(clean).orEmpty() }
         val client = httpClient.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
         val isManifest = clean.lowercase().endsWith(".json")
         val manifestCandidate = if (isManifest) clean else "$clean/manifest.json"
 
         // 1. Try reading declarative JSON manifest first
         runCatching {
-            val reqB = applyAuth(Request.Builder().get(), manifestCandidate, token, cleanHeader, cleanQuery)
+            val reqB = applyAuth(Request.Builder().get(), manifestCandidate, effectiveToken, cleanHeader, cleanQuery)
             client.newCall(reqB.build()).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val obj = JSONObject(resp.body.string())
@@ -571,7 +852,211 @@ object ExternalAudioProvider {
             Result.failure(lastError ?: IllegalStateException("Could not reach addon"))
         }
 
-    /** Queries enabled addons in priority order; returns the first valid lossless/audio match. */
+    /** Queries enabled addons (preferredAddonId first, then priority order) and returns detailed outcome + fallback reason. */
+    suspend fun resolveWithOutcome(
+        context: Context,
+        httpClient: OkHttpClient,
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSec: Int,
+        preferredAddonId: String? = null,
+    ): ResolveOutcome = withContext(Dispatchers.IO) {
+        if (!isEnabled(context)) {
+            return@withContext ResolveOutcome(null, "Addon sources disabled", "disabled")
+        }
+        if (isWifiOnly(context) && !isOnUnmeteredNetwork(context)) {
+            return@withContext ResolveOutcome(null, "Wi-Fi only enabled", "wifi-only")
+        }
+        val enabledList = listAddons(context).filter { it.enabled }
+        if (enabledList.isEmpty()) {
+            return@withContext ResolveOutcome(null, "No enabled addons", "none")
+        }
+
+        val targetPref = preferredAddonId?.takeIf { it.isNotBlank() } ?: getPreferredAddonId(context)
+        val orderedAddons = if (targetPref != null) {
+            val preferred = enabledList.filter { it.id == targetPref }
+            val rest = enabledList.filter { it.id != targetPref }
+            preferred + rest
+        } else {
+            enabledList
+        }
+
+        val client = httpClient.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+        val now = System.currentTimeMillis()
+        val usableAddons = orderedAddons.filter { addon ->
+            val isExplicitTarget = (targetPref != null && addon.id == targetPref)
+            val missKey = "${addon.id}|$videoId"
+            when {
+                isTrackTruncated(addon.id, videoId, now) -> false
+                isExplicitTarget -> true
+                isCoolingDown(addon.id, now) -> false
+                missCache.contains(missKey) -> false
+                else -> true
+            }
+        }
+        if (usableAddons.isEmpty()) {
+            val reasons = orderedAddons.map { a ->
+                val msg = when {
+                    isTrackTruncated(a.id, videoId, now) -> runtimeStatusByAddon[a.id]?.message ?: "4 MB cap (skipped)"
+                    runtimeStatusByAddon[a.id]?.message != null -> runtimeStatusByAddon[a.id]!!.message
+                    missCache.contains("${a.id}|$videoId") -> "not found (cached)"
+                    else -> "cooling down"
+                }
+                "${a.name}: $msg"
+            }.joinToString("; ")
+            return@withContext ResolveOutcome(null, reasons.ifBlank { "No addon available" }, reasons)
+        }
+
+        // Query all enabled addons in parallel so we always pick the highest-quality stream fast (never sequential 8s stalls!).
+        val outcomes = coroutineScope {
+            usableAddons.map { addon ->
+                async(Dispatchers.IO) {
+                    val isExplicitTarget = (targetPref != null && addon.id == targetPref)
+                    if (isMuzo(addon.url)) {
+                        val (res, err) = resolveMuzo(addon, client, videoId, durationSec)
+                        return@async Triple(addon, res, err.ifBlank { "no match" })
+                    }
+
+                    val base = deriveBaseFromUrl(addon.url)
+                    val streamEndpoint = "$base/stream/$videoId"
+                    val resBase = addon.resolveUrl.ifBlank { deriveDefaultEndpoints(addon.url).first }
+                    val resolveEndpoint = resBase.toHttpUrlOrNull()?.newBuilder()
+                        ?.addQueryParameter("videoId", videoId)
+                        ?.addQueryParameter("title", title)
+                        ?.addQueryParameter("artist", artist)
+                        ?.addQueryParameter("duration", durationSec.toString())
+                        ?.addQueryParameter("quality", "lossless")
+                        ?.build()
+                        ?.toString()
+
+                    val candidates = if (addon.url.contains("/addon/", ignoreCase = true) || addon.url.contains("/a/", ignoreCase = true)) {
+                        listOfNotNull(streamEndpoint, resolveEndpoint).distinct()
+                    } else {
+                        listOfNotNull(resolveEndpoint, streamEndpoint).distinct()
+                    }.filter(::isAllowedUrl)
+                    if (candidates.isEmpty()) {
+                        return@async Triple(addon, null, "blocked non-HTTPS URL")
+                    }
+
+                    val effectiveToken = addon.token.trim().ifBlank { extractEmbeddedAddonKey(addon.url).orEmpty() }
+                    var sawMiss = false
+                    var lastReason = "no match"
+                    var lastMs = 0
+
+                    for (endpoint in candidates) {
+                        // On 401 when no custom authHeader was configured, retry once with X-API-Key (fixes key-based addons rejecting Bearer!).
+                        val headerAttempts = if (effectiveToken.isNotBlank() && addon.authHeader.isBlank() && addon.authQueryParam.isBlank()) {
+                            listOf("", "X-API-Key")
+                        } else {
+                            listOf(addon.authHeader)
+                        }
+                        for (hdrAttempt in headerAttempts) {
+                            val reqB = applyAuth(Request.Builder().get(), endpoint, effectiveToken, hdrAttempt, addon.authQueryParam)
+                                .header("User-Agent", "Mooziac/1.0")
+                            val startNs = System.nanoTime()
+                            var got401 = false
+                            val match = runCatching {
+                                client.newCall(reqB.build()).execute().use { resp ->
+                                    val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt()
+                                    lastMs = ms
+                                    if (resp.code == 401) {
+                                        got401 = true
+                                        lastReason = "HTTP 401 (check API key / addon auth)"
+                                        return@use null
+                                    }
+                                    if (resp.code == 404 || resp.code == 204) {
+                                        cooldownUntilByAddon.remove(addon.id)
+                                        sawMiss = true
+                                        lastReason = "track not found (${resp.code})"
+                                        return@use null
+                                    }
+                                    if (!resp.isSuccessful) {
+                                        lastReason = "HTTP ${resp.code}"
+                                        if (resp.code >= 500 || resp.code == 530 || resp.code == 502 || resp.code == 503) {
+                                            markAddonUnreachable(addon, lastReason, ms)
+                                        } else {
+                                            markAddonStatus(addon, false, lastReason, ms)
+                                        }
+                                        return@use null
+                                    }
+                                    val body = resp.body.string()
+                                    if (body.trimStart().startsWith("<")) {
+                                        lastReason = "HTML response (wrong endpoint)"
+                                        markAddonStatus(addon, false, lastReason, ms)
+                                        return@use null
+                                    }
+                                    val parsed = parseStreamResponse(body, addon, durationSec)
+                                    if (parsed == null) {
+                                        lastReason = "no usable stream in response"
+                                        markAddonStatus(addon, false, lastReason, ms)
+                                        return@use null
+                                    }
+                                    markAddonStatus(addon, true, "OK · ${parsed.badgeLabel()}", ms)
+                                    parsed.copy(latencyMs = ms)
+                                }
+                            }.onFailure { err ->
+                                val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt()
+                                lastMs = ms
+                                lastReason = err.javaClass.simpleName + (err.message?.let { ": $it" } ?: "")
+                                markAddonUnreachable(addon, lastReason, ms)
+                                Timber.d(err, "Addon %s resolve skipped", addon.name)
+                            }.getOrNull()
+
+                            if (match != null) {
+                                return@async Triple(addon, match, "")
+                            }
+                            if (!got401) break
+                        }
+                    }
+                    if (sawMiss && !isExplicitTarget) {
+                        recordMiss("${addon.id}|$videoId")
+                        markAddonStatus(addon, true, "Reachable · track not found", lastMs)
+                    } else if (lastReason.startsWith("HTTP 401")) {
+                        markAddonStatus(addon, false, lastReason, lastMs)
+                    }
+                    Triple(addon, null, lastReason)
+                }
+            }.awaitAll()
+        }
+
+        val successes = outcomes.mapNotNull { it.second }.sortedWith(
+            compareByDescending<ExternalLosslessResult> { targetPref != null && it.addonId == targetPref }
+                .thenByDescending { it.qualityScore },
+        )
+        val failures = outcomes.filter { it.second == null }.map { "${it.first.name}: ${it.third}" }.toMutableList()
+        var chosen: ExternalLosslessResult? = null
+        for (candidate in successes) {
+            val (fullOk, rejectReason) = verifyFullStream(httpClient, candidate, durationSec)
+            if (fullOk) {
+                chosen = candidate
+                break
+            } else {
+                val host = candidate.url.toHttpUrlOrNull()?.host.orEmpty()
+                markStreamTruncated(candidate.addonId, videoId, host, rejectReason)
+                failures.add("${candidate.addonName}: $rejectReason")
+            }
+        }
+
+        if (chosen != null) {
+            val fbReason = when {
+                targetPref != null && chosen.addonId != targetPref ->
+                    "Selected addon failed (${failures.joinToString("; ")}) — using ${chosen.addonName}"
+                failures.isNotEmpty() ->
+                    "Skipped broken addon (${failures.joinToString("; ")}) — using ${chosen.addonName}"
+                else -> null
+            }
+            return@withContext ResolveOutcome(
+                result = chosen.copy(fallbackReason = fbReason),
+                fallbackReason = fbReason,
+                attemptSummary = "${chosen.addonName} (${chosen.latencyMs}ms)",
+            )
+        }
+        val notes = failures.joinToString("; ").ifBlank { "No addon matched" }
+        ResolveOutcome(null, notes, notes)
+    }
+
+    /** Backwards-compatible wrapper returning only the winning stream (preferredAddonId first). */
     suspend fun resolve(
         context: Context,
         httpClient: OkHttpClient,
@@ -579,70 +1064,7 @@ object ExternalAudioProvider {
         title: String,
         artist: String,
         durationSec: Int,
-    ): ExternalLosslessResult? = withContext(Dispatchers.IO) {
-        if (!isEnabled(context)) return@withContext null
-        if (isWifiOnly(context) && !isOnUnmeteredNetwork(context)) return@withContext null
-        val activeAddons = listAddons(context).filter { it.enabled }
-        if (activeAddons.isEmpty()) return@withContext null
-
-        val client = httpClient.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
-
-        val now = System.currentTimeMillis()
-        for (addon in activeAddons) {
-            if (isCoolingDown(addon.id, now)) continue
-            val missKey = "${addon.id}|$videoId"
-            if (missCache.contains(missKey)) continue
-
-            val base = deriveBaseFromUrl(addon.url)
-            val streamEndpoint = "$base/stream/$videoId"
-            val resBase = addon.resolveUrl.ifBlank { deriveDefaultEndpoints(addon.url).first }
-            val resolveEndpoint = resBase.toHttpUrlOrNull()?.newBuilder()
-                ?.addQueryParameter("videoId", videoId)
-                ?.addQueryParameter("title", title)
-                ?.addQueryParameter("artist", artist)
-                ?.addQueryParameter("duration", durationSec.toString())
-                ?.addQueryParameter("quality", "lossless")
-                ?.build()
-                ?.toString()
-
-            // For /addon/<key>/ manifest addons, prefer GET /stream/{videoId} first; otherwise try /resolve then /stream/{videoId}.
-            val candidates = if (addon.url.contains("/addon/", ignoreCase = true)) {
-                listOfNotNull(streamEndpoint, resolveEndpoint).distinct()
-            } else {
-                listOfNotNull(resolveEndpoint, streamEndpoint).distinct()
-            }.filter(::isAllowedUrl)
-            if (candidates.isEmpty()) continue
-
-            var sawMiss = false
-            for (endpoint in candidates) {
-                val reqB = applyAuth(Request.Builder().get(), endpoint, addon.token, addon.authHeader, addon.authQueryParam)
-                val match = runCatching {
-                    client.newCall(reqB.build()).execute().use { resp ->
-                        if (resp.code == 404 || resp.code == 204) {
-                            cooldownUntilByAddon.remove(addon.id)
-                            sawMiss = true
-                            return@use null
-                        }
-                        if (!resp.isSuccessful) {
-                            if (resp.code >= 500 || resp.code == 530 || resp.code == 502 || resp.code == 503) {
-                                markAddonUnreachable(addon)
-                            }
-                            return@use null
-                        }
-                        cooldownUntilByAddon.remove(addon.id)
-                        val body = resp.body.string()
-                        if (body.trimStart().startsWith("<")) return@use null
-                        parseStreamResponse(body, addon, durationSec)
-                    }
-                }.onFailure {
-                    markAddonUnreachable(addon)
-                    Timber.d(it, "Addon %s resolve skipped", addon.name)
-                }.getOrNull()
-
-                if (match != null) return@withContext match
-            }
-            if (sawMiss) recordMiss(missKey)
-        }
-        null
-    }
+        preferredAddonId: String? = null,
+    ): ExternalLosslessResult? =
+        resolveWithOutcome(context, httpClient, videoId, title, artist, durationSec, preferredAddonId).result
 }

@@ -122,14 +122,26 @@ internal fun SkipTrackButton(
     // Retarget the same animation on rapid taps. Never wait for motion before skipping.
     val travel = animateFloatAsState(steps.toFloat(), tween(if (lowPower) 0 else 250), label = "Track arrows")
     val path = remember(forward) {
-        val tip = if (forward) 2.7f else -2.7f
+        // Apple SF Symbol-style solid rounded triangle (`forward.fill` / `backward.fill`).
+        // Two triangles sit at x = ±4 in the 24×24 viewport so the leading tip kisses the next spine cleanly.
+        val s = if (forward) 1f else -1f
+        val back = -4.25f * s
+        val tip = 4.25f * s
+        val halfH = 5.15f
         Path().apply {
-            moveTo(-tip, -5.6f)
-            lineTo(tip, 0f)
-            lineTo(-tip, 5.6f)
+            // Start just below the top-back corner along the vertical spine
+            moveTo(back, -halfH + 1.15f)
+            // Rounded top-back corner -> angled top edge
+            quadraticTo(back, -halfH, back + 1.0f * s, -halfH + 0.58f)
+            lineTo(tip - 0.85f * s, -0.52f)
+            // Rounded front tip -> angled bottom edge
+            quadraticTo(tip + 0.05f * s, 0f, tip - 0.85f * s, 0.52f)
+            lineTo(back + 1.0f * s, halfH - 0.58f)
+            // Rounded bottom-back corner -> vertical spine
+            quadraticTo(back, halfH, back, halfH - 1.15f)
+            close()
         }
     }
-    val stroke = remember { Stroke(width = 2.9f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
     TransportButton(if (forward) "Next track" else "Previous track", enabled, {
         if (!lowPower) steps++
         onClick()
@@ -144,7 +156,7 @@ internal fun SkipTrackButton(
                         if (weight == 0f) continue
                         translate(x, 0f) {
                             scale(weight, pivot = Offset.Zero) {
-                                drawPath(path, tint, alpha = weight, style = stroke)
+                                drawPath(path, tint, alpha = weight)
                             }
                         }
                     }

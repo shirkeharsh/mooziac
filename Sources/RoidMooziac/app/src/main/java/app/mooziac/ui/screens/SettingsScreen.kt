@@ -2351,7 +2351,9 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
     val tokens = LocalMooziacTokens.current
     val colors = mooziacSwitchColors(tokens)
     var enabled by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context)) }
+    var saavnEnabled by remember { mutableStateOf(app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)) }
     var wifiOnly by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.isWifiOnly(context)) }
+    var strictAddonOnly by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.isStrictAddonOnly(context)) }
     var addons by remember { mutableStateOf(app.mooziac.core.stream.ExternalAudioProvider.listAddons(context)) }
     var showAddDialog by remember { mutableStateOf(false) }
     var testingId by remember { mutableStateOf<String?>(null) }
@@ -2363,6 +2365,21 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
     }
 
     SettingsSection("Lossless Addons & Sources") {
+        SettingsRow(
+            icon = Icons.Rounded.GraphicEq,
+            title = "JioSaavn 320 kbps",
+            subtitle = "⚠ May change song version · Off by default",
+        ) {
+            Switch(
+                checked = saavnEnabled,
+                onCheckedChange = { on ->
+                    saavnEnabled = on
+                    app.mooziac.core.stream.JioSaavnProvider.setEnabled(context, on)
+                },
+                colors = colors,
+            )
+        }
+        SettingsDivider()
         SettingsRow(
             icon = Icons.Rounded.GraphicEq,
             title = "Enable Addon Sources",
@@ -2388,6 +2405,21 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                 onCheckedChange = { on ->
                     wifiOnly = on
                     app.mooziac.core.stream.ExternalAudioProvider.setWifiOnly(context, on)
+                },
+                colors = colors,
+            )
+        }
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.GraphicEq,
+            title = "Strict Addon Priority",
+            subtitle = "Skip JioSaavn fallback when an addon is enabled (falls back to YouTube only)",
+        ) {
+            Switch(
+                checked = strictAddonOnly,
+                onCheckedChange = { on ->
+                    strictAddonOnly = on
+                    app.mooziac.core.stream.ExternalAudioProvider.setStrictAddonOnly(context, on)
                 },
                 colors = colors,
             )
@@ -2422,11 +2454,16 @@ private fun ExternalLosslessSettings(graph: AppGraph) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val rt = app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
+                        val rtText = statusMap[addon.id] ?: rt?.let {
+                            val prefix = if (it.ok) "Connected" else "Last error"
+                            if (it.latencyMs > 0) "$prefix · ${it.message} (${it.latencyMs}ms)" else "$prefix · ${it.message}"
+                        } ?: maskedUrl
                         Text(
-                            text = statusMap[addon.id] ?: maskedUrl,
+                            text = rtText,
                             color = when {
-                                statusMap[addon.id]?.startsWith("Connected") == true -> tokens.accent
-                                statusMap[addon.id]?.startsWith("Failed") == true -> SettingsDestructive
+                                rtText.startsWith("Connected") -> tokens.accent
+                                rtText.startsWith("Failed") || rtText.startsWith("Last error") -> SettingsDestructive
                                 else -> tokens.textSecondary
                             },
                             fontSize = 12.sp,

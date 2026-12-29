@@ -81,6 +81,11 @@ class MooziacPlaybackService : MediaSessionService() {
         }
 
         val streamHttp = graph.httpClient.newBuilder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .pingInterval(0, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .addInterceptor { chain ->
                 val req = chain.request()
                 val headers = graph.streamResolver.headersForUrl(req.url.toString())
@@ -92,6 +97,14 @@ class MooziacPlaybackService : MediaSessionService() {
                     chain.proceed(b.build())
                 }
             }
+            .build()
+
+        // Force HTTP/1.1 + generous read timeout for external lossless/addon FLAC streams
+        // so proxies never silently end HTTP/2 streams mid-track and Content-Length is strictly verified.
+        val addonHttp = streamHttp.newBuilder()
+            .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .build()
 
         val cache = graph.streamCache.cache
@@ -111,25 +124,44 @@ class MooziacPlaybackService : MediaSessionService() {
 
         val baseMediaSourceFactory = DefaultMediaSourceFactory(cacheFactory)
         val localMediaSourceFactory = DefaultMediaSourceFactory(upstreamFactory)
+        val directAddonMediaSourceFactory = DefaultMediaSourceFactory(ResilientHttpDataSource.Factory(addonHttp))
         val mergingMediaSourceFactory = object : MediaSource.Factory {
             override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
                 baseMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                directAddonMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
                 return this
             }
 
             override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
                 baseMediaSourceFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                directAddonMediaSourceFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 return this
             }
 
             override fun getSupportedTypes(): IntArray = baseMediaSourceFactory.supportedTypes
 
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val uri = mediaItem.localConfiguration?.uri
                 // MediaStore files already live on disk and can change independently of the stream cache.
-                if (mediaItem.localConfiguration?.uri?.scheme == "content") {
+                if (uri?.scheme == "content") {
                     return localMediaSourceFactory.createMediaSource(mediaItem)
                 }
-                val audioMuxUri = mediaItem.mediaMetadata.extras?.getString("mux_audio_url")
+                val extras = mediaItem.mediaMetadata.extras
+                val mime = mediaItem.localConfiguration?.mimeType.orEmpty()
+                val isLosslessMime = mime.contains("flac", true) || mime.contains("alac", true) ||
+                    mime.contains("wav", true) || mime.contains("aiff", true)
+                val isExternalAddon = extras?.getBoolean("bypass_cache", false) == true ||
+                    isLosslessMime ||
+                    (extras?.getString("external_lossless_badge") != null &&
+                        uri?.host?.contains("googlevideo.com", true) != true)
+                if (isExternalAddon && uri?.scheme?.startsWith("http") == true) {
+                    android.util.Log.i(
+                        "MooziacAudio",
+                        "route=direct-resilient id=${mediaItem.mediaId} host=${uri.host} mime=$mime",
+                    )
+                    return directAddonMediaSourceFactory.createMediaSource(mediaItem)
+                }
+                val audioMuxUri = extras?.getString("mux_audio_url")
                 val primary = baseMediaSourceFactory.createMediaSource(mediaItem)
                 return if (!audioMuxUri.isNullOrBlank()) {
                     val audio = baseMediaSourceFactory.createMediaSource(MediaItem.fromUri(audioMuxUri))
@@ -140,15 +172,16 @@ class MooziacPlaybackService : MediaSessionService() {
             }
         }
 
-        // Start playing as soon as ~0.8s is buffered (default is 2.5s) and keep a comfortable cushion afterwards.
+        // Fast start (500ms), resilient rebuffer (2s), generous 32 MB ahead buffer for Hi-Res FLAC, and 30s back-buffer.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 25_000,
-                /* maxBufferMs = */ 75_000,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+                /* minBufferMs = */ 30_000,
+                /* maxBufferMs = */ 5 * 60_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setBackBuffer(/* backBufferDurationMs = */ 30_000, /* retainBackBufferFromKeyframe = */ true)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -173,7 +206,60 @@ class MooziacPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        exoPlayer.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                if (decoderName.isNotBlank()) {
+                    AudioPipelineState.decoderName = decoderName
+                    android.util.Log.i("MooziacAudio", "decoder=$decoderName id=${exoPlayer.currentMediaItem?.mediaId}")
+                }
+            }
+
+            override fun onAudioInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                if (format.sampleRate > 0) AudioPipelineState.inputSampleRateHz = format.sampleRate
+                if (format.bitrate > 0) AudioPipelineState.inputBitrateKbps = format.bitrate / 1000
+                if (format.channelCount > 0) AudioPipelineState.inputChannels = format.channelCount
+                SpatialAudioSupport.formatCodecLabel(format.sampleMimeType)?.let {
+                    AudioPipelineState.inputCodec = it
+                }
+                android.util.Log.i(
+                    "MooziacAudio",
+                    "format mime=${format.sampleMimeType} sr=${format.sampleRate} ch=${format.channelCount} br=${format.bitrate}",
+                )
+            }
+        })
+
         exoPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                AudioPipelineState.sourceHost = mediaItem?.localConfiguration?.uri?.host.orEmpty()
+                android.util.Log.i(
+                    "MooziacAudio",
+                    "transition reason=$reason id=${mediaItem?.mediaId} host=${mediaItem?.localConfiguration?.uri?.host}",
+                )
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                android.util.Log.i(
+                    "MooziacAudio",
+                    "state=$playbackState id=${exoPlayer.currentMediaItem?.mediaId} pos=${exoPlayer.currentPosition}ms dur=${exoPlayer.duration}ms buf=${exoPlayer.bufferedPosition}ms",
+                )
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.w(
+                    "MooziacAudio",
+                    "player-error code=${error.errorCodeName} id=${exoPlayer.currentMediaItem?.mediaId} pos=${exoPlayer.currentPosition}ms msg=${error.message}",
+                )
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 updateAudioEffectSession(audioSessionId)
             }
@@ -183,13 +269,43 @@ class MooziacPlaybackService : MediaSessionService() {
                 val selected = audio?.let { group ->
                     (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat)
                 }
+                selected?.let { format ->
+                    if (format.sampleRate > 0) AudioPipelineState.inputSampleRateHz = format.sampleRate
+                    if (format.bitrate > 0) AudioPipelineState.inputBitrateKbps = format.bitrate / 1000
+                    if (format.channelCount > 0) AudioPipelineState.inputChannels = format.channelCount
+                    SpatialAudioSupport.formatCodecLabel(format.sampleMimeType)?.let {
+                        AudioPipelineState.inputCodec = it
+                    }
+                }
                 val extBadge = exoPlayer.currentMediaItem?.mediaMetadata?.extras?.getString("external_lossless_badge")
-                graph.media.playingFormat.value = extBadge ?: selected?.let { format ->
+                if (extBadge == null) {
+                    // Clear any stale external/JioSaavn file-size or bitrate when on a native YouTube stream.
+                    AudioPipelineState.inputFileSizeBytes = 0L
+                    AudioPipelineState.inputBitDepth = 0
+                    AudioPipelineState.inputBitrateKbps = selected?.bitrate?.takeIf { it > 0 }?.let { it / 1000 } ?: 0
+                }
+                val computedKbps = selected?.bitrate?.takeIf { it > 0 }?.let { it / 1000 }
+                    ?: if (extBadge != null) AudioPipelineState.computedBitrateKbps(exoPlayer.duration).takeIf { it > 0 } else null
+                if (computedKbps != null && AudioPipelineState.inputBitrateKbps <= 0) {
+                    AudioPipelineState.inputBitrateKbps = computedKbps
+                }
+                val measuredKbps = computedKbps?.let { "$it kbps" }
+                val finalExtBadge = extBadge?.let { b ->
+                    if (!b.contains("kbps", ignoreCase = true) && measuredKbps != null) "$b · $measuredKbps" else b
+                }
+                graph.media.playingFormat.value = finalExtBadge ?: selected?.let { format ->
                     val codec = SpatialAudioSupport.formatCodecLabel(format.sampleMimeType)
+                    val khzLabel = format.sampleRate.takeIf { it > 0 }?.let { sr ->
+                        val khz = sr / 1000f
+                        if (khz % 1f == 0f) "${khz.toInt()} kHz" else "%.1f kHz".format(khz)
+                    }
+                    val kbpsLabel = format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
+                    val isLosslessCodec = codec in setOf("FLAC", "ALAC", "WAV", "AIFF")
                     listOfNotNull(
-                        codec,
-                        format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
-                        format.sampleRate.takeIf { it > 0 }?.let { "${it / 1000f} kHz" },
+                        if (isLosslessCodec) "LOSSLESS" else null,
+                        kbpsLabel,
+                        khzLabel,
+                        if (kbpsLabel == null && khzLabel == null) codec else null,
                         format.channelCount.takeIf { it > 2 }?.let { "${it}ch" },
                     ).joinToString(" · ").ifBlank { null }
                 }

@@ -150,9 +150,12 @@ private fun HomeTitle(
     playback: app.mooziac.core.playback.PlayerUiState,
     media: app.mooziac.core.data.MediaOptions,
     onExpandPlayer: () -> Unit,
+    onOpenReplay: () -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
+    val lowPower = LocalLowPower.current
+    val replayBadgeState by app.mooziac.ui.replay.ReplayCacheManager.badgeState.collectAsState()
     var heading by remember(context) { mutableStateOf(homeHeading(LocalDateTime.now(), context)) }
     val track = playback.currentTrack
     val showLive = track != null
@@ -171,13 +174,11 @@ private fun HomeTitle(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(app.mooziac.R.drawable.mooziac_header_logo),
-            contentDescription = "Mooziac",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp)),
+        app.mooziac.ui.replay.ReplayGiftHeaderBadge(
+            state = replayBadgeState,
+            reduceMotion = lowPower,
+            onOpenReplay = onOpenReplay,
+            size = 32.dp,
         )
         Crossfade(
             targetState = showLive,
@@ -349,6 +350,7 @@ internal fun HomeScreen(
     playerCover: Painter?,
     onExpandPlayer: () -> Unit,
     onOpenOptions: () -> Unit,
+    onOpenReplay: () -> Unit = {},
 ) {
     val tokens = LocalMooziacTokens.current
     val lowPower = LocalLowPower.current
@@ -364,6 +366,45 @@ internal fun HomeScreen(
         .isAtLeast(Lifecycle.State.RESUMED)
     val extra by animateDpAsState(if (floating) 0.dp else 24.dp, tween(if (lowPower) 0 else 280), label = "Home spacing")
     val dockFraction by animateFloatAsState(if (docked) 1f else 0f, tween(if (lowPower) 0 else 320), label = "Home widescreen")
+    // Hoist fullscreen video state ABOVE `if (wide)` so rotating to landscape never disposes
+    // manualFullscreen or resets requestedOrientation back to portrait when auto-rotate is off.
+    val homeActivity = LocalContext.current as? android.app.Activity
+    val homeContentResolver = LocalContext.current.contentResolver
+    val currentTrackId = playback.currentTrack?.id
+    var manualVideoFullscreen by remember(currentTrackId) { mutableStateOf(false) }
+    var dismissedLandscapeVideo by remember(currentTrackId) { mutableStateOf(false) }
+    var cachedVideoStream by remember(currentTrackId) { mutableStateOf<app.mooziac.core.stream.ResolvedStream?>(null) }
+    val isLandscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.let {
+        it.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || it.screenWidthDp > it.screenHeightDp
+    }
+    LaunchedEffect(isLandscapeNow) {
+        if (!isLandscapeNow) dismissedLandscapeVideo = false
+    }
+    fun isSystemAutoRotateEnabled(): Boolean = runCatching {
+        android.provider.Settings.System.getInt(
+            homeContentResolver,
+            android.provider.Settings.System.ACCELEROMETER_ROTATION,
+            0,
+        ) == 1
+    }.getOrDefault(false)
+    var enteredVideoFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(manualVideoFullscreen) {
+        if (manualVideoFullscreen) {
+            enteredVideoFullscreen = true
+            homeActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else if (enteredVideoFullscreen) {
+            homeActivity?.requestedOrientation = if (isSystemAutoRotateEnabled()) {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+    DisposableEffect(homeActivity) {
+        onDispose {
+            homeActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
     DisposableEffect(dock, spaces.playback.playerSlot) { onDispose { dock.tile = null } }
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         val wide = maxWidth >= 440.dp && maxWidth + 32.dp > maxHeight
@@ -400,7 +441,7 @@ internal fun HomeScreen(
                 Row(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    HomeTitle(playback = playback, media = media, onExpandPlayer = onExpandPlayer, modifier = Modifier.weight(1f))
+                    HomeTitle(playback = playback, media = media, onExpandPlayer = onExpandPlayer, onOpenReplay = onOpenReplay, modifier = Modifier.weight(1f))
                     actions()
                 }
             }
@@ -417,8 +458,27 @@ internal fun HomeScreen(
                         TileKind.SPEED_DIAL -> MusicWidget(graph, onExplore, selected, visible)
                         TileKind.YOUTUBE -> VideoWidget(graph, selected, visible, onOpenYouTube, onWatch,
                             Modifier.fillMaxSize(), autoplay, quality, height)
-                        TileKind.PLAYER -> DockedMusicCard(graph, playerCover, visible, onExpandPlayer,
-                            onOpenOptions, allowVideo = autoplay) { dock.start(false, animate = !lowPower) }
+                        TileKind.PLAYER -> DockedMusicCard(
+                            graph = graph,
+                            cover = playerCover,
+                            active = visible,
+                            expand = onExpandPlayer,
+                            openOptions = onOpenOptions,
+                            allowVideo = autoplay,
+                            manualFullscreen = manualVideoFullscreen,
+                            dismissedLandscape = dismissedLandscapeVideo,
+                            cachedStream = cachedVideoStream,
+                            onStreamResolved = { cachedVideoStream = it },
+                            onEnterFullscreen = {
+                                dismissedLandscapeVideo = false
+                                manualVideoFullscreen = true
+                            },
+                            onExitFullscreen = {
+                                manualVideoFullscreen = false
+                                dismissedLandscapeVideo = true
+                            },
+                            restore = { dock.start(false, animate = !lowPower) },
+                        )
                         TileKind.COMPANION -> PlaybackCompanion(graph, playback, onOpenLounge, onExplore)
                         TileKind.QUEUE -> QueueCard(graph, playback, onExplore)
                         TileKind.LOUNGE -> SpaceLounge(graph, onOpenLounge)

@@ -117,7 +117,27 @@ class StreamResolver(
 
     /** Resolved stream URLs stay valid for hours; re-resolving the same video was the main cause of repeat slow starts. */
     private val resolveCache = ConcurrentHashMap<CacheKey, CacheEntry>()
+    private val clientExcludedUntil = ConcurrentHashMap<String, Long>()
+    private val unplayableUntil = ConcurrentHashMap<String, Long>()
     private val inFlight = HashMap<CacheKey, Deferred<ResolvedStream?>>()
+
+    fun clearClientExclusions() {
+        clientExcludedUntil.clear()
+        unplayableUntil.clear()
+    }
+
+    private fun isClientExcluded(videoId: String, clientName: String, nowMs: Long): Boolean {
+        val key = "$videoId|$clientName"
+        val until = clientExcludedUntil[key] ?: return false
+        if (until > nowMs) return true
+        clientExcludedUntil.remove(key)
+        return false
+    }
+
+    private fun excludeClient(videoId: String, clientName: String) {
+        if (clientExcludedUntil.size > 128) clientExcludedUntil.clear()
+        clientExcludedUntil["$videoId|$clientName"] = System.currentTimeMillis() + 10 * 60_000L
+    }
     private val inFlightLock = Any()
 
     @Volatile
@@ -356,12 +376,19 @@ class StreamResolver(
         ensureVisitorData()
         val sessionId = currentSessionId()
         val safe = preferVideo && videoId in safePathVideos
-        val clients = when {
+        val nowMs = System.currentTimeMillis()
+        unplayableUntil[videoId]?.let { until ->
+            if (until > nowMs) return@withContext null
+            unplayableUntil.remove(videoId)
+        }
+        val baseClients = when {
             directShortPlayback -> shortPlaybackClients
             safe -> videoSafeClients
             preferVideo -> videoFallbackClients
             else -> fallbackClients
         }
+        val clients = baseClients.filterNot { isClientExcluded(videoId, it.clientName, nowMs) }
+            .ifEmpty { baseClients }
         val stagger = if (preferVideo) VIDEO_CLIENT_STAGGER_MS else AUDIO_CLIENT_STAGGER_MS
 
         // The BotGuard PoToken (WebView) is slow, so it is only minted if a client that needs it actually starts.
@@ -380,7 +407,7 @@ class StreamResolver(
                 raceClients(clients, stagger) { client ->
                     val pot = if (client.useWebPoTokens) poToken.await() else null
                     val sigTs = if (client.useSignatureTimestamp) getSignatureTimestamp(videoId) else null
-                    tryClient(
+                    val res = tryClient(
                         videoId = videoId,
                         client = client,
                         poToken = pot,
@@ -390,6 +417,8 @@ class StreamResolver(
                         quality = quality,
                         pictureOnly = pictureOnly,
                     )
+                    if (res == null) excludeClient(videoId, client.clientName)
+                    res
                 }
             }
         } finally {

@@ -25,7 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -103,14 +103,26 @@ private suspend fun resolveMusicVideo(graph: AppGraph, match: PictureMatch, heig
 
 @Composable
 internal fun DockedMusicCard(
-    graph: AppGraph, cover: Painter?, active: Boolean, expand: () -> Unit, openOptions: () -> Unit, allowVideo: Boolean, restore: () -> Unit,
+    graph: AppGraph,
+    cover: Painter?,
+    active: Boolean,
+    expand: () -> Unit,
+    openOptions: () -> Unit,
+    allowVideo: Boolean,
+    manualFullscreen: Boolean = false,
+    dismissedLandscape: Boolean = false,
+    cachedStream: ResolvedStream? = null,
+    onStreamResolved: (ResolvedStream?) -> Unit = {},
+    onEnterFullscreen: () -> Unit = {},
+    onExitFullscreen: () -> Unit = {},
+    restore: () -> Unit,
 ) {
     val state by graph.player.displayState.collectAsState()
     val track = state.currentTrack ?: return
     val lowPower = LocalLowPower.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = active && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val canPreview = visible && allowVideo
+    val canPreview = manualFullscreen || (visible && allowVideo)
     val options by graph.media.options.collectAsState()
     var match by remember(track.id) { mutableStateOf<PictureMatch?>(null) }
     var noMatch by remember(track.id) { mutableStateOf(false) }
@@ -118,7 +130,9 @@ internal fun DockedMusicCard(
     var height by remember(track.id, canPreview, options.homeVideo, options.dataSaver, lowPower) {
         mutableIntStateOf(graph.media.homeVideoHeight(lowPower))
     }
-    var stream by remember(track.id, height) { mutableStateOf<ResolvedStream?>(null) }
+    var stream by remember(track.id, height) {
+        mutableStateOf(cachedStream?.takeIf { it.videoHeight <= 0 || it.videoHeight <= height })
+    }
     var failed by remember(track.id, height) { mutableStateOf(false) }
     var rendered by remember(track.id, height) { mutableStateOf(false) }
     LaunchedEffect(track.id, canPreview, state.isLoading) {
@@ -156,31 +170,13 @@ internal fun DockedMusicCard(
             null
         }
         if (stream == null) failed = true
+        else onStreamResolved(stream)
     }
     val source = stream?.takeIf { canPreview && preferVideo && !failed }
     val showingVideo = source != null && rendered
     val config = LocalConfiguration.current
-    val activity = LocalContext.current as? Activity
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.screenWidthDp > config.screenHeightDp
-    var dismissedLandscape by remember(track.id) { mutableStateOf(false) }
-    var manualFullscreen by remember(track.id) { mutableStateOf(false) }
-    LaunchedEffect(isLandscape) {
-        if (!isLandscape) dismissedLandscape = false
-    }
-    DisposableEffect(manualFullscreen) {
-        if (manualFullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-        onDispose {
-            if (manualFullscreen) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-    }
-    val exitFullscreen: () -> Unit = {
-        manualFullscreen = false
-        dismissedLandscape = true
-    }
+    val exitFullscreen: () -> Unit = onExitFullscreen
     val showFullscreenVideo = source != null && (manualFullscreen || (isLandscape && !dismissedLandscape))
     val lower = source?.let { lowerVideoHeight(options.homeVideo, minOf(height, it.videoHeight)) }
 
@@ -234,7 +230,7 @@ internal fun DockedMusicCard(
                         graph, track.id, source,
                         onReady = { rendered = true },
                         onFailure = { failed = true; exitFullscreen() },
-                        onStall = lower?.let { next -> { height = next } },
+                        onStall = lower?.let { next -> { onStreamResolved(null); height = next } },
                     )
                 }
                 if (showHud) {
@@ -280,7 +276,7 @@ internal fun DockedMusicCard(
                                 }
                             }
                             IconButton(onClick = exitFullscreen) {
-                                Icon(Icons.Rounded.Close, "Exit fullscreen", tint = Color.White)
+                                Icon(Icons.Rounded.FullscreenExit, "Exit fullscreen", tint = Color.White)
                             }
                         }
                     }
@@ -391,7 +387,7 @@ internal fun DockedMusicCard(
         onSelectVideoQuality = { chosen ->
             graph.media.update { copy(homeVideo = chosen, homeAutoplay = chosen != HomeVideoQuality.OFF) }
         },
-        onEnterFullscreen = { manualFullscreen = true },
+        onEnterFullscreen = onEnterFullscreen,
         switchMode = if (showingVideo || (!preferVideo && match != null && !failed)) {
             { preferVideo = !preferVideo }
         } else null,

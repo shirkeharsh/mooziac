@@ -21,6 +21,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -28,8 +30,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.AbsoluteAlignment
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -37,6 +47,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,6 +78,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Equalizer
@@ -121,6 +133,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -178,6 +191,7 @@ import app.mooziac.ui.screens.SettingsDivider
 import app.mooziac.ui.screens.artistDetail
 import app.mooziac.ui.screens.artistForNavigation
 import app.mooziac.ui.theme.AppDisplayFontFamily
+import app.mooziac.ui.theme.AppTextFontFamily
 import app.mooziac.ui.theme.LocalLayerBackdrop
 import app.mooziac.ui.theme.LocalMooziacTokens
 import app.mooziac.ui.theme.MooziacTimecodeStyle
@@ -252,6 +266,7 @@ fun NowPlayingSheet(
     val haptic = LocalHapticFeedback.current
     val haptics = rememberMooziacHaptics()
     val scope = rememberCoroutineScope()
+    var showPipelineFromMenu by remember { mutableStateOf(false) }
 
     val jamSnap by graph.jamClient.snapshot.collectAsState()
     val playingFormat by graph.media.playingFormat.collectAsState()
@@ -259,9 +274,11 @@ fun NowPlayingSheet(
     var showLyrics by remember { mutableStateOf(false) }
     var showJamSheet by remember { mutableStateOf(false) }
     var showAudioPipeline by remember { mutableStateOf(false) }
+    var showQualityGlassMenu by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showJamSheet) { showJamSheet = false }
     BackHandler(enabled = showAudioPipeline) { showAudioPipeline = false }
+    BackHandler(enabled = showQualityGlassMenu) { showQualityGlassMenu = false }
 
     val artworkScale by animateFloatAsState(
         targetValue = if (state.isPlaying) 1f else 0.91f,
@@ -938,6 +955,7 @@ fun NowPlayingSheet(
                                     fraction = displayedFraction,
                                     playing = state.isPlaying,
                                     scrubbing = scrubFraction != null,
+                                    upgrading = state.isUpgradingQuality,
                                     primary = artPrimary,
                                     secondary = artSecondary,
                                     ink = themeStyle.textPrimary,
@@ -949,6 +967,20 @@ fun NowPlayingSheet(
                                         railStyle = progressStyle,
                                     ),
                                 )
+                                val fmtUpper = (playingFormat ?: "").uppercase()
+                                val isLosslessActive = fmtUpper.contains("LOSSLESS") ||
+                                    fmtUpper.contains("FLAC") ||
+                                    fmtUpper.contains("ALAC") ||
+                                    fmtUpper.contains("WAV")
+                                val timeInk = if (isLosslessActive) {
+                                    themeStyle.textPrimary.copy(alpha = 0.88f)
+                                } else {
+                                    themeStyle.textSecondary
+                                }
+                                val liveBitrateKbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(cdDurationMs)
+                                    .takeIf { it > 0 }
+                                    ?: Regex("(\\d+)\\s*kbps", RegexOption.IGNORE_CASE).find(playingFormat.orEmpty())
+                                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -957,9 +989,11 @@ fun NowPlayingSheet(
                                     Text(
                                         text = formatTime(displayedPositionMs),
                                         style = MooziacTimecodeStyle,
-                                        color = themeStyle.textSecondary,
+                                        color = timeInk,
+                                        fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
                                     )
                                     Row(
+                                        modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
@@ -967,7 +1001,7 @@ fun NowPlayingSheet(
                                             Text(
                                                 text = "${"%.2f".format(state.speed)}×",
                                                 style = MooziacTimecodeStyle,
-                                                color = artPrimary,
+                                                color = themeStyle.textPrimary.copy(alpha = 0.85f),
                                                 fontWeight = FontWeight.SemiBold,
                                             )
                                         }
@@ -984,19 +1018,21 @@ fun NowPlayingSheet(
                                         }
                                         if (showQualityBadge) {
                                             AudioFormatBadge(
+                                                track = track,
                                                 format = playingFormat,
+                                                bitrateKbps = liveBitrateKbps,
                                                 isUpgrading = state.isUpgradingQuality,
                                                 textPrimary = themeStyle.textPrimary,
-                                                textSecondary = themeStyle.textSecondary,
-                                                accent = artPrimary,
                                                 onClick = { showAudioPipeline = true },
+                                                onLongClick = { showQualityGlassMenu = true },
                                             )
                                         }
                                     }
                                     Text(
                                         text = "-${formatTime((cdDurationMs - displayedPositionMs).coerceAtLeast(0L))}",
                                         style = MooziacTimecodeStyle,
-                                        color = themeStyle.textSecondary,
+                                        color = timeInk,
+                                        fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
                                     )
                                 }
                             }
@@ -1019,34 +1055,21 @@ fun NowPlayingSheet(
                             SkipTrackButton(forward = true, themeStyle.controlTint, onNext, skipTarget, skipSize)
                         }
 
-                        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+                        Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
 
-                        // Minimal Apple Music 3-Button Bottom Dock: Lyrics | Listen together | Up Next
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth(if (compact) 0.86f else 0.76f)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(onClick = { haptics.tab(); setLyricsVisible(true) }) {
-                                Icon(
-                                    AppleLyricsIcon,
-                                    contentDescription = "Lyrics",
-                                    tint = themeStyle.controlTint.copy(0.84f),
-                                )
-                            }
-                            IconButton(onClick = { haptics.tab(); showJamSheet = true }) {
-                                Icon(
-                                    Icons.Rounded.Group,
-                                    contentDescription = "Listen together",
-                                    tint = if (jamSnap.isConnected) jamAccent else themeStyle.controlTint.copy(0.84f),
-                                )
-                            }
-                            IconButton(onClick = { haptics.tab(); onOpenMenu(PlayerMenu.QUEUE) }) {
-                                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Playing Next", tint = themeStyle.controlTint.copy(0.84f))
-                            }
-                        }
+                        // Apple-style sliding bubbly Liquid Glass bottom capsule: Lyrics | Listen Together | Playing Next
+                        BottomLiquidDockCapsule(
+                            backdrop = if (!lowPower && liveGlass) sheetBackdrop else null,
+                            isLight = tokens.isLightSurface,
+                            tint = themeStyle.controlTint.copy(alpha = 0.92f),
+                            jamConnected = jamSnap.isConnected,
+                            jamTint = jamAccent,
+                            lowPower = lowPower,
+                            compact = compact,
+                            onLyrics = { setLyricsVisible(true) },
+                            onJam = { showJamSheet = true },
+                            onQueue = { onOpenMenu(PlayerMenu.QUEUE) },
+                        )
                     }
 
                     if (isLandscape) {
@@ -1202,23 +1225,450 @@ fun NowPlayingSheet(
                     }
                 }
             }
-        }
-    }
 
-    if (showAudioPipeline) {
-        val preferredOutput by graph.player.preferredOutput.collectAsState()
-        AudioPipelineDialog(
-            track = track,
-            format = playingFormat,
-            sourceLabel = state.activeQualitySource ?: if (track.isLocal) "Local File" else "YouTube Music",
-            isUpgrading = state.isUpgradingQuality,
-            preferredOutput = preferredOutput,
-            onDismiss = { showAudioPipeline = false },
-            onOpenEqualizer = {
-                showAudioPipeline = false
-                app.mooziac.ui.screens.showEqualizer = true
-            },
-        )
+            // True optical Liquid Glass hold-menu rendered over sheetBackdrop so live song artwork glows through!
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showQualityGlassMenu && !track.isLocal,
+                enter = fadeIn(tween(170)) + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)),
+                exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.94f, animationSpec = tween(130)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val isLightMenu = tokens.isLightSurface
+                val menuInk = if (isLightMenu) Color(0xFF141418) else Color.White
+                val menuSubInk = menuInk.copy(alpha = 0.68f)
+                val dividerColor = menuInk.copy(alpha = 0.14f)
+                val activeSrcLabel = state.activeQualitySource ?: "YouTube"
+                val enabledAddons = remember(context, showQualityGlassMenu) {
+                    if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context)) {
+                        app.mooziac.core.stream.ExternalAudioProvider.listAddons(context).filter { it.enabled }
+                    } else emptyList()
+                }
+                val hasSaavn = remember(context, showQualityGlassMenu) {
+                    app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)
+                }
+                val menuScope = rememberCoroutineScope()
+                val menuDensity = androidx.compose.ui.platform.LocalDensity.current
+                val menuOffset = remember { androidx.compose.animation.core.Animatable(0f) }
+                val menuDismissPx = with(menuDensity) { 80.dp.toPx() }
+                var menuHeightPx by remember { mutableFloatStateOf(with(menuDensity) { 420.dp.toPx() }) }
+                var dismissingMenu by remember { mutableStateOf(false) }
+
+                fun settleMenu() {
+                    if (dismissingMenu) return
+                    if (menuOffset.value > menuDismissPx) {
+                        dismissingMenu = true
+                        haptics.tab()
+                        menuScope.launch {
+                            menuOffset.animateTo(
+                                targetValue = menuHeightPx + 120f,
+                                animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            )
+                            showQualityGlassMenu = false
+                        }
+                    } else {
+                        menuScope.launch {
+                            menuOffset.animateTo(0f, spring(stiffness = 480f, dampingRatio = 0.78f))
+                        }
+                    }
+                }
+
+                val menuScrimFactor = (1f - (menuOffset.value / 540f)).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = (if (isLightMenu) 0.20f else 0.34f) * menuScrimFactor))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!dismissingMenu) {
+                                    dismissingMenu = true
+                                    menuScope.launch {
+                                        menuOffset.animateTo(
+                                            targetValue = menuHeightPx + 120f,
+                                            animationSpec = tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                        )
+                                        showQualityGlassMenu = false
+                                    }
+                                }
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .safeDrawingPadding(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    val menuShape = RoundedCornerShape(28.dp)
+                    val menuGlassMod = if (!lowPower && liveGlass) {
+                        Modifier
+                            .liquidGlass(
+                                backdrop = sheetBackdrop,
+                                shape = menuShape,
+                                tintColor = if (isLightMenu) Color.White else Color.Black,
+                                tintAlpha = if (isLightMenu) 0.72f else 0.50f,
+                                elevation = 24.dp,
+                            )
+                            .border(0.6.dp, Color.White.copy(alpha = if (isLightMenu) 0.74f else 0.20f), menuShape)
+                    } else {
+                        Modifier
+                            .clip(menuShape)
+                            .background(if (isLightMenu) Color(0xF6FAFAFC) else Color(0xF215151A))
+                            .border(0.6.dp, if (isLightMenu) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f), menuShape)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { if (it.height > 0) menuHeightPx = it.height.toFloat() }
+                            .graphicsLayer {
+                                translationY = menuOffset.value
+                                alpha = (1f - menuOffset.value / (menuHeightPx * 1.4f)).coerceIn(0.62f, 1f)
+                            }
+                            .then(menuGlassMod)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = { settleMenu() },
+                                    onDragCancel = { settleMenu() },
+                                ) { change, dragAmount ->
+                                    if (dragAmount > 0f || menuOffset.value > 0f) {
+                                        change.consume()
+                                        val next = (menuOffset.value + dragAmount).coerceAtLeast(0f)
+                                        menuScope.launch { menuOffset.snapTo(next) }
+                                    }
+                                }
+                            }
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 2.dp, bottom = 6.dp)
+                                .size(width = 34.dp, height = 3.5.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(menuInk.copy(alpha = 0.22f)),
+                        )
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "Audio Source",
+                                color = menuInk,
+                                fontFamily = AppDisplayFontFamily,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            val metaLine = buildString {
+                                append(if (activeSrcLabel.contains("YouTube", true)) "YouTube" else activeSrcLabel)
+                                val kbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(cdDurationMs)
+                                if (kbps > 0) append(" · $kbps kbps")
+                            }
+                            Text(
+                                text = metaLine,
+                                color = menuSubInk,
+                                fontFamily = AppTextFontFamily,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerColor))
+
+                        @Composable
+                        fun GlassMenuItem(
+                            title: String,
+                            subtitle: String? = null,
+                            selected: Boolean = false,
+                            emphasis: Boolean = false,
+                            onTap: () -> Unit,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptics.click()
+                                        showQualityGlassMenu = false
+                                        onTap()
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        color = menuInk,
+                                        fontFamily = AppTextFontFamily,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = if (selected || emphasis) FontWeight.SemiBold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!subtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = subtitle,
+                                            color = menuSubInk,
+                                            fontFamily = AppTextFontFamily,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = menuInk,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        GlassMenuItem(
+                            title = "Upgrade / Refresh Stream",
+                            subtitle = "Re-check highest verified quality",
+                            emphasis = true,
+                        ) { graph.player.upgradeCurrentTrackQuality() }
+                        GlassMenuItem(
+                            title = "Auto (Best Quality)",
+                            subtitle = "Verified addons → YouTube",
+                            selected = state.activeAddonId == null && !activeSrcLabel.contains("YouTube", true) && !activeSrcLabel.contains("Saavn", true),
+                        ) { graph.player.switchCurrentStreamSource("auto") }
+
+                        enabledAddons.forEach { addon ->
+                            val rt = app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
+                            val trunc = app.mooziac.core.stream.ExternalAudioProvider.isTrackTruncated(addon.id, track.id)
+                            val note = when {
+                                trunc -> rt?.message ?: "4 MB cap — skipped"
+                                !rt?.message.isNullOrBlank() -> rt.message
+                                else -> "External addon"
+                            }
+                            GlassMenuItem(
+                                title = addon.name,
+                                subtitle = note,
+                                selected = state.activeAddonId == addon.id,
+                            ) { graph.player.switchCurrentStreamSource("addon:${addon.id}") }
+                        }
+
+                        if (hasSaavn) {
+                            GlassMenuItem(
+                                title = "JioSaavn",
+                                subtitle = "Manual only · may change version",
+                                selected = activeSrcLabel.contains("Saavn", true),
+                            ) { graph.player.switchCurrentStreamSource("saavn") }
+                        }
+
+                        GlassMenuItem(
+                            title = "YouTube",
+                            subtitle = "Full native stream",
+                            selected = activeSrcLabel.contains("YouTube", true),
+                        ) { graph.player.switchCurrentStreamSource("ytm") }
+
+                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(dividerColor))
+
+                        GlassMenuItem(
+                            title = "Audio & Pipeline…",
+                            subtitle = "Specs, presets & output",
+                        ) { showAudioPipeline = true }
+                    }
+                }
+            }
+
+            // Compact in-sheet Liquid Glass Audio & Pipeline sheet (uses sheetBackdrop when !lowPower; reduced transparency when lowPower).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showAudioPipeline,
+                enter = fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it },
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val preferredOutput by graph.player.preferredOutput.collectAsState()
+                val isLightSheet = tokens.isLightSurface
+                val sheetShape = RoundedCornerShape(30.dp)
+                val glassCardMod = if (!lowPower && liveGlass) {
+                    Modifier
+                        .liquidGlass(
+                            backdrop = sheetBackdrop,
+                            shape = sheetShape,
+                            tintColor = if (isLightSheet) Color.White else Color.Black,
+                            tintAlpha = if (isLightSheet) 0.68f else 0.44f,
+                            elevation = 24.dp,
+                        )
+                        .border(0.6.dp, Color.White.copy(alpha = if (isLightSheet) 0.72f else 0.20f), sheetShape)
+                } else {
+                    Modifier
+                        .clip(sheetShape)
+                        .background(if (isLightSheet) Color(0xF6FAFAFC) else Color(0xF2141418))
+                        .border(0.6.dp, if (isLightSheet) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f), sheetShape)
+                }
+                val pipeScope = rememberCoroutineScope()
+                val pipeDensity = androidx.compose.ui.platform.LocalDensity.current
+                val pipeOffset = remember { androidx.compose.animation.core.Animatable(0f) }
+                val pipeScroll = rememberScrollState()
+                val dismissThresholdPx = with(pipeDensity) { 88.dp.toPx() }
+                var cardHeightPx by remember { mutableFloatStateOf(with(pipeDensity) { 560.dp.toPx() }) }
+                var dismissingPipe by remember { mutableStateOf(false) }
+
+                fun settlePipe(velocityY: Float) {
+                    if (dismissingPipe) return
+                    val current = pipeOffset.value
+                    if (current > dismissThresholdPx || (velocityY > 900f && current > 12f)) {
+                        dismissingPipe = true
+                        haptics.tab()
+                        pipeScope.launch {
+                            pipeOffset.animateTo(
+                                targetValue = cardHeightPx + 120f,
+                                animationSpec = tween(210, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                            )
+                            showAudioPipeline = false
+                        }
+                    } else {
+                        pipeScope.launch {
+                            pipeOffset.animateTo(0f, spring(stiffness = 480f, dampingRatio = 0.78f))
+                        }
+                    }
+                }
+
+                val pipeNestedScroll = remember(pipeScroll, dismissThresholdPx) {
+                    object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                        override fun onPreScroll(
+                            available: androidx.compose.ui.geometry.Offset,
+                            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+                        ): androidx.compose.ui.geometry.Offset {
+                            if (dismissingPipe || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                                return androidx.compose.ui.geometry.Offset.Zero
+                            }
+                            val dy = available.y
+                            if (dy < 0f && pipeOffset.value > 0f) {
+                                val next = (pipeOffset.value + dy).coerceAtLeast(0f)
+                                val consumed = next - pipeOffset.value
+                                pipeScope.launch { pipeOffset.snapTo(next) }
+                                return androidx.compose.ui.geometry.Offset(0f, consumed)
+                            }
+                            return androidx.compose.ui.geometry.Offset.Zero
+                        }
+
+                        override fun onPostScroll(
+                            consumed: androidx.compose.ui.geometry.Offset,
+                            available: androidx.compose.ui.geometry.Offset,
+                            source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+                        ): androidx.compose.ui.geometry.Offset {
+                            if (dismissingPipe || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                                return androidx.compose.ui.geometry.Offset.Zero
+                            }
+                            if (available.y > 0f && pipeScroll.value == 0) {
+                                val next = (pipeOffset.value + available.y).coerceAtLeast(0f)
+                                pipeScope.launch { pipeOffset.snapTo(next) }
+                                return androidx.compose.ui.geometry.Offset(0f, available.y)
+                            }
+                            return androidx.compose.ui.geometry.Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                            if (pipeOffset.value > 0f) {
+                                settlePipe(available.y)
+                                return available
+                            }
+                            return androidx.compose.ui.unit.Velocity.Zero
+                        }
+                    }
+                }
+
+                val pipeScrimFactor = (1f - (pipeOffset.value / 580f)).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(alpha = (if (isLightSheet) 0.20f else 0.34f) * pipeScrimFactor),
+                        )
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (!dismissingPipe) {
+                                    dismissingPipe = true
+                                    pipeScope.launch {
+                                        pipeOffset.animateTo(
+                                            targetValue = cardHeightPx + 120f,
+                                            animationSpec = tween(190, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                                        )
+                                        showAudioPipeline = false
+                                    }
+                                }
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .safeDrawingPadding(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { if (it.height > 0) cardHeightPx = it.height.toFloat() }
+                            .graphicsLayer {
+                                translationY = pipeOffset.value
+                                alpha = (1f - pipeOffset.value / (cardHeightPx * 1.4f)).coerceIn(0.60f, 1f)
+                            }
+                            .then(glassCardMod)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .nestedScroll(pipeNestedScroll)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        // Wide touch handle zone at the top so dragging the handle always moves the sheet 1:1.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = { settlePipe(0f) },
+                                        onDragCancel = { settlePipe(0f) },
+                                    ) { change, dragAmount ->
+                                        change.consume()
+                                        val next = (pipeOffset.value + dragAmount).coerceAtLeast(0f)
+                                        pipeScope.launch { pipeOffset.snapTo(next) }
+                                    }
+                                }
+                                .padding(top = 2.dp, bottom = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 38.dp, height = 4.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (isLightSheet) Color.Black.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.32f)),
+                            )
+                        }
+                        AudioPipelineContent(
+                            track = track,
+                            format = playingFormat,
+                            durationMs = cdDurationMs,
+                            sourceLabel = state.activeQualitySource ?: if (track.isLocal) "Local File" else "YouTube",
+                            activeAddonId = state.activeAddonId,
+                            fallbackReason = state.activeQualityReason,
+                            latencyMs = state.activeQualityLatencyMs,
+                            isUpgrading = state.isUpgradingQuality,
+                            preferredOutput = preferredOutput,
+                            lowPower = lowPower,
+                            backdrop = if (!lowPower && liveGlass) sheetBackdrop else null,
+                            scrollState = pipeScroll,
+                            onOpenEqualizer = {
+                                showAudioPipeline = false
+                                app.mooziac.ui.screens.showEqualizer = true
+                            },
+                            onUpgradeQuality = { graph.player.upgradeCurrentTrackQuality() },
+                            onSwitchSource = { src -> graph.player.switchCurrentStreamSource(src) },
+                            onApplySpeedAndPitch = { spd, link, st -> graph.player.setSpeedAndPitch(spd, link, st) },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // Listen together Quick Sheet right inside Now Playing
@@ -1725,29 +2175,54 @@ fun PlayerOptionsSheet(
 
     val switchColors = mooziacSwitchColors(tokens)
     val isDarkSheet = !tokens.isLightSurface
-    val cardGlass = if (isDarkSheet) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.42f)
-    val outerGlassBorder = if (isDarkSheet) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f)
+    val lowPowerSheet = app.mooziac.ui.theme.LocalLowPower.current
+    val hapticsSheet = rememberMooziacHaptics()
+    val cardGlass = if (isDarkSheet) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.04f)
+    val outerGlassBorder = if (isDarkSheet) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.08f)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color.Transparent,
-        scrimColor = Color.Black.copy(alpha = 0.22f),
+        scrimColor = Color.Black.copy(alpha = if (isDarkSheet) 0.34f else 0.20f),
         contentColor = tokens.textPrimary,
         dragHandle = null,
         shape = RoundedCornerShape(28.dp),
     ) {
         BackHandler(enabled = menu != PlayerMenu.OPTIONS) { onOpenMenu(PlayerMenu.OPTIONS) }
-        Column(
+        val optionsShape = RoundedCornerShape(28.dp)
+        Box(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .padding(bottom = 14.dp)
                 .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.72f)
-                .clip(RoundedCornerShape(28.dp))
-                .background(if (isDarkSheet) Color(0xFF141216).copy(alpha = 0.90f) else Color(0xFFF6F7FA).copy(alpha = 0.92f))
-                .border(0.75.dp, Color.White.copy(alpha = if (isDarkSheet) 0.18f else 0.60f), RoundedCornerShape(28.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .clip(optionsShape)
+                .background(
+                    when {
+                        lowPowerSheet && isDarkSheet -> Color(0xF4151519)
+                        lowPowerSheet && !isDarkSheet -> Color(0xF6FAFAFC)
+                        isDarkSheet -> Color(0xE814141A)
+                        else -> Color(0xECF7F7FA)
+                    },
+                )
+                .border(0.6.dp, if (isDarkSheet) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.72f), optionsShape),
         ) {
+            if (!lowPowerSheet && (track.artworkUrl.isNotBlank() || !track.isLocal)) {
+                AsyncImage(
+                    model = ArtworkUrl.highRes(track.artworkUrl, track.id, 300),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(48.dp)
+                        .alpha(if (isDarkSheet) 0.20f else 0.12f),
+                )
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
@@ -1817,7 +2292,19 @@ fun PlayerOptionsSheet(
                             onShuffle = player::toggleShuffle,
                             onRepeat = player::cycleRepeatMode,
                             onPlaylist = { onOpenMenu(PlayerMenu.PLAYLIST) },
-                            onDownload = onDownloadTrack,
+                            onShare = {
+                                onDismiss()
+                                if (track.isLocal) {
+                                    app.mooziac.ui.screens.shareAudio(context, track)
+                                } else {
+                                    val link = "${track.title} — ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, link)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share Song"))
+                                }
+                            },
                         )
                         SettingsDivider()
                         track.artistForNavigation()?.let { artist ->
@@ -1899,15 +2386,16 @@ fun PlayerOptionsSheet(
                     }
                     PlayerMenu.SMART -> {
                         PlayerOptionRow(Icons.Rounded.SkipNext, "Skip Silence") {
-                            Switch(checked = playbackPrefs.skipSilence, onCheckedChange = { scope.launch { graph.prefs.setSkipSilence(it) } }, colors = switchColors)
+                            Switch(checked = playbackPrefs.skipSilence, onCheckedChange = { hapticsSheet.toggle(it); scope.launch { graph.prefs.setSkipSilence(it) } }, colors = switchColors)
                         }
                         SettingsDivider()
                         PlayerOptionRow(Icons.Rounded.FastForward, "SponsorBlock Auto-Skip") {
-                            Switch(checked = playbackPrefs.sponsorBlockEnabled, onCheckedChange = { scope.launch { graph.prefs.setSponsorBlock(it) } }, colors = switchColors)
+                            Switch(checked = playbackPrefs.sponsorBlockEnabled, onCheckedChange = { hapticsSheet.toggle(it); scope.launch { graph.prefs.setSponsorBlock(it) } }, colors = switchColors)
                         }
                     }
                     PlayerMenu.QUEUE, PlayerMenu.PLAYLIST, PlayerMenu.SLEEP -> Unit // Handled by their own sheets above.
                 }
+            }
             }
         }
     }
@@ -1999,6 +2487,7 @@ internal fun PlaylistPicker(graph: AppGraph, track: MooziacTrack, onDismiss: () 
     val context = LocalContext.current
     val tokens = LocalMooziacTokens.current
     val scope = rememberCoroutineScope()
+    var showPipelineFromMenu by remember { mutableStateOf(false) }
     var playlists by remember { mutableStateOf(emptyList<MooziacPlaylist>()) }
     var showCreatePl by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -2108,15 +2597,116 @@ private fun formatAudioDeviceLabel(device: android.media.AudioDeviceInfo?): Stri
     else -> device?.productName?.toString()?.takeIf { it.isNotBlank() } ?: "System Default"
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AudioPipelineDialog(
     track: MooziacTrack,
     format: String?,
+    durationMs: Long = 0L,
     sourceLabel: String,
+    activeAddonId: String? = null,
+    fallbackReason: String? = null,
+    latencyMs: Int = 0,
     isUpgrading: Boolean,
     preferredOutput: android.media.AudioDeviceInfo?,
     onDismiss: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onUpgradeQuality: () -> Unit,
+    onSwitchSource: (String) -> Unit,
+    onApplySpeedAndPitch: (Float, Boolean, Float) -> Unit = { _, _, _ -> },
+) {
+    val tokens = LocalMooziacTokens.current
+    val isLight = tokens.isLightSurface
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val lowPower = app.mooziac.ui.theme.LocalLowPower.current
+    val sheetShape = RoundedCornerShape(28.dp)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        scrimColor = Color.Black.copy(alpha = if (isLight) 0.18f else 0.30f),
+        dragHandle = null,
+        shape = sheetShape,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 14.dp)
+                .clip(sheetShape)
+                .background(
+                    when {
+                        lowPower && isLight -> Color(0xF2F7F7FA)
+                        lowPower && !isLight -> Color(0xEE141418)
+                        isLight -> Color(0xCCF5F6FA)
+                        else -> Color(0xB814141A)
+                    },
+                )
+                .border(0.8.dp, Color.White.copy(alpha = if (isLight) 0.60f else 0.24f), sheetShape),
+        ) {
+            if (!lowPower && (track.artworkUrl.isNotBlank() || !track.isLocal)) {
+                AsyncImage(
+                    model = ArtworkUrl.highRes(track.artworkUrl, track.id, 300),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .blur(46.dp)
+                        .alpha(if (isLight) 0.22f else 0.34f),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 10.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (isLight) Color.Black.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.30f)),
+                )
+                AudioPipelineContent(
+                    track = track,
+                    format = format,
+                    durationMs = durationMs,
+                    sourceLabel = sourceLabel,
+                    activeAddonId = activeAddonId,
+                    fallbackReason = fallbackReason,
+                    latencyMs = latencyMs,
+                    isUpgrading = isUpgrading,
+                    preferredOutput = preferredOutput,
+                    lowPower = lowPower,
+                    onOpenEqualizer = onOpenEqualizer,
+                    onUpgradeQuality = onUpgradeQuality,
+                    onSwitchSource = onSwitchSource,
+                    onApplySpeedAndPitch = onApplySpeedAndPitch,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioPipelineContent(
+    track: MooziacTrack,
+    format: String?,
+    durationMs: Long = 0L,
+    sourceLabel: String,
+    activeAddonId: String? = null,
+    fallbackReason: String? = null,
+    latencyMs: Int = 0,
+    isUpgrading: Boolean,
+    preferredOutput: android.media.AudioDeviceInfo?,
+    lowPower: Boolean,
+    backdrop: LayerBackdrop? = null,
+    scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
+    onOpenEqualizer: () -> Unit,
+    onUpgradeQuality: () -> Unit,
+    onSwitchSource: (String) -> Unit,
+    onApplySpeedAndPitch: (Float, Boolean, Float) -> Unit,
 ) {
     val context = LocalContext.current
     val tokens = LocalMooziacTokens.current
@@ -2155,75 +2745,444 @@ private fun AudioPipelineDialog(
         }
     }
     app.mooziac.core.playback.EqSettings.load(context)
-    val eqPart = when {
-        app.mooziac.core.playback.EqSettings.useSystemEq -> "System Equalizer"
-        app.mooziac.core.playback.EqSettings.enabled -> "10-Band EQ (Float32)"
-        else -> "Bypassed (Float32)"
+    var activePreset by remember { mutableStateOf(app.mooziac.core.playback.EqSettings.detectActivePreset()) }
+    var presetMenuExpanded by remember { mutableStateOf(false) }
+    val dspSummary = app.mooziac.core.playback.EqSettings.activeDspSummary()
+    val pipelineDecoder = app.mooziac.core.playback.AudioPipelineState.decoderName
+    val pipelineResampler = app.mooziac.core.playback.AudioPipelineState.resamplerLabel()
+    val inHz = app.mooziac.core.playback.AudioPipelineState.inputSampleRateHz
+    val inDepth = app.mooziac.core.playback.AudioPipelineState.inputBitDepth
+    val effectiveDurMs = durationMs.takeIf { it > 0L } ?: (track.durationSec * 1000L)
+    val inKbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(effectiveDurMs)
+    val inCodec = app.mooziac.core.playback.AudioPipelineState.inputCodec
+    val inCh = app.mooziac.core.playback.AudioPipelineState.inputChannels
+    val sourceHost = app.mooziac.core.playback.AudioPipelineState.sourceHost
+    var sourceMenuExpanded by remember { mutableStateOf(false) }
+    val displaySource = if (sourceLabel.contains("YouTube", true)) "YouTube" else sourceLabel
+
+    val isLight = tokens.isLightSurface
+    val upper = (format ?: "").uppercase()
+    val isHiRes = upper.contains("24-BIT") || upper.contains("32-BIT") || upper.contains("96 KHZ") || upper.contains("192 KHZ")
+    val isLossless = upper.contains("LOSSLESS") || upper.contains("FLAC") || upper.contains("ALAC") || upper.contains("WAV")
+    val primaryInk = if (isLight) Color(0xFF141418) else Color.White
+    val secondaryInk = primaryInk.copy(alpha = 0.68f)
+    val tertiaryInk = primaryInk.copy(alpha = 0.50f)
+    val tileFill = if (isLight) Color.Black.copy(alpha = if (lowPower) 0.055f else 0.045f) else Color.White.copy(alpha = if (lowPower) 0.07f else 0.08f)
+    val tileBorder = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+    val warnBg = if (isLight) Color(0x1ED97706) else Color(0x22FFD166)
+    val warnInk = if (isLight) Color(0xFF92400E) else Color(0xFFFFD166)
+    val enabledAddons = remember(context) {
+        if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context))
+            app.mooziac.core.stream.ExternalAudioProvider.listAddons(context).filter { it.enabled }
+        else emptyList()
     }
-    val eqLabel = if (app.mooziac.core.playback.EqSettings.spatialEnabled) {
-        "$eqPart · Widening ${(app.mooziac.core.playback.EqSettings.spatialWidth * 100).toInt()}%"
-    } else eqPart
+    val hasSaavn = remember(context) { app.mooziac.core.stream.JioSaavnProvider.isEnabled(context) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = tokens.dialogSurface,
-        titleContentColor = tokens.textPrimary,
-        textContentColor = tokens.textPrimary,
-        title = { Text("Audio Pipeline", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "${track.title} — ${track.artist.ifBlank { "Mooziac" }}",
-                    color = tokens.textSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                PipelineRow("Source", if (isUpgrading) "Checking addons…" else sourceLabel, tokens.accent)
-                PipelineRow("Format", format ?: "Resolving…", tokens.textPrimary)
-                PipelineRow("Spatial / Atmos", spatial.summaryLine(), tokens.textPrimary)
-                PipelineRow("Processing", eqLabel, tokens.textPrimary)
-                PipelineRow("Output", outputName, tokens.textPrimary)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onOpenEqualizer) { Text("Equalizer", color = tokens.accent) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = tokens.textSecondary) }
-        },
-    )
-}
+    val formatDisplay = inCodec.ifBlank {
+        when {
+            upper.contains("FLAC") -> "FLAC"
+            upper.contains("ALAC") -> "ALAC"
+            upper.contains("WAV") -> "WAV"
+            upper.contains("OPUS") -> "Opus"
+            upper.contains("MP3") -> "MP3"
+            else -> "AAC"
+        }
+    }
+    val bitDepthDisplay = if (isLossless && inDepth > 0) "${inDepth}-bit" else if (isLossless && upper.contains("24-BIT")) "24-bit" else if (isLossless) "16-bit" else "—"
+    val sampleRateDisplay = if (inHz > 0) {
+        val khz = inHz / 1000f
+        if (khz % 1f == 0f) "${khz.toInt()} kHz" else "%.1f kHz".format(khz)
+    } else "—"
+    val bitrateDisplay = when {
+        inKbps > 0 -> "$inKbps kbps"
+        else -> Regex("(\\d+)\\s*kbps", RegexOption.IGNORE_CASE).find(format.orEmpty())?.let { "${it.groupValues[1]} kbps" } ?: "—"
+    }
+    val pcmBits = if (inDepth > 0) inDepth else if (isHiRes) 24 else 16
+    val pcmDataRateDisplay = if (inHz > 0 && inCh > 0) "${(inHz * inCh * pcmBits) / 1000} kbps" else "—"
+    val channelsDisplay = when (inCh) {
+        1 -> "Mono"
+        2 -> "Stereo"
+        in 3..Int.MAX_VALUE -> "$inCh ch"
+        else -> "—"
+    }
 
-@Composable
-private fun PipelineRow(label: String, value: String, valueColor: Color) {
-    val tokens = LocalMooziacTokens.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(tokens.fieldFill)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(label.uppercase(), color = tokens.textTertiary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-        Spacer(Modifier.height(2.dp))
-        Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        // Header + sleek monochrome glass badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Audio & Pipeline", color = primaryInk, fontFamily = AppDisplayFontFamily, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${track.title} — ${track.artist.ifBlank { "Mooziac" }}",
+                    color = secondaryInk,
+                    fontFamily = AppTextFontFamily,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(tileFill)
+                    .border(0.6.dp, tileBorder, RoundedCornerShape(99.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
+            ) {
+                val pillText = when {
+                    isUpgrading -> "SWITCHING"
+                    isHiRes -> "HI-RES"
+                    isLossless -> "LOSSLESS"
+                    bitrateDisplay != "—" -> bitrateDisplay
+                    else -> displaySource.uppercase()
+                }
+                Text(
+                    text = pillText,
+                    color = primaryInk.copy(alpha = 0.90f),
+                    fontFamily = AppTextFontFamily,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.45.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        // Side-by-side Source & Preset Liquid Glass triggers
+        val hapticsPipe = rememberMooziacHaptics()
+        val sourceOptions = remember(enabledAddons, hasSaavn, track.isLocal) {
+            if (track.isLocal) emptyList() else buildList {
+                add(Triple("auto", "Auto (Best)", "Verified addons → best fallback"))
+                enabledAddons.forEach { addon ->
+                    val rt = app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
+                    val note = rt?.message?.takeIf { it.isNotBlank() } ?: "External addon"
+                    add(Triple("addon:${addon.id}", addon.name, note))
+                }
+                if (hasSaavn) add(Triple("saavn", "JioSaavn", "Fallback / manual · may change version"))
+                add(Triple("ytm", "YouTube", "Full native stream"))
+            }
+        }
+        val currentOptionKey = when {
+            activeAddonId != null && enabledAddons.any { it.id == activeAddonId } -> "addon:$activeAddonId"
+            sourceLabel.contains("Saavn", true) -> "saavn"
+            sourceLabel.contains("YouTube", true) -> "ytm"
+            else -> "auto"
+        }
+        val currentOptionLabel = sourceOptions.firstOrNull { it.first == currentOptionKey }?.second ?: displaySource
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!track.isLocal) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (sourceMenuExpanded) (if (isLight) Color.Black.copy(0.09f) else Color.White.copy(0.16f)) else tileFill)
+                        .border(0.7.dp, if (sourceMenuExpanded) primaryInk.copy(0.32f) else tileBorder, RoundedCornerShape(13.dp))
+                        .clickable(enabled = !isUpgrading) {
+                            hapticsPipe.click()
+                            presetMenuExpanded = false
+                            sourceMenuExpanded = !sourceMenuExpanded
+                        }
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("SOURCE", color = tertiaryInk, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                        Text(currentOptionLabel, color = primaryInk, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Rounded.ExpandMore, contentDescription = "Choose source", tint = secondaryInk, modifier = Modifier.size(17.dp))
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(if (presetMenuExpanded) (if (isLight) Color.Black.copy(0.09f) else Color.White.copy(0.16f)) else tileFill)
+                    .border(0.7.dp, if (presetMenuExpanded) primaryInk.copy(0.32f) else tileBorder, RoundedCornerShape(13.dp))
+                    .clickable {
+                        hapticsPipe.click()
+                        sourceMenuExpanded = false
+                        presetMenuExpanded = !presetMenuExpanded
+                    }
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("PRESET", color = tertiaryInk, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    Text(activePreset, color = primaryInk, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Rounded.ExpandMore, contentDescription = "Choose preset", tint = secondaryInk, modifier = Modifier.size(17.dp))
+            }
+        }
+
+        // Inline Liquid Glass Source picker panel
+        androidx.compose.animation.AnimatedVisibility(
+            visible = sourceMenuExpanded && !track.isLocal,
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 420f)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+        ) {
+            val panelShape = RoundedCornerShape(16.dp)
+            val panelMod = if (!lowPower && backdrop != null) {
+                Modifier
+                    .liquidGlass(
+                        backdrop = backdrop,
+                        shape = panelShape,
+                        tintColor = if (isLight) Color.White else Color.Black,
+                        tintAlpha = if (isLight) 0.24f else 0.22f,
+                        elevation = 10.dp,
+                    )
+                    .border(0.7.dp, Color.White.copy(alpha = if (isLight) 0.55f else 0.22f), panelShape)
+            } else {
+                Modifier
+                    .clip(panelShape)
+                    .background(if (isLight) Color(0xECFFFFFF) else Color(0xEA1C1C23))
+                    .border(0.7.dp, tileBorder, panelShape)
+            }
+            Column(modifier = Modifier.fillMaxWidth().then(panelMod).padding(vertical = 4.dp)) {
+                sourceOptions.forEachIndexed { idx, (key, title, subtitle) ->
+                    val selected = key == currentOptionKey
+                    if (idx > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                hapticsPipe.click()
+                                sourceMenuExpanded = false
+                                onSwitchSource(key)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, color = primaryInk, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                            Text(
+                                subtitle,
+                                color = if (subtitle.contains("401") || subtitle.contains("cap", true) || subtitle.contains("error", true)) warnInk else secondaryInk,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = primaryInk, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        // Inline Liquid Glass Preset picker panel
+        androidx.compose.animation.AnimatedVisibility(
+            visible = presetMenuExpanded,
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 420f)),
+            exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
+        ) {
+            val panelShape = RoundedCornerShape(16.dp)
+            val panelMod = if (!lowPower && backdrop != null) {
+                Modifier
+                    .liquidGlass(
+                        backdrop = backdrop,
+                        shape = panelShape,
+                        tintColor = if (isLight) Color.White else Color.Black,
+                        tintAlpha = if (isLight) 0.24f else 0.22f,
+                        elevation = 10.dp,
+                    )
+                    .border(0.7.dp, Color.White.copy(alpha = if (isLight) 0.55f else 0.22f), panelShape)
+            } else {
+                Modifier
+                    .clip(panelShape)
+                    .background(if (isLight) Color(0xECFFFFFF) else Color(0xEA1C1C23))
+                    .border(0.7.dp, tileBorder, panelShape)
+            }
+            Column(modifier = Modifier.fillMaxWidth().then(panelMod).padding(vertical = 4.dp)) {
+                app.mooziac.core.playback.EqSettings.QUICK_PRESETS.forEachIndexed { idx, presetName ->
+                    val selected = presetName == activePreset
+                    if (idx > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                hapticsPipe.click()
+                                presetMenuExpanded = false
+                                activePreset = presetName
+                                val (spd, link, st) = app.mooziac.core.playback.EqSettings.applyQuickPreset(context, presetName)
+                                onApplySpeedAndPitch(spd, link, st)
+                            }
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(presetName, color = primaryInk, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = primaryInk, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        if (!track.isLocal && !fallbackReason.isNullOrBlank()) {
+            Text(
+                text = fallbackReason,
+                color = warnInk,
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(warnBg)
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            )
+        }
+
+        // Compact 2×3 Bento Spec Grid (all 6 core audio metrics visible at once, zero scrolling!)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PipelineSpecTile("FORMAT", formatDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+            PipelineSpecTile("BITRATE", bitrateDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+            PipelineSpecTile("RATE", sampleRateDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PipelineSpecTile("DEPTH", bitDepthDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+            PipelineSpecTile("CHANNELS", channelsDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+            PipelineSpecTile("PCM", pcmDataRateDisplay, tileFill, tileBorder, tertiaryInk, primaryInk, Modifier.weight(1f))
+        }
+
+        // Single sleek grouped Signal Chain card (replaces 5 separate bulky rows!)
+        val sourceDetail = buildString {
+            append(if (isUpgrading) "Checking addons…" else displaySource)
+            if (latencyMs > 0) append(" · ${latencyMs}ms")
+            if (sourceHost.isNotBlank()) append(" · $sourceHost")
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(15.dp))
+                .background(tileFill)
+                .border(0.6.dp, tileBorder, RoundedCornerShape(15.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            PipelineCompactLine("Source", sourceDetail, tertiaryInk, primaryInk)
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+            PipelineCompactLine("Decoder", pipelineDecoder, tertiaryInk, primaryInk)
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+            PipelineCompactLine("Resampler", pipelineResampler, tertiaryInk, primaryInk)
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+            PipelineCompactLine("DSP", dspSummary, tertiaryInk, primaryInk)
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(tileBorder))
+            PipelineCompactLine("Output", "$outputName · ${spatial.summaryLine()}", tertiaryInk, primaryInk)
+        }
+
+        // Compact side-by-side bottom action pills
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!track.isLocal) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (isLight) Color.Black.copy(alpha = if (isUpgrading) 0.08f else 0.88f) else Color.White.copy(alpha = if (isUpgrading) 0.14f else 0.90f))
+                        .clickable(enabled = !isUpgrading, onClick = onUpgradeQuality)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (isUpgrading) "Resolving…" else "Refresh Stream",
+                        color = if (isUpgrading) primaryInk.copy(alpha = 0.72f) else if (isLight) Color.White else Color(0xFF101014),
+                        fontFamily = AppTextFontFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(tileFill)
+                    .border(0.7.dp, tileBorder, RoundedCornerShape(13.dp))
+                    .clickable(onClick = onOpenEqualizer)
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Effects & EQ", color = primaryInk, fontFamily = AppTextFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
 @Composable
+private fun PipelineSpecTile(
+    label: String,
+    value: String,
+    fill: Color,
+    border: Color,
+    labelColor: Color,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(fill)
+            .border(0.6.dp, border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+    ) {
+        Text(label, color = labelColor, fontFamily = AppTextFontFamily, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.45.sp, maxLines = 1)
+        Spacer(Modifier.height(1.dp))
+        Text(value, color = valueColor, fontFamily = AppTextFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PipelineCompactLine(label: String, value: String, labelColor: Color, valueColor: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label.uppercase(), color = labelColor, fontFamily = AppTextFontFamily, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.45.sp)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = valueColor,
+            fontFamily = AppTextFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun AudioFormatBadge(
+    track: MooziacTrack,
     format: String?,
+    bitrateKbps: Int? = null,
     isUpgrading: Boolean = false,
     textPrimary: Color,
-    textSecondary: Color,
-    accent: Color,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
+    val tokens = LocalMooziacTokens.current
+    val haptics = app.mooziac.ui.chrome.rememberMooziacHaptics()
+
     val raw = format?.trim()?.takeIf { it.isNotEmpty() }
-    if (raw == null && !isUpgrading) return
+    if (raw == null && !isUpgrading && bitrateKbps == null) return
     val upper = (raw ?: "").uppercase()
-    val isAtmos = upper.contains("DOLBY ATMOS")
     val isLossless = upper.contains("LOSSLESS") || upper.contains("FLAC") || upper.contains("ALAC") || upper.contains("WAV") || upper.contains("AIFF")
     val isHiRes = isLossless && (
         upper.contains("24-BIT") ||
@@ -2233,22 +3192,34 @@ private fun AudioFormatBadge(
             upper.contains("176.4 KHZ") ||
             upper.contains("192 KHZ")
         )
+    val isAtmos = upper.contains("DOLBY ATMOS")
 
-    val (label, tint, bgAlpha, borderAlpha) = when {
-        isUpgrading -> BadgeQuad("Upgrading…", accent, 0.16f, 0.50f)
-        isAtmos -> BadgeQuad("Dolby Atmos", Color(0xFF7AD7F0), 0.16f, 0.45f)
-        isHiRes -> BadgeQuad("Hi-Res Lossless", Color(0xFFFFD166), 0.16f, 0.45f)
-        isLossless -> BadgeQuad("Lossless", accent, 0.16f, 0.45f)
-        else -> {
-            val short = (raw ?: "").split("·").take(2).joinToString(" · ") { it.trim() }
-            BadgeQuad(short, textSecondary.copy(alpha = 0.85f), 0.08f, 0.16f)
-        }
+    val containerJunk = setOf("MP4", "M4A", "WEBM", "MKV", "MPEG", "OGG", "OCTET-STREAM", "X-M4A", "X-WAV", "UNKNOWN", "AUDIO")
+    val cleanedParts = (raw ?: "").split("·")
+        .map { it.trim() }
+        .filter { part -> part.isNotEmpty() && part.uppercase() !in containerJunk }
+    val kbpsLabel = bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" }
+        ?: cleanedParts.firstOrNull { it.contains("kbps", true) }
+    val khzLabel = cleanedParts.firstOrNull { it.contains("kHz", true) }
+
+    val label = when {
+        isUpgrading -> "Upgrading…"
+        isAtmos -> "Dolby Atmos"
+        isHiRes -> listOfNotNull("Hi-Res Lossless", kbpsLabel ?: khzLabel).joinToString(" · ")
+        isLossless -> listOfNotNull("Lossless", kbpsLabel ?: khzLabel).joinToString(" · ")
+        kbpsLabel != null -> kbpsLabel
+        khzLabel != null -> khzLabel
+        else -> cleanedParts.take(2).joinToString(" · ").ifBlank { return }
     }
+
+    val isLight = tokens.isLightSurface
+    val glassFill = if (isLight) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.12f)
+    val glassInk = if (isLight) Color(0xFF111115) else textPrimary.copy(alpha = 0.92f)
 
     val pulseAlpha = if (isUpgrading) {
         val transition = rememberInfiniteTransition(label = "upgradePulse")
         val a by transition.animateFloat(
-            initialValue = 0.55f,
+            initialValue = 0.50f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
             label = "upgradeAlpha",
@@ -2256,11 +3227,38 @@ private fun AudioFormatBadge(
         a
     } else 1f
 
+    val badgeInteraction = remember { MutableInteractionSource() }
+    val badgePressed by badgeInteraction.collectIsPressedAsState()
+    val badgeScale by animateFloatAsState(
+        targetValue = if (badgePressed) 0.89f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 520f),
+        label = "badgePressScale",
+    )
+
     Row(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+            }
             .alpha(pulseAlpha)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(99.dp))
+            .background(glassFill)
+            .combinedClickable(
+                interactionSource = badgeInteraction,
+                indication = null,
+                onClick = {
+                    haptics.click()
+                    onClick()
+                },
+                onLongClick = {
+                    if (!track.isLocal) {
+                        haptics.longPress()
+                        onLongClick()
+                    }
+                },
+            )
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.5.dp),
     ) {
@@ -2268,19 +3266,292 @@ private fun AudioFormatBadge(
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = if (isHiRes) Color(0xFFFFD166) else textSecondary.copy(alpha = 0.88f),
-                modifier = Modifier.size(11.dp),
+                tint = glassInk,
+                modifier = Modifier.size(10.5.dp),
             )
         }
         Text(
             text = label,
-            color = if (isHiRes) Color(0xFFFFD166) else textSecondary.copy(alpha = 0.90f),
+            color = glassInk,
+            fontFamily = AppTextFontFamily,
             fontSize = 10.sp,
-            fontWeight = if (isUpgrading || isAtmos || isLossless) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-private data class BadgeQuad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+@Composable
+private fun ThinLyricsGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.45.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        val bubble = androidx.compose.ui.graphics.Path().apply {
+            val l = w * 0.12f
+            val r = w * 0.88f
+            val t = h * 0.14f
+            val b = h * 0.72f
+            val rad = w * 0.20f
+            moveTo(l + rad, t)
+            lineTo(r - rad, t)
+            quadraticTo(r, t, r, t + rad)
+            lineTo(r, b - rad)
+            quadraticTo(r, b, r - rad, b)
+            lineTo(w * 0.44f, b)
+            lineTo(w * 0.24f, h * 0.89f)
+            lineTo(w * 0.27f, b)
+            lineTo(l + rad, b)
+            quadraticTo(l, b, l, b - rad)
+            lineTo(l, t + rad)
+            quadraticTo(l, t, l + rad, t)
+            close()
+        }
+        drawPath(bubble, color = color, style = stroke)
+        // Delicate quote dots + short curled tails inside the bubble
+        val rDot = w * 0.055f
+        drawCircle(color, radius = rDot, center = androidx.compose.ui.geometry.Offset(w * 0.39f, h * 0.39f))
+        drawCircle(color, radius = rDot, center = androidx.compose.ui.geometry.Offset(w * 0.61f, h * 0.39f))
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w * 0.41f, h * 0.43f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.35f, h * 0.54f),
+            strokeWidth = 1.35.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w * 0.63f, h * 0.43f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.57f, h * 0.54f),
+            strokeWidth = 1.35.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+private fun ThinListenTogetherGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.45.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        // Left listener head + shoulders
+        drawCircle(color, radius = w * 0.14f, center = androidx.compose.ui.geometry.Offset(w * 0.36f, h * 0.34f), style = stroke)
+        val leftBody = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.12f, h * 0.78f)
+            quadraticTo(w * 0.14f, h * 0.55f, w * 0.36f, h * 0.55f)
+            quadraticTo(w * 0.58f, h * 0.55f, w * 0.60f, h * 0.78f)
+        }
+        drawPath(leftBody, color = color, style = stroke)
+        // Right companion listener head + subtle arc
+        drawCircle(color, radius = w * 0.115f, center = androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.38f), style = stroke)
+        val rightBody = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.64f, h * 0.58f)
+            quadraticTo(w * 0.85f, h * 0.58f, w * 0.88f, h * 0.76f)
+        }
+        drawPath(rightBody, color = color, style = stroke)
+    }
+}
+
+@Composable
+private fun ThinQueueGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = 1.5.dp.toPx()
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        drawCircle(color, radius = 1.6.dp.toPx(), center = androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.28f))
+        drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.33f, h * 0.28f), androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.28f), sw, cap)
+        drawCircle(color, radius = 1.6.dp.toPx(), center = androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.51f))
+        drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.33f, h * 0.51f), androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.51f), sw, cap)
+        drawCircle(color, radius = 1.6.dp.toPx(), center = androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.74f))
+        drawLine(color, androidx.compose.ui.geometry.Offset(w * 0.33f, h * 0.74f), androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.74f), sw, cap)
+    }
+}
+
+@Composable
+private fun BottomLiquidDockCapsule(
+    backdrop: LayerBackdrop?,
+    isLight: Boolean,
+    tint: Color,
+    jamConnected: Boolean,
+    jamTint: Color,
+    lowPower: Boolean,
+    compact: Boolean,
+    onLyrics: () -> Unit,
+    onJam: () -> Unit,
+    onQueue: () -> Unit,
+) {
+    val haptics = rememberMooziacHaptics()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val count = 3
+    val dockWidth = if (compact) 178.dp else 192.dp
+    val dockHeight = if (compact) 46.dp else 50.dp
+    val inset = 4.dp
+    val slotWidth = (dockWidth - inset * 2) / count
+    val slotPx = with(density) { slotWidth.toPx() }
+
+    var activeTouch by remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
+    var snappedSlot by remember { mutableIntStateOf(0) }
+    var rawDragPos by remember { mutableFloatStateOf(0f) }
+    var lastHapticSlot by remember { mutableIntStateOf(-1) }
+
+    // On a quick tap, snap straight to the tapped slot so the bubble never flashes over the wrong button.
+    // While sliding left/right, glide smoothly under the finger with spring physics.
+    val smoothDragPos by animateFloatAsState(
+        targetValue = rawDragPos,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 900f),
+        label = "dockSmoothDrag",
+    )
+    val lensPos = if (isDragging) smoothDragPos else snappedSlot.toFloat()
+    val lift by animateFloatAsState(
+        targetValue = if (activeTouch) 1f else 0f,
+        animationSpec = if (activeTouch) spring(dampingRatio = 0.58f, stiffness = 620f) else tween(180),
+        label = "dockLensLift",
+    )
+    val bubbleAlpha = (if (isLight) 0.58f else 0.26f) * lift
+
+    val railMod = if (!lowPower && backdrop != null) {
+        Modifier
+            .liquidGlass(
+                backdrop = backdrop,
+                shape = CircleShape,
+                tintColor = if (isLight) Color.White else Color.Black,
+                tintAlpha = if (isLight) 0.28f else 0.18f,
+                elevation = 16.dp,
+            )
+            .liquidBubbleHighlight(isDark = !isLight, cornerFraction = 0.5f) { 0.62f }
+    } else {
+        Modifier
+            .clip(CircleShape)
+            .background(if (isLight) Color(0xEEF6F6FA) else Color(0xE818181E))
+    }
+
+    Box(
+        modifier = Modifier
+            .width(dockWidth)
+            .height(dockHeight)
+            .then(railMod)
+            .padding(inset)
+            .pointerInput(count, slotPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    fun slotAt(x: Float): Float = ((x / w) * count - 0.5f).coerceIn(-0.10f, count - 0.90f)
+                    fun snapIdx(pos: Float): Int = kotlin.math.round(pos).toInt().coerceIn(0, count - 1)
+                    val startPos = slotAt(down.position.x)
+                    val startSlot = snapIdx(startPos)
+                    snappedSlot = startSlot
+                    rawDragPos = startSlot.toFloat()
+                    lastHapticSlot = startSlot
+                    isDragging = false
+                    activeTouch = true
+                    haptics.navigationTab(sliding = false)
+                    var finalSlot = startSlot
+                    var cancelled = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (event.changes.count { it.pressed } > 1 || change.position.y < -36.dp.toPx() || change.position.y > size.height + 36.dp.toPx()) {
+                                cancelled = true
+                                break
+                            }
+                            val dx = kotlin.math.abs(change.position.x - down.position.x)
+                            if (!isDragging && dx > viewConfiguration.touchSlop) {
+                                isDragging = true
+                            }
+                            if (isDragging) {
+                                rawDragPos = slotAt(change.position.x)
+                                val curSlot = snapIdx(rawDragPos)
+                                if (curSlot != lastHapticSlot) {
+                                    lastHapticSlot = curSlot
+                                    snappedSlot = curSlot
+                                    haptics.navigationTab(sliding = true)
+                                }
+                                finalSlot = curSlot
+                            }
+                            change.consume()
+                            if (!change.pressed) break
+                        }
+                    } finally {
+                        isDragging = false
+                        activeTouch = false
+                    }
+                    if (!cancelled) {
+                        when (finalSlot) {
+                            0 -> onLyrics()
+                            1 -> onJam()
+                            else -> onQueue()
+                        }
+                    }
+                }
+            },
+    ) {
+        // Bubbly sliding optical Liquid Glass lens (appears cleanly under tapped slot or glides left <-> right)
+        Box(
+            modifier = Modifier
+                .align(AbsoluteAlignment.TopLeft)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    val scale = 1f + lift * 0.09f
+                    translationX = lensPos * slotPx
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = -1.dp.toPx() * lift
+                    shape = CircleShape
+                    clip = false
+                    alpha = lift.coerceIn(0f, 1f)
+                    shadowElevation = 6.dp.toPx() * lift
+                    ambientShadowColor = Color.Black.copy(alpha = 0.14f)
+                    spotShadowColor = Color.Black.copy(alpha = 0.24f)
+                }
+                .background(Color.White.copy(alpha = bubbleAlpha), CircleShape)
+                .then(
+                    if (!lowPower) {
+                        Modifier.liquidBubbleHighlight(isDark = !isLight, cornerFraction = 0.5f) { 0.35f + 0.65f * lift }
+                    } else Modifier,
+                ),
+        )
+
+        // Thin Apple-style glyphs floating crisp above the lens
+        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            listOf(0, 1, 2).forEach { idx ->
+                val isLit = activeTouch && snappedSlot == idx
+                val glyphScale by animateFloatAsState(
+                    targetValue = if (isLit) 1.12f else 1f,
+                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 500f),
+                    label = "dockGlyphScale",
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = glyphScale
+                            scaleY = glyphScale
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (idx) {
+                        0 -> ThinLyricsGlyph(color = tint, modifier = Modifier.size(20.dp))
+                        1 -> ThinListenTogetherGlyph(color = if (jamConnected) jamTint else tint, modifier = Modifier.size(20.dp))
+                        else -> ThinQueueGlyph(color = tint, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
+}

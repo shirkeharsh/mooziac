@@ -297,11 +297,19 @@ class MainActivity : ComponentActivity() {
             }
 
             var showDiscordInvitePopup by remember { mutableStateOf(false) }
+            var showReplay26 by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 if (!graph.prefs.discordFirstLaunchPopupShown) {
                     graph.prefs.discordFirstLaunchPopupShown = true
                     showDiscordInvitePopup = true
                 }
+            }
+
+            // Cache-first Replay '26 preparation after initial UI settles
+            LaunchedEffect(Unit) {
+                app.mooziac.core.greeting.NewYearGreetingNotifier.maybeSend(this@MainActivity)
+                kotlinx.coroutines.delay(1_800L)
+                app.mooziac.ui.replay.ReplayCacheManager.prepareIfNeeded(this@MainActivity, graph.db, graph.streamResolver)
             }
 
             LaunchedEffect(Unit) {
@@ -473,6 +481,11 @@ class MainActivity : ComponentActivity() {
                                         playerCover = cover,
                                         onExpandPlayer = { nowPlayingExpanded = true },
                                         onOpenOptions = { playerMenu = PlayerMenu.OPTIONS },
+                                        onOpenReplay = {
+                                            if (playerState.isPlaying) runCatching { graph.player.togglePlayPause() }
+                                            app.mooziac.ui.replay.ReplayCacheManager.markOpened(this@MainActivity)
+                                            showReplay26 = true
+                                        },
                                     )
                                     MooziacTab.BROWSE -> if (showHistory) {
                                         HistoryScreen(graph, bottomPadding, onBack = { showHistory = false }) { video, queue ->
@@ -787,13 +800,38 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AppUpdateDialog(graph = graph)
-                ChristmasGiftDialog()
+                if (showReplay26) {
+                    val fbStats = app.mooziac.ui.replay.ReplayCacheManager.flashbackStats.collectAsState().value
+                    if (fbStats != null && fbStats.totalPlays > 0) {
+                        app.mooziac.flashback.FlashbackOverlayScreen(
+                            stats = fbStats,
+                            onClose = { showReplay26 = false },
+                        )
+                    } else {
+                        showReplay26 = false
+                    }
+                }
                 app.mooziac.ui.onboarding.WelcomeTourHost(graph) { page ->
                     settingsStart = page
                     showSettings = true
                 }
             }
         }
+    }
+
+    // While casting, the phone's volume keys control the computer (when the app is on screen).
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val step = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> 0.0625f
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -0.0625f
+            else -> 0f
+        }
+        if (step != 0f && (application as MooziacApp).graph.player.casting.value) {
+            val client = app.mooziac.core.connect.MooziacConnectClient
+            client.sendCommand("volume", value = (client.state.value.volume + step).coerceIn(0f, 1f).toDouble())
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

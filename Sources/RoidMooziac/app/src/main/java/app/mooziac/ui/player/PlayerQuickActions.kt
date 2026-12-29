@@ -15,10 +15,10 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
@@ -69,12 +69,9 @@ internal fun PlayerQuickActions(
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
     onPlaylist: () -> Unit,
-    onDownload: () -> Unit,
+    onShare: () -> Unit,
 ) {
-    val track = state.currentTrack ?: return
-    val action = downloadAction(track.isLocal, download?.state)
-    val saving = action == DownloadAction.RUNNING
-    val saved = action == DownloadAction.SAVED || action == DownloadAction.LOCAL
+    if (state.currentTrack == null) return
     val repeat = when (state.repeatMode) {
         MooziacRepeatMode.OFF -> "Off"
         MooziacRepeatMode.ALL -> "All"
@@ -90,13 +87,7 @@ internal fun PlayerQuickActions(
         QuickAction("Repeat", if (state.repeatMode == MooziacRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
             onRepeat, active = state.repeatMode != MooziacRepeatMode.OFF, status = repeat)
         QuickAction("Playlist", Icons.AutoMirrored.Rounded.PlaylistAdd, onPlaylist)
-        QuickAction(
-            label = if (saving && download?.transferPercent != null) "${download.transferPercent}%" else action.label,
-            icon = if (saved) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-            onClick = onDownload, active = saved || saving || action == DownloadAction.QUEUED,
-            enabled = action.enabled, status = if (saving) "Downloading" else null,
-            progress = if (saving) download else null,
-        )
+        QuickAction("Share", Icons.Rounded.Share, onShare)
     }
 }
 
