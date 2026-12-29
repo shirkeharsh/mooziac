@@ -254,6 +254,7 @@ public sealed class MooziacHubWindow : WindowEx
 
         BuildShell();
         ApplyTheme();
+        PrepareDarkFrameNoFlash();
 
         ArtworkThemeManager.Shared.ThemeChanged += _ => DispatcherQueue?.TryEnqueue(() =>
         {
@@ -2037,14 +2038,81 @@ public sealed class MooziacHubWindow : WindowEx
             return;
         }
 
-        // Compact Spotify Import bar
-        var spCard = MakeCard(new Thickness(10, 8, 10, 8));
+        string filter = _searchQuery.Trim();
+        var smartPls = PlaylistManager.Shared.FetchSmartPlaylists()
+            .Where(pl => string.IsNullOrEmpty(filter) || pl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var userPls = PlaylistManager.Shared.FetchPlaylists()
+            .Where(pl => !pl.IsSmart && (string.IsNullOrEmpty(filter) || pl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        // 1. AUTO PICKS (exact macOS 4-card grid: Liked Songs, Recently Added, Recently Played, Offline Library)
+        var autoCards = new List<FrameworkElement>();
+        var likedSongs = LikedSongsManager.Shared.FetchLikedSongs();
+        if (string.IsNullOrEmpty(filter) || "Liked Songs".Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            var likedArts = likedSongs.Select(l => l.ArtworkUrl).Where(u => !string.IsNullOrWhiteSpace(u)).Take(4).ToList();
+            string likedCount = likedSongs.Count == 1 ? "1 liked song" : $"{likedSongs.Count} liked songs";
+            autoCards.Add(MakePlaylistGridCard("Liked Songs", likedCount, "LIKED", "\uEB52", likedArts, "", () =>
+            {
+                _headerTitle.Text = "Liked Songs";
+                _headerSubtitle.Text = likedCount;
+                _mainContent.Children.Clear();
+                var back = new Button { Content = "← All Playlists", Padding = new Thickness(10, 4, 10, 4) };
+                back.Click += (_, _) => RenderActiveView(animate: false);
+                _mainContent.Children.Add(back);
+                if (likedSongs.Count == 0)
+                {
+                    _mainContent.Children.Add(new TextBlock { Text = "No liked songs yet — tap ♥ on any song.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+                    return;
+                }
+                for (int i = 0; i < likedSongs.Count; i++)
+                {
+                    var ls = likedSongs[i];
+                    _mainContent.Children.Add(CreateCompactTrackRow(i + 1, ls.VideoId, ls.Title, ls.Artist, ls.ArtworkUrl, ls.Duration > 0 ? FormatTime(ls.Duration) : ""));
+                }
+            }));
+        }
+
+        foreach (var sp in smartPls)
+        {
+            var plCopy = sp;
+            string badge = sp.Id == "smart_recently_added" ? "NEW" : (sp.Id == "smart_offline_ready" ? "OFFLINE" : "");
+            string glyph = sp.Id == "smart_offline_ready" ? "\uE896" : (sp.Id == "smart_recently_played" ? "\uE81C" : "\uE8D6");
+            string sub = sp.Id == "smart_offline_ready"
+                ? $"{sp.ItemCount} {(sp.ItemCount == 1 ? "song" : "songs")} · Local"
+                : $"{sp.ItemCount} {(sp.ItemCount == 1 ? "song" : "songs")} · Auto";
+            autoCards.Add(MakePlaylistGridCard(sp.Name, sub, badge, glyph, [], sp.ArtworkPath, () =>
+            {
+                _selectedPlaylist = plCopy;
+                _playlistDetailVisibleCount = PlaylistPageSize;
+                RenderActiveView(animate: false);
+            }, asyncPlaylistIdForCollage: sp.Id));
+        }
+
+        if (autoCards.Count > 0)
+        {
+            _mainContent.Children.Add(MakeSectionHeader("AUTO PICKS"));
+            _mainContent.Children.Add(BuildResponsiveCardGrid(autoCards, 5));
+        }
+
+        // 2. YOUR PLAYLISTS header + compact Import File / Import Link pills (clean macOS layout!)
+        var plHdr = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+        plHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        plHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        plHdr.Children.Add(MakeSectionHeader("YOUR PLAYLISTS"));
+        var actionPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var impFileBtn = new Button { Content = "Import File", FontSize = 11, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(14) };
+        impFileBtn.Click += async (_, _) => await ImportPlaylistFileAsync();
+        var impLinkBtn = new Button { Content = "Import Link", FontSize = 11, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(14) };
+        var spToggleBar = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
         var spRow = new Grid { ColumnSpacing = 8 };
         spRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         spRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var spBox = new TextBox { PlaceholderText = "Import public Spotify playlist URL (open.spotify.com/playlist/... or spotify.link/...)" };
-        var spBtn = new Button { Content = "Import Link", Padding = new Thickness(12, 5, 12, 5) };
+        var spBox = new TextBox { PlaceholderText = "Paste Spotify playlist URL (open.spotify.com/playlist/... or spotify.link/...)" };
+        var spBtn = new Button { Content = "Import", Padding = new Thickness(12, 5, 12, 5) };
         var spStatus = new TextBlock { FontSize = 11, Foreground = new SolidColorBrush(_tokens.TextSecondary), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        impLinkBtn.Click += (_, _) => spToggleBar.Visibility = spToggleBar.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         spBtn.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(spBox.Text)) return;
@@ -2083,60 +2151,14 @@ public sealed class MooziacHubWindow : WindowEx
         };
         Grid.SetColumn(spBox, 0); Grid.SetColumn(spBtn, 1);
         spRow.Children.Add(spBox); spRow.Children.Add(spBtn);
-        var spStack = new StackPanel { Spacing = 6 };
-        spStack.Children.Add(spRow); spStack.Children.Add(spStatus);
-        spCard.Child = spStack;
-        _mainContent.Children.Add(spCard);
+        spToggleBar.Children.Add(spRow); spToggleBar.Children.Add(spStatus);
+        actionPills.Children.Add(impFileBtn);
+        actionPills.Children.Add(impLinkBtn);
+        Grid.SetColumn(actionPills, 1);
+        plHdr.Children.Add(actionPills);
+        _mainContent.Children.Add(plHdr);
+        _mainContent.Children.Add(spToggleBar);
 
-        string filter = _searchQuery.Trim();
-        var allPls = PlaylistManager.Shared.FetchPlaylists()
-            .Where(pl => string.IsNullOrEmpty(filter) || pl.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        // 1. AUTO PICKS (exact macOS 4-column grid: Liked Songs, Recently Added, Recently Played, Offline Library)
-        var autoCards = new List<FrameworkElement>();
-        var likedSongs = LikedSongsManager.Shared.FetchLikedSongs();
-        if (string.IsNullOrEmpty(filter) || "Liked Songs".Contains(filter, StringComparison.OrdinalIgnoreCase))
-        {
-            var likedArts = likedSongs.Select(l => l.ArtworkUrl).Where(u => !string.IsNullOrWhiteSpace(u)).Take(4).ToList();
-            autoCards.Add(MakePlaylistGridCard("Liked Songs", $"{likedSongs.Count} liked songs", "LIKED", "\uEB52", likedArts, "", () =>
-            {
-                _headerTitle.Text = "Liked Songs";
-                _headerSubtitle.Text = $"{likedSongs.Count} liked songs";
-                _mainContent.Children.Clear();
-                var back = new Button { Content = "← All Playlists", Padding = new Thickness(10, 4, 10, 4) };
-                back.Click += (_, _) => RenderActiveView(animate: false);
-                _mainContent.Children.Add(back);
-                for (int i = 0; i < likedSongs.Count; i++)
-                {
-                    var ls = likedSongs[i];
-                    _mainContent.Children.Add(CreateCompactTrackRow(i + 1, ls.VideoId, ls.Title, ls.Artist, ls.ArtworkUrl, ls.Duration > 0 ? FormatTime(ls.Duration) : ""));
-                }
-            }));
-        }
-
-        foreach (var sp in allPls.Where(p => p.IsSmart))
-        {
-            var plCopy = sp;
-            string badge = sp.Name.Contains("Added", StringComparison.OrdinalIgnoreCase) ? "NEW" : "";
-            string glyph = sp.Name.Contains("Offline", StringComparison.OrdinalIgnoreCase) ? "\uE896" : "\uE8D6";
-            autoCards.Add(MakePlaylistGridCard(sp.Name, $"{sp.ItemCount} songs · {(sp.Name.Contains("Offline") ? "Local" : "Auto")}", badge, glyph, [], sp.ArtworkPath, () =>
-            {
-                _selectedPlaylist = plCopy;
-                _playlistDetailVisibleCount = PlaylistPageSize;
-                RenderActiveView(animate: false);
-            }, asyncPlaylistIdForCollage: sp.Id));
-        }
-
-        if (autoCards.Count > 0)
-        {
-            _mainContent.Children.Add(MakeSectionHeader("AUTO PICKS"));
-            _mainContent.Children.Add(BuildResponsiveCardGrid(autoCards, 5));
-        }
-
-        // 2. YOUR PLAYLISTS (exact macOS 2x2 collage grid with SYNCED pill badge — collage artwork loaded async!)
-        var userPls = allPls.Where(p => !p.IsSmart).ToList();
-        _mainContent.Children.Add(MakeSectionHeader("YOUR PLAYLISTS"));
         if (userPls.Count == 0)
         {
             _mainContent.Children.Add(new TextBlock { Text = "No playlists yet. Click \"+ New Playlist\" above.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
@@ -3066,6 +3088,34 @@ public sealed class MooziacHubWindow : WindowEx
         SettingsCategory.Updates => Color.FromArgb(255, 82, 153, 219),
         _ => Color.FromArgb(255, 120, 120, 128)
     };
+
+    private void PrepareDarkFrameNoFlash()
+    {
+        try
+        {
+            IntPtr hwnd = WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero) return;
+            // Apply dark DWM attributes + cloak until the first XAML frame paints so Windows never flashes white.
+            int dark = _tokens.IsLight ? 0 : 1;
+            DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
+            int cloakOn = 1;
+            DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref cloakOn, sizeof(int));
+            if (AppFonts.IsWindows11OrGreater)
+            {
+                int cap = _tokens.CanvasBg.B << 16 | _tokens.CanvasBg.G << 8 | _tokens.CanvasBg.R;
+                DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, ref cap, sizeof(int));
+            }
+            _root.Loaded += (_, _) => DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                int cloakOff = 0;
+                DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref cloakOff, sizeof(int));
+            });
+        }
+        catch { }
+    }
+
+    [global::System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     private static void OpenUrl(string url)
     {
