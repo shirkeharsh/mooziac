@@ -170,7 +170,9 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly Button _miniPrevBtn = new();
     private readonly Button _miniPlayBtn = new();
     private readonly Button _miniNextBtn = new();
-    private readonly FontIcon _miniPlayIcon = new() { Glyph = "\uE768", FontSize = 10 };
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPrevPath = AppIcons.CreateIconPath(AppIcons.Previous, 11);
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPlayPath = AppIcons.CreateIconPath(AppIcons.Play, 10.5);
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniNextPath = AppIcons.CreateIconPath(AppIcons.Next, 11);
     private string _miniLastArtworkUrl = "";
     private string _miniLastVideoId = "";
     private string _miniLastTitle = "";
@@ -610,19 +612,19 @@ public sealed class MooziacHubWindow : WindowEx
         Grid.SetRow(_miniSeekHost, 1);
         cardGrid.Children.Add(_miniSeekHost);
 
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 14 };
-        _miniPrevBtn.Content = new FontIcon { Glyph = "\uE892", FontSize = 10 };
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 16 };
+        _miniPrevBtn.Content = _miniPrevPath;
         _miniPrevBtn.Width = 24; _miniPrevBtn.Height = 24; _miniPrevBtn.Padding = new Thickness(0);
         _miniPrevBtn.CornerRadius = new CornerRadius(12); _miniPrevBtn.BorderThickness = new Thickness(0);
         _miniPrevBtn.Background = new SolidColorBrush(Colors.Transparent);
         _miniPrevBtn.Click += (_, _) => NowPlayingManager.Shared.PreviousTrack();
 
-        _miniPlayBtn.Content = _miniPlayIcon;
-        _miniPlayBtn.Width = 28; _miniPlayBtn.Height = 28; _miniPlayBtn.Padding = new Thickness(0);
-        _miniPlayBtn.CornerRadius = new CornerRadius(14); _miniPlayBtn.BorderThickness = new Thickness(0);
+        _miniPlayBtn.Content = _miniPlayPath;
+        _miniPlayBtn.Width = 26; _miniPlayBtn.Height = 26; _miniPlayBtn.Padding = new Thickness(0);
+        _miniPlayBtn.CornerRadius = new CornerRadius(13); _miniPlayBtn.BorderThickness = new Thickness(0);
         _miniPlayBtn.Click += (_, _) => NowPlayingManager.Shared.TogglePlayPause();
 
-        _miniNextBtn.Content = new FontIcon { Glyph = "\uE893", FontSize = 10 };
+        _miniNextBtn.Content = _miniNextPath;
         _miniNextBtn.Width = 24; _miniNextBtn.Height = 24; _miniNextBtn.Padding = new Thickness(0);
         _miniNextBtn.CornerRadius = new CornerRadius(12); _miniNextBtn.BorderThickness = new Thickness(0);
         _miniNextBtn.Background = new SolidColorBrush(Colors.Transparent);
@@ -651,7 +653,11 @@ public sealed class MooziacHubWindow : WindowEx
         if (title != _miniLastTitle) { _miniLastTitle = title; _miniTitleTb.Text = title; }
         string artist = string.IsNullOrWhiteSpace(st.Artist) ? "Play something you love" : st.Artist;
         if (artist != _miniLastArtist) { _miniLastArtist = artist; _miniArtistTb.Text = artist; }
-        if (_miniLastPlaying != st.IsPlaying) { _miniLastPlaying = st.IsPlaying; _miniPlayIcon.Glyph = st.IsPlaying ? "\uE769" : "\uE768"; }
+        if (_miniLastPlaying != st.IsPlaying)
+        {
+            _miniLastPlaying = st.IsPlaying;
+            _miniPlayPath.Data = AppIcons.ParseGeometry(st.IsPlaying ? AppIcons.Pause : AppIcons.Play);
+        }
         _miniDurationSec = st.Duration;
 
         string art = st.ArtworkUrl ?? "";
@@ -1118,12 +1124,12 @@ public sealed class MooziacHubWindow : WindowEx
         _miniTitleTb.Foreground = primaryBrush;
         _miniArtistTb.Foreground = secondaryBrush;
         _miniPlayBtn.Background = new SolidColorBrush(_tokens.Accent);
-        _miniPlayIcon.Foreground = new SolidColorBrush(_tokens.OnAccent);
+        _miniPlayPath.Fill = new SolidColorBrush(_tokens.OnAccent);
         _miniSeekTrack.Background = new SolidColorBrush(_tokens.IsLight ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(48, 255, 255, 255));
         _miniSeekFill.Background = new SolidColorBrush(_tokens.Accent);
         _miniSeekThumb.Background = new SolidColorBrush(_tokens.Accent);
-        if (_miniPrevBtn.Content is FontIcon pi) pi.Foreground = primaryBrush;
-        if (_miniNextBtn.Content is FontIcon ni) ni.Foreground = primaryBrush;
+        _miniPrevPath.Fill = primaryBrush;
+        _miniNextPath.Fill = primaryBrush;
 
         if (_sidebar.Child is Grid sg)
         {

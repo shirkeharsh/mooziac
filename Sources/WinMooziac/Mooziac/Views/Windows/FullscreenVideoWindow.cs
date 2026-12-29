@@ -186,10 +186,10 @@ public sealed class FullscreenVideoWindow : WindowEx
         Grid.SetColumn(left, 0);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var prevBtn = new Button { Content = new FontIcon { Glyph = "\uE892", FontSize = 11 }, Padding = new Thickness(8, 5, 8, 5) };
+        var prevBtn = new Button { Content = Mooziac.Services.UI.AppIcons.CreateIconPath(Mooziac.Services.UI.AppIcons.Previous, 12, new SolidColorBrush(Colors.White)), Padding = new Thickness(8, 5, 8, 5) };
         prevBtn.Click += (_, _) => { NowPlayingManager.Shared.PreviousTrack(); RevealHud(); };
         _playBtn.Click += (_, _) => { NowPlayingManager.Shared.TogglePlayPause(); RevealHud(); };
-        var nextBtn = new Button { Content = new FontIcon { Glyph = "\uE893", FontSize = 11 }, Padding = new Thickness(8, 5, 8, 5) };
+        var nextBtn = new Button { Content = Mooziac.Services.UI.AppIcons.CreateIconPath(Mooziac.Services.UI.AppIcons.Next, 12, new SolidColorBrush(Colors.White)), Padding = new Thickness(8, 5, 8, 5) };
         nextBtn.Click += (_, _) => { NowPlayingManager.Shared.NextTrack(); RevealHud(); };
 
         _cropBtn.Click += (_, _) => CycleAspectMode();
