@@ -18,7 +18,6 @@ namespace Mooziac.Views.Windows;
 /// <summary>
 /// Scrollable update changelog prompt that transitions into a live download/verify/install
 /// progress bar when the user clicks "Update Now" so the app never appears frozen.
-/// Includes festive snowfall and a Santa cap perched on the Mooziac icon.
 /// </summary>
 public sealed class UpdateAvailableWindow : WindowEx
 {
@@ -36,7 +35,6 @@ public sealed class UpdateAvailableWindow : WindowEx
     private Button? _laterBtn;
     private Button? _updateBtn;
     private Action<UpdateStage, string, double>? _statusHandler;
-    private DispatcherTimer? _snowTimer;
 
     public event Action<bool>? DecisionMade;
 
@@ -80,8 +78,6 @@ public sealed class UpdateAvailableWindow : WindowEx
 
         Closed += (_, _) =>
         {
-            _snowTimer?.Stop();
-            _snowTimer = null;
             if (_statusHandler is not null)
                 UpdateManager.Shared.StatusChanged -= _statusHandler;
 
@@ -104,11 +100,6 @@ public sealed class UpdateAvailableWindow : WindowEx
     private UIElement BuildUi(string currentVersion, string newVersion, string releaseNotes)
     {
         var outer = new Grid();
-
-        // Subtle, click-through snowfall canvas drifting gently behind content
-        var snowCanvas = new Canvas { IsHitTestVisible = false, Opacity = 0.55 };
-        outer.Children.Add(snowCanvas);
-        StartSnowfall(snowCanvas);
 
         // Draggable transparent title-bar region across the top
         var titleDragBar = new Grid
@@ -138,7 +129,7 @@ public sealed class UpdateAvailableWindow : WindowEx
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // Header row with Santa-capped Mooziac icon + greeting/status
+        // Header row with clean Mooziac icon + update title
         var headerRow = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -150,7 +141,7 @@ public sealed class UpdateAvailableWindow : WindowEx
 
         _headerText = new TextBlock
         {
-            Text = $"Merry Christmas! New Update ({newVersion})",
+            Text = $"New Update Available ({newVersion})",
             FontSize = 19,
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             TextWrapping = TextWrapping.Wrap,
@@ -296,48 +287,6 @@ public sealed class UpdateAvailableWindow : WindowEx
         Stretch = Stretch.Uniform,
         Source = new BitmapImage(new Uri("ms-appx:///Assets/MOOZIAC_transparent.png"))
     };
-
-    private void StartSnowfall(Canvas canvas)
-    {
-        var rng = new Random();
-        var flakes = new List<(Ellipse El, double X, double Y, double Vy, double Vx)>();
-        for (int i = 0; i < 22; i++)
-        {
-            double size = 2.5 + rng.NextDouble() * 3.5;
-            var el = new Ellipse
-            {
-                Width = size,
-                Height = size,
-                Fill = new SolidColorBrush(Color.FromArgb((byte)(70 + rng.Next(90)), 255, 255, 255))
-            };
-            double x = rng.NextDouble() * 600;
-            double y = rng.NextDouble() * 460;
-            Canvas.SetLeft(el, x);
-            Canvas.SetTop(el, y);
-            canvas.Children.Add(el);
-            flakes.Add((el, x, y, 0.55 + rng.NextDouble() * 0.85, (rng.NextDouble() - 0.5) * 0.35));
-        }
-
-        _snowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
-        _snowTimer.Tick += (_, _) =>
-        {
-            double w = canvas.ActualWidth > 0 ? canvas.ActualWidth : 560;
-            double h = canvas.ActualHeight > 0 ? canvas.ActualHeight : 440;
-            for (int i = 0; i < flakes.Count; i++)
-            {
-                var f = flakes[i];
-                double nx = f.X + f.Vx;
-                double ny = f.Y + f.Vy;
-                if (ny > h + 6) { ny = -6; nx = rng.NextDouble() * w; }
-                if (nx < -6) nx = w + 6;
-                if (nx > w + 6) nx = -6;
-                Canvas.SetLeft(f.El, nx);
-                Canvas.SetTop(f.El, ny);
-                flakes[i] = (f.El, nx, ny, f.Vy, f.Vx);
-            }
-        };
-        _snowTimer.Start();
-    }
 
     private void StartUpdate()
     {

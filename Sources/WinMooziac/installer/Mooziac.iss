@@ -1,5 +1,5 @@
 #define MyAppName "Mooziac"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "ThreeTen"
 #define MyAppURL "https://mooziac.pages.dev"
 #define MyAppExeName "Mooziac.exe"

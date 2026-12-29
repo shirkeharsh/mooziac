@@ -85,6 +85,10 @@ public sealed class TrayIconManager : IDisposable
             try { Process.Start(new ProcessStartInfo("https://mooziac.pages.dev/support.html") { UseShellExecute = true }); } catch { }
         };
         _contextMenu.JoinDiscordRequested += () => _ = Core.Services.UpdatesAndRatings.DiscordInviteService.Shared.OpenInviteAsync();
+        _contextMenu.SubscribeRequested += () =>
+        {
+            try { Process.Start(new ProcessStartInfo("https://www.youtube.com/@threetenmooziac") { UseShellExecute = true }); } catch { }
+        };
         _contextMenu.CheckForUpdatesRequested += () => _ = UpdateManager.Shared.CheckAndStageUpdateAsync(userInitiated: true);
         _contextMenu.QuitRequested += () => _ = QuitAsync();
 
@@ -156,7 +160,7 @@ public sealed class TrayIconManager : IDisposable
         _ = RatingPromptManager.Shared;
         if (Core.Services.UpdatesAndRatings.DiscordInviteService.Shared.TryConsumeFirstLaunchPopup())
             new DiscordPromptWindow().Activate();
-        ChristmasGiftWindow.ShowIfNeeded();
+        NewYearGreetingNotifier.MaybeSend();
     }
 
     private void OnTrayLeftClick()
