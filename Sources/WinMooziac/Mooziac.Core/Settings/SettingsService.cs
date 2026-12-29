@@ -122,6 +122,8 @@ public sealed class MooziacSettingsData
     [JsonPropertyName("bridgeJioSaavnEnabled")] public bool BridgeJioSaavnEnabled { get; set; } = false;
     [JsonPropertyName("bridgeAddonsEnabled")] public bool BridgeAddonsEnabled { get; set; } = false;
     [JsonPropertyName("bridgeAddonsJson")] public string BridgeAddonsJson { get; set; } = "[]";
+    [JsonPropertyName("bridgePreferredAddonId")] public string? BridgePreferredAddonId { get; set; }
+    [JsonPropertyName("bridgeStrictAddonPriority")] public bool BridgeStrictAddonPriority { get; set; } = false;
     [JsonPropertyName("bridgeCacheLimitMiB")] public int BridgeCacheLimitMiB { get; set; } = 512;
     [JsonPropertyName("bridgeProtectedAuth")] public string? BridgeProtectedAuth { get; set; }
     [JsonPropertyName("bridgeProtectedAddonTokens")] public Dictionary<string, string> BridgeProtectedAddonTokens { get; set; } = new();
@@ -130,6 +132,15 @@ public sealed class MooziacSettingsData
     [JsonPropertyName("equalizerAutoHeadroom")] public bool EqualizerAutoHeadroom { get; set; } = true;
     [JsonPropertyName("equalizerGains")] public float[] EqualizerGains { get; set; } = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     [JsonPropertyName("equalizerActivePreset")] public string EqualizerActivePreset { get; set; } = "Flat";
+    [JsonPropertyName("effectSpeed")] public float EffectSpeed { get; set; } = 1.0f;
+    [JsonPropertyName("effectLinkPitch")] public bool EffectLinkPitch { get; set; } = false;
+    [JsonPropertyName("effectPitchSemitones")] public float EffectPitchSemitones { get; set; } = 0.0f;
+    [JsonPropertyName("effectReverbMix")] public float EffectReverbMix { get; set; } = 0.0f;
+    [JsonPropertyName("effectBassBoostDb")] public float EffectBassBoostDb { get; set; } = 0.0f;
+    [JsonPropertyName("effectMuffleAmount")] public float EffectMuffleAmount { get; set; } = 0.0f;
+    [JsonPropertyName("effectEightDEnabled")] public bool EffectEightDEnabled { get; set; } = false;
+    [JsonPropertyName("effectEightDSpeed")] public float EffectEightDSpeed { get; set; } = 0.14f;
+    [JsonPropertyName("savedAudioPresetsJson")] public string SavedAudioPresetsJson { get; set; } = "[]";
     [JsonPropertyName("connectZeroPinLan")] public bool ConnectZeroPinLan { get; set; } = true;
     [JsonPropertyName("autoMixEnabled")] public bool AutoMixEnabled { get; set; } = false;
     [JsonPropertyName("smartRadioEnabled")] public bool SmartRadioEnabled { get; set; } = true;

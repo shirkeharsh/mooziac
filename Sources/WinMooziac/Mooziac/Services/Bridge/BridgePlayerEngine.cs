@@ -32,9 +32,73 @@ public sealed class BridgePlayerEngine
     private readonly Dictionary<string, int> _mpvRetryCounts = new(StringComparer.Ordinal);
 
     public ResolvedStream? ActiveStream { get; private set; }
+    public StreamQuery? ActiveQuerySnapshot => _activeQuery;
+    public string ActiveFallbackReason { get; private set; } = "";
     public string ActiveBadgeText { get; private set; } = "";
     public string ActiveDetailText { get; private set; } = "";
     public bool IsActive { get; private set; }
+
+    /// <summary>Instant seek-preserving source & multi-addon switcher ("auto", "addon:&lt;id&gt;", "saavn", "ytm").</summary>
+    public async Task<(ResolvedStream? Stream, string FallbackReason)> SwitchStreamSourceAsync(string sourceKey)
+    {
+        if (sourceKey.StartsWith("addon:", StringComparison.OrdinalIgnoreCase))
+        {
+            string addonId = sourceKey["addon:".Length..];
+            AddonStreamProvider.Shared.PreferredAddonId = addonId;
+            StreamBridgeResolver.Shared.RoutingMode = StreamRoutingMode.Auto;
+            SettingsService.Shared.Update(d => d.BridgeRoutingMode = StreamRoutingMode.Auto.ToStorageString(), "bridgeRoutingMode");
+        }
+        else if (sourceKey.Equals("saavn", StringComparison.OrdinalIgnoreCase))
+        {
+            AddonStreamProvider.Shared.PreferredAddonId = null;
+            StreamBridgeResolver.Shared.IsJioSaavnEnabled = true;
+            StreamBridgeResolver.Shared.RoutingMode = StreamRoutingMode.JioSaavnFirst;
+            SettingsService.Shared.Update(d =>
+            {
+                d.BridgeJioSaavnEnabled = true;
+                d.BridgeRoutingMode = StreamRoutingMode.JioSaavnFirst.ToStorageString();
+            }, "bridgeRoutingMode");
+        }
+        else if (sourceKey.Equals("ytm", StringComparison.OrdinalIgnoreCase))
+        {
+            AddonStreamProvider.Shared.PreferredAddonId = null;
+            StreamBridgeResolver.Shared.RoutingMode = StreamRoutingMode.InnerTubeFirst;
+            SettingsService.Shared.Update(d => d.BridgeRoutingMode = StreamRoutingMode.InnerTubeFirst.ToStorageString(), "bridgeRoutingMode");
+        }
+        else
+        {
+            AddonStreamProvider.Shared.PreferredAddonId = null;
+            StreamBridgeResolver.Shared.RoutingMode = StreamRoutingMode.Auto;
+            SettingsService.Shared.Update(d => d.BridgeRoutingMode = StreamRoutingMode.Auto.ToStorageString(), "bridgeRoutingMode");
+        }
+        WebViewTokenBridge.Shared.PersistAddons();
+        StreamBridgeResolver.Shared.ClearCaches();
+
+        var query = _activeQuery;
+        if (query is null || string.IsNullOrWhiteSpace(query.VideoId))
+            return (null, "");
+
+        double resumeSec = NativeAudioPlayer.Shared.GetCurrentTime();
+        string art = _activeArtworkUrl;
+        _expectedQueueVideoId = query.VideoId;
+        var res = await StreamBridgeResolver.Shared.ResolveAsync(query).ConfigureAwait(false);
+        ActiveFallbackReason = res.Stream?.FallbackReason ?? StreamBridgeResolver.Shared.LastFallbackReason;
+        if (res.Stream is null)
+            return (null, string.IsNullOrWhiteSpace(ActiveFallbackReason) ? "No fallback stream available" : ActiveFallbackReason);
+
+        int gen = Interlocked.Increment(ref _playRequestGen);
+        _pendingFallbacks = res.FallbackStreams;
+        bool ok = await TryStartStreamOnUiThreadAsync(res.Stream, query, art, autoplay: true, gen).ConfigureAwait(false);
+        if (ok && resumeSec > 1.0)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350).ConfigureAwait(false);
+                NowPlayingManager.Shared.Enqueue(() => NativeAudioPlayer.Shared.Seek(resumeSec));
+            });
+        }
+        return (ok ? res.Stream : null, ActiveFallbackReason);
+    }
 
     public event Action<string, StreamProviderKind?>? SourceBadgeChanged;
     public event Action<string, string, StreamProviderKind?>? SourceDetailChanged;
@@ -452,12 +516,13 @@ public sealed class BridgePlayerEngine
         if (!started) return false;
 
         ActiveStream = stream;
+        ActiveFallbackReason = stream.FallbackReason;
         IsActive = true;
         bool isCached = stream.Url.IsFile || stream.Detail.Contains("cache", StringComparison.OrdinalIgnoreCase);
         ActiveBadgeText = stream.IsLossless
-            ? $"{stream.Provider.Badge()} · LOSSLESS"
-            : stream.Provider.Badge();
-        ActiveDetailText = $"{stream.Provider.Badge()} · {stream.QualitySummary}{(isCached ? " · CACHED" : "")}";
+            ? $"{stream.ActiveSourceDisplayName.ToUpperInvariant()} · LOSSLESS"
+            : stream.ActiveSourceDisplayName.ToUpperInvariant();
+        ActiveDetailText = $"{stream.ActiveSourceDisplayName} · {stream.QualitySummary}{(isCached ? " · CACHED" : "")}";
         SourceBadgeChanged?.Invoke(ActiveBadgeText, stream.Provider);
         SourceDetailChanged?.Invoke(ActiveBadgeText, ActiveDetailText, stream.Provider);
         HistoryManager.Shared.TrackDidStartOnline(title, artist, "", art, query.VideoId, dur);

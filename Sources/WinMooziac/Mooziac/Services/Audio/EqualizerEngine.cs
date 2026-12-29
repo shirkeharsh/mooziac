@@ -1,9 +1,25 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Mooziac.Core.Settings;
 using NAudio.Wave;
 
 namespace Mooziac.Services.Audio;
+
+public sealed record SavedAudioPreset(
+    string Id,
+    string Name,
+    float[] Gains,
+    float PreampDb,
+    bool AutoHeadroom,
+    float BassBoostDb,
+    float ReverbMix,
+    float MuffleAmount,
+    bool EightDEnabled,
+    float EightDSpeed,
+    float PlaybackSpeed,
+    bool LinkPitchToSpeed,
+    float PitchShiftSemitones);
 
 /// <summary>
 /// Studio-grade double-precision 10-band Graphic + Parametric/AutoEQ Equalizer
@@ -50,12 +66,31 @@ public sealed class EqualizerEngine
         new("Acoustic",     [4, 4, 3, 1, 2, 2, 3, 3, 3, 2])
     ];
 
+    public static readonly IReadOnlyList<string> EffectPresetNames =
+    [
+        "Slowed + Reverb",
+        "Nightcore",
+        "Muffled Lo-Fi",
+        "8D Concert",
+        "Bass Boost",
+        "Reset FX"
+    ];
+
     private readonly object _lock = new();
     private bool _enabled;
     private float _preampDb;
     private bool _autoHeadroom = true;
     private float[] _gains = new float[BandCount];
     private string _activePresetName = "Flat";
+    private float _playbackSpeed = 1.0f;
+    private bool _linkPitchToSpeed;
+    private float _pitchShiftSemitones;
+    private float _reverbMix;
+    private float _bassBoostDb;
+    private float _muffleAmount;
+    private bool _eightDEnabled;
+    private float _eightDSpeed = 0.14f;
+    private List<SavedAudioPreset> _savedPresets = [];
     private List<ParametricFilter> _parametricFilters = [];
     private int _revision;
 
@@ -68,11 +103,201 @@ public sealed class EqualizerEngine
         _preampDb = Math.Clamp(s.Read(d => d.EqualizerPreampDb), -12f, 12f);
         _autoHeadroom = s.Read(d => d.EqualizerAutoHeadroom);
         _activePresetName = s.Read(d => d.EqualizerActivePreset) ?? "Flat";
+        _playbackSpeed = Math.Clamp(s.Read(d => d.EffectSpeed), 0.5f, 2.0f);
+        _linkPitchToSpeed = s.Read(d => d.EffectLinkPitch);
+        _pitchShiftSemitones = Math.Clamp(s.Read(d => d.EffectPitchSemitones), -12f, 12f);
+        _reverbMix = Math.Clamp(s.Read(d => d.EffectReverbMix), 0f, 1f);
+        _bassBoostDb = Math.Clamp(s.Read(d => d.EffectBassBoostDb), 0f, 12f);
+        _muffleAmount = Math.Clamp(s.Read(d => d.EffectMuffleAmount), 0f, 1f);
+        _eightDEnabled = s.Read(d => d.EffectEightDEnabled);
+        _eightDSpeed = Math.Clamp(s.Read(d => d.EffectEightDSpeed), 0.05f, 0.5f);
+        try
+        {
+            var raw = s.Read(d => d.SavedAudioPresetsJson);
+            _savedPresets = JsonSerializer.Deserialize<List<SavedAudioPreset>>(raw) ?? [];
+        }
+        catch { _savedPresets = []; }
         var savedGains = s.Read(d => d.EqualizerGains);
         if (savedGains is { Length: BandCount })
         {
             for (int i = 0; i < BandCount; i++)
                 _gains[i] = Math.Clamp(savedGains[i], -MaxDb, MaxDb);
+        }
+    }
+
+    public float PlaybackSpeed
+    {
+        get { lock (_lock) return _playbackSpeed; }
+        set { float v = Math.Clamp(value, 0.5f, 2.0f); lock (_lock) { _playbackSpeed = v; _revision++; } SettingsService.Shared.Update(d => d.EffectSpeed = v, "effectSpeed"); Changed?.Invoke(); }
+    }
+    public bool LinkPitchToSpeed
+    {
+        get { lock (_lock) return _linkPitchToSpeed; }
+        set { lock (_lock) { _linkPitchToSpeed = value; _revision++; } SettingsService.Shared.Update(d => d.EffectLinkPitch = value, "effectLinkPitch"); Changed?.Invoke(); }
+    }
+    public float PitchShiftSemitones
+    {
+        get { lock (_lock) return _pitchShiftSemitones; }
+        set { float v = Math.Clamp(value, -12f, 12f); lock (_lock) { _pitchShiftSemitones = v; _revision++; } SettingsService.Shared.Update(d => d.EffectPitchSemitones = v, "effectPitchSemitones"); Changed?.Invoke(); }
+    }
+    public float ReverbMix
+    {
+        get { lock (_lock) return _reverbMix; }
+        set { float v = Math.Clamp(value, 0f, 1f); lock (_lock) { _reverbMix = v; _revision++; } SettingsService.Shared.Update(d => d.EffectReverbMix = v, "effectReverbMix"); Changed?.Invoke(); }
+    }
+    public float BassBoostDb
+    {
+        get { lock (_lock) return _bassBoostDb; }
+        set { float v = Math.Clamp(value, 0f, 12f); lock (_lock) { _bassBoostDb = v; _revision++; } SettingsService.Shared.Update(d => d.EffectBassBoostDb = v, "effectBassBoostDb"); Changed?.Invoke(); }
+    }
+    public float MuffleAmount
+    {
+        get { lock (_lock) return _muffleAmount; }
+        set { float v = Math.Clamp(value, 0f, 1f); lock (_lock) { _muffleAmount = v; _revision++; } SettingsService.Shared.Update(d => d.EffectMuffleAmount = v, "effectMuffleAmount"); Changed?.Invoke(); }
+    }
+    public bool EightDEnabled
+    {
+        get { lock (_lock) return _eightDEnabled; }
+        set { lock (_lock) { _eightDEnabled = value; _revision++; } SettingsService.Shared.Update(d => d.EffectEightDEnabled = value, "effectEightDEnabled"); Changed?.Invoke(); }
+    }
+    public float EightDSpeed
+    {
+        get { lock (_lock) return _eightDSpeed; }
+        set { float v = Math.Clamp(value, 0.05f, 0.5f); lock (_lock) { _eightDSpeed = v; _revision++; } SettingsService.Shared.Update(d => d.EffectEightDSpeed = v, "effectEightDSpeed"); Changed?.Invoke(); }
+    }
+    public IReadOnlyList<SavedAudioPreset> SavedPresets
+    {
+        get { lock (_lock) return [.. _savedPresets]; }
+    }
+
+    public string ActiveDspSummary()
+    {
+        lock (_lock)
+        {
+            var parts = new List<string>();
+            if (_enabled && _gains.Any(g => Math.Abs(g) > 0.1f))
+                parts.Add(_activePresetName == "Flat" ? "10-Band EQ" : $"EQ: {_activePresetName}");
+            if (Math.Abs(_preampDb) > 0.1f) parts.Add($"Preamp {_preampDb:+0.0;-0.0} dB");
+            if (_bassBoostDb > 0.1f) parts.Add($"Bass +{_bassBoostDb:0.0} dB");
+            if (_reverbMix > 0.01f) parts.Add($"Reverb {(int)Math.Round(_reverbMix * 100)}%");
+            if (_muffleAmount > 0.01f) parts.Add($"Muffle {(int)Math.Round(_muffleAmount * 100)}%");
+            if (_eightDEnabled) parts.Add($"8D {_eightDSpeed:0.00} Hz");
+            if (Math.Abs(_playbackSpeed - 1.0f) > 0.01f) parts.Add($"Speed {_playbackSpeed:0.00}x");
+            if (!_linkPitchToSpeed && Math.Abs(_pitchShiftSemitones) > 0.05f) parts.Add($"Pitch {_pitchShiftSemitones:+0.0;-0.0} st");
+            return parts.Count == 0 ? "Flat / Bypass" : string.Join(" · ", parts);
+        }
+    }
+
+    public void ApplyEffectPreset(string name)
+    {
+        lock (_lock)
+        {
+            switch (name.ToLowerInvariant())
+            {
+                case "slowed + reverb": _playbackSpeed = 0.85f; _linkPitchToSpeed = true; _pitchShiftSemitones = 0f; _reverbMix = 0.38f; _muffleAmount = 0f; _eightDEnabled = false; _bassBoostDb = 2f; break;
+                case "nightcore": _playbackSpeed = 1.22f; _linkPitchToSpeed = true; _pitchShiftSemitones = 0f; _reverbMix = 0.08f; _muffleAmount = 0f; _eightDEnabled = false; _bassBoostDb = 0f; break;
+                case "muffled lo-fi": _playbackSpeed = 0.92f; _linkPitchToSpeed = true; _pitchShiftSemitones = 0f; _reverbMix = 0.28f; _muffleAmount = 0.68f; _eightDEnabled = false; _bassBoostDb = 2.5f; break;
+                case "8d concert": _playbackSpeed = 1.0f; _linkPitchToSpeed = false; _pitchShiftSemitones = 0f; _reverbMix = 0.30f; _muffleAmount = 0f; _eightDEnabled = true; _eightDSpeed = 0.14f; _bassBoostDb = 1.5f; break;
+                case "bass boost": _playbackSpeed = 1.0f; _linkPitchToSpeed = false; _pitchShiftSemitones = 0f; _reverbMix = 0f; _muffleAmount = 0f; _eightDEnabled = false; _bassBoostDb = 6.5f; break;
+                default: _playbackSpeed = 1.0f; _linkPitchToSpeed = false; _pitchShiftSemitones = 0f; _reverbMix = 0f; _muffleAmount = 0f; _eightDEnabled = false; _eightDSpeed = 0.14f; _bassBoostDb = 0f; break;
+            }
+            _revision++;
+        }
+        PersistEffects();
+        Changed?.Invoke();
+    }
+
+    public SavedAudioPreset? SaveCurrentPreset(string name)
+    {
+        string trimmed = name.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        SavedAudioPreset preset;
+        string json;
+        lock (_lock)
+        {
+            preset = new SavedAudioPreset(
+                Guid.NewGuid().ToString("N"),
+                trimmed,
+                (float[])_gains.Clone(),
+                _preampDb,
+                _autoHeadroom,
+                _bassBoostDb,
+                _reverbMix,
+                _muffleAmount,
+                _eightDEnabled,
+                _eightDSpeed,
+                _playbackSpeed,
+                _linkPitchToSpeed,
+                _pitchShiftSemitones);
+            _savedPresets.RemoveAll(p => p.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+            _savedPresets.Insert(0, preset);
+            _activePresetName = trimmed;
+            json = JsonSerializer.Serialize(_savedPresets);
+        }
+        SettingsService.Shared.Update(d => { d.SavedAudioPresetsJson = json; d.EqualizerActivePreset = trimmed; }, "savedAudioPresetsJson");
+        Changed?.Invoke();
+        return preset;
+    }
+
+    public void ApplySavedPreset(SavedAudioPreset p)
+    {
+        float[] gainsCopy;
+        float preamp;
+        bool autoH;
+        lock (_lock)
+        {
+            _gains = p.Gains.Length == BandCount ? (float[])p.Gains.Clone() : new float[BandCount];
+            _preampDb = Math.Clamp(p.PreampDb, -12f, 12f);
+            _autoHeadroom = p.AutoHeadroom;
+            _bassBoostDb = Math.Clamp(p.BassBoostDb, 0f, 12f);
+            _reverbMix = Math.Clamp(p.ReverbMix, 0f, 1f);
+            _muffleAmount = Math.Clamp(p.MuffleAmount, 0f, 1f);
+            _eightDEnabled = p.EightDEnabled;
+            _eightDSpeed = Math.Clamp(p.EightDSpeed, 0.05f, 0.5f);
+            _playbackSpeed = Math.Clamp(p.PlaybackSpeed, 0.5f, 2.0f);
+            _linkPitchToSpeed = p.LinkPitchToSpeed;
+            _pitchShiftSemitones = Math.Clamp(p.PitchShiftSemitones, -12f, 12f);
+            _activePresetName = p.Name;
+            _enabled = true;
+            _revision++;
+            gainsCopy = (float[])_gains.Clone();
+            preamp = _preampDb;
+            autoH = _autoHeadroom;
+        }
+        PersistEffects();
+        SettingsService.Shared.Update(d => { d.EqualizerEnabled = true; d.EqualizerGains = gainsCopy; d.EqualizerPreampDb = preamp; d.EqualizerAutoHeadroom = autoH; d.EqualizerActivePreset = p.Name; }, "equalizerActivePreset");
+        Changed?.Invoke();
+    }
+
+    public void DeleteSavedPreset(string id)
+    {
+        string json;
+        lock (_lock)
+        {
+            _savedPresets.RemoveAll(p => p.Id == id);
+            json = JsonSerializer.Serialize(_savedPresets);
+        }
+        SettingsService.Shared.Update(d => d.SavedAudioPresetsJson = json, "savedAudioPresetsJson");
+        Changed?.Invoke();
+    }
+
+    private void PersistEffects()
+    {
+        lock (_lock)
+        {
+            float sp = _playbackSpeed, ps = _pitchShiftSemitones, rv = _reverbMix, bb = _bassBoostDb, mf = _muffleAmount, edSp = _eightDSpeed;
+            bool lp = _linkPitchToSpeed, ed = _eightDEnabled;
+            SettingsService.Shared.Update(d =>
+            {
+                d.EffectSpeed = sp;
+                d.EffectLinkPitch = lp;
+                d.EffectPitchSemitones = ps;
+                d.EffectReverbMix = rv;
+                d.EffectBassBoostDb = bb;
+                d.EffectMuffleAmount = mf;
+                d.EffectEightDEnabled = ed;
+                d.EffectEightDSpeed = edSp;
+            });
         }
     }
 

@@ -46,7 +46,11 @@ public sealed class WebViewTokenBridge
         {
             string addonsJson = s.Read(d => d.BridgeAddonsJson);
             var addons = JsonSerializer.Deserialize<List<AudioAddon>>(addonsJson) ?? [];
-            AddonStreamProvider.Shared.LoadAddons(addons, s.Read(d => d.BridgeAddonsEnabled));
+            AddonStreamProvider.Shared.LoadAddons(
+                addons,
+                s.Read(d => d.BridgeAddonsEnabled),
+                s.Read(d => d.BridgePreferredAddonId),
+                s.Read(d => d.BridgeStrictAddonPriority));
         }
         catch
         {
@@ -317,10 +321,14 @@ public sealed class WebViewTokenBridge
         {
             string json = JsonSerializer.Serialize(AddonStreamProvider.Shared.Addons.ToList());
             bool enabled = AddonStreamProvider.Shared.IsEnabled;
+            string? preferred = AddonStreamProvider.Shared.PreferredAddonId;
+            bool strict = AddonStreamProvider.Shared.StrictAddonOnly;
             SettingsService.Shared.Update(d =>
             {
                 d.BridgeAddonsJson = json;
                 d.BridgeAddonsEnabled = enabled;
+                d.BridgePreferredAddonId = preferred;
+                d.BridgeStrictAddonPriority = strict;
             });
         }
         catch { }

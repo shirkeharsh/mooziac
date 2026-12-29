@@ -66,11 +66,25 @@ public sealed class NativeAudioPlayer : IDisposable
         EqualizerEngine.Shared.Changed += SyncMpvEqualizer;
     }
 
+    public bool IsUsingMpv => _useMpv;
+
     private void SyncMpvEqualizer()
     {
         if (!_useMpv) return;
         var eq = EqualizerEngine.Shared;
-        MpvAudioEngine.Shared.ApplyEqualizer(eq.IsEnabled, eq.PreampDb, EqualizerEngine.Frequencies, eq.GetGains());
+        MpvAudioEngine.Shared.ApplyEqualizer(
+            eq.IsEnabled,
+            eq.PreampDb,
+            EqualizerEngine.Frequencies,
+            eq.GetGains(),
+            speed: eq.PlaybackSpeed,
+            linkPitch: eq.LinkPitchToSpeed,
+            pitchShiftSemitones: eq.PitchShiftSemitones,
+            bassBoostDb: eq.BassBoostDb,
+            reverbMix: eq.ReverbMix,
+            muffleAmount: eq.MuffleAmount,
+            eightDEnabled: eq.EightDEnabled,
+            eightDSpeed: eq.EightDSpeed);
     }
 
     public void AttachDispatcher(DispatcherQueue dispatcher)

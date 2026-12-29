@@ -29,6 +29,7 @@ public sealed class StreamBridgeResolver
     public bool IsHookEnabled { get; set; } = true;
     /// <summary>JioSaavn is OFF by default so InnerTube stays the primary source unless opted in.</summary>
     public bool IsJioSaavnEnabled { get; set; }
+    public string LastFallbackReason { get; set; } = "";
 
     public void ClearCaches()
     {
@@ -117,20 +118,29 @@ public sealed class StreamBridgeResolver
             }
         }
 
-        // 1. Addon providers (hi-res / lossless)
-        if (AddonStreamProvider.Shared.IsEnabled)
+        // 1. Addon providers (preferred addon first, then remaining enabled addons in priority order)
+        string fallbackReason = "";
+        bool tryAddons = AddonStreamProvider.Shared.IsEnabled && RoutingMode != StreamRoutingMode.InnerTubeFirst;
+        if (tryAddons)
         {
             var sw = Stopwatch.StartNew();
             var addonStreams = await AddonStreamProvider.Shared.ResolveAllAsync(query, ct).ConfigureAwait(false);
             foreach (var s in addonStreams)
             {
-                var ok = await ProbeStreamAsync(s, ct).ConfigureAwait(false);
+                var ok = await ProbeStreamAsync(s, ct, tolerantForAddon: true).ConfigureAwait(false);
                 attempts.Add(new BridgeAttemptLog(StreamProviderKind.Addon, s.Detail, ok, ok ? "ok" : $"probe {s.ProbeStatus}", (int)sw.ElapsedMilliseconds, s.ProbeStatus));
                 if (ok) allCandidates.Add(s);
             }
+            if (!allCandidates.Any(c => c.Provider == StreamProviderKind.Addon))
+            {
+                fallbackReason = string.IsNullOrWhiteSpace(AddonStreamProvider.Shared.LastStatus)
+                    ? "Addon unavailable — used automatic fallback"
+                    : AddonStreamProvider.Shared.LastStatus;
+            }
         }
 
-        // 2. JioSaavn + InnerTube ordered by RoutingMode
+        // 2. JioSaavn + InnerTube ordered by RoutingMode (skip JioSaavn when Strict Addon Priority is on)
+        bool allowSaavn = IsJioSaavnEnabled && !(AddonStreamProvider.Shared.StrictAddonOnly && tryAddons && RoutingMode != StreamRoutingMode.JioSaavnFirst);
         bool trySaavnFirst = RoutingMode == StreamRoutingMode.JioSaavnFirst;
         var steps = trySaavnFirst
             ? new[] { StreamProviderKind.JioSaavn, StreamProviderKind.InnerTube }
@@ -139,11 +149,11 @@ public sealed class StreamBridgeResolver
         foreach (var step in steps)
         {
             ct.ThrowIfCancellationRequested();
-            if (step == StreamProviderKind.JioSaavn && !IsJioSaavnEnabled)
+            if (step == StreamProviderKind.JioSaavn && !allowSaavn)
                 continue;
 
-            // Skip extra network hop if we already have a verified lossless addon stream.
-            if (allCandidates.Any(c => c.IsLossless))
+            // Skip extra network hop if we already have a verified addon stream.
+            if (allCandidates.Any(c => c.Provider == StreamProviderKind.Addon && (c.IsLossless || !string.IsNullOrEmpty(AddonStreamProvider.Shared.PreferredAddonId))))
                 break;
 
             var sw = Stopwatch.StartNew();
@@ -176,14 +186,20 @@ public sealed class StreamBridgeResolver
         // JioSaavn is strictly opt-in (OFF by default). Never silently substitute a JioSaavn
         // recording when toggled off because it may play a different version of the track.
 
-        // Prefer MP4/AAC over WebM/Opus on Windows (MediaFoundationReader decodes AAC natively everywhere).
+        // libmpv decodes FLAC, Opus, AAC, MP3, WAV natively — NEVER let JioSaavn MP4/AAC beat a working addon!
+        string? prefAddonId = AddonStreamProvider.Shared.PreferredAddonId;
         var ranked = allCandidates
-            .OrderByDescending(c => c.IsLossless)
-            .ThenByDescending(c => c.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(c => RoutingMode == StreamRoutingMode.InnerTubeFirst && c.Provider == StreamProviderKind.InnerTube)
+            .ThenByDescending(c => RoutingMode != StreamRoutingMode.JioSaavnFirst && !string.IsNullOrEmpty(prefAddonId) && c.AddonId == prefAddonId)
+            .ThenByDescending(c => RoutingMode != StreamRoutingMode.JioSaavnFirst && c.Provider == StreamProviderKind.Addon)
+            .ThenByDescending(c => c.IsLossless)
             .ThenByDescending(c => c.QualityScore)
             .ToList();
         var winner = ranked.FirstOrDefault();
         var fallbacks = ranked.Skip(1).ToList();
+        LastFallbackReason = (winner is not null && winner.Provider != StreamProviderKind.Addon) ? fallbackReason : "";
+        if (winner is not null && winner.Provider != StreamProviderKind.Addon && !string.IsNullOrEmpty(fallbackReason))
+            winner.FallbackReason = fallbackReason;
 
         if (winner is not null && !string.IsNullOrWhiteSpace(query.VideoId))
         {
@@ -206,7 +222,7 @@ public sealed class StreamBridgeResolver
         };
     }
 
-    private async Task<bool> ProbeStreamAsync(ResolvedStream stream, CancellationToken ct)
+    private async Task<bool> ProbeStreamAsync(ResolvedStream stream, CancellationToken ct, bool tolerantForAddon = false)
     {
         if (stream.Url.IsFile)
         {
@@ -228,12 +244,15 @@ public sealed class StreamBridgeResolver
             else if (resp.Content.Headers.ContentLength is long cl && cl > 1000)
                 stream.TotalBytes = cl;
 
+            // Some addon CDNs reject 1-byte Range probes (405/403/416) yet stream cleanly in libmpv with headers.
+            if (tolerantForAddon && stream.ProbeStatus is 405 or 403 or 416)
+                return true;
             return stream.ProbeStatus is 200 or 206;
         }
         catch
         {
             stream.ProbeStatus = 0;
-            return false;
+            return tolerantForAddon;
         }
     }
 

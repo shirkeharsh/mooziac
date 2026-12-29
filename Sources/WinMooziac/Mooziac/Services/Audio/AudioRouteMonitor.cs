@@ -75,6 +75,36 @@ public sealed class AudioRouteMonitor : IMMNotificationClient, IDisposable
         }, TaskScheduler.Default);
     }
 
+    public string CurrentOutputDeviceName
+    {
+        get
+        {
+            try
+            {
+                using var temp = _enumerator is null ? new MMDeviceEnumerator() : null;
+                var en = _enumerator ?? temp;
+                using var dev = en?.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                return dev?.FriendlyName ?? "Windows Default Output";
+            }
+            catch { return "Windows Default Output"; }
+        }
+    }
+
+    public int CurrentOutputSampleRateHz
+    {
+        get
+        {
+            try
+            {
+                using var temp = _enumerator is null ? new MMDeviceEnumerator() : null;
+                var en = _enumerator ?? temp;
+                using var dev = en?.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                return dev?.AudioClient?.MixFormat?.SampleRate ?? 0;
+            }
+            catch { return 0; }
+        }
+    }
+
     private string? GetCurrentDefaultDeviceId()
     {
         try

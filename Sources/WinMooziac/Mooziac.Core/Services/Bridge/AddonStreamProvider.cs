@@ -16,9 +16,20 @@ public sealed class AudioAddon
     public string Version { get; set; } = "";
 }
 
+public sealed record AddonRuntimeStatus(
+    string AddonId,
+    string Name,
+    string Host,
+    bool Enabled,
+    bool IsPreferred,
+    string LastStatus,
+    string LastError,
+    int LatencyMs,
+    int CooldownRemainingSec);
+
 /// <summary>
 /// Manages external audio addon URLs and resolves tracks to direct audio URLs.
-/// Reads JSON over HTTP only; never executes addon code. Mirrors AddonStreamProvider.swift.
+/// Reads JSON over HTTP only; never executes addon code. Mirrors LastWave-Desktop priority & health tracking.
 /// </summary>
 public sealed class AddonStreamProvider
 {
@@ -27,10 +38,13 @@ public sealed class AddonStreamProvider
     private const string UserAgent = "Mooziac/1.0";
     private static readonly Regex MuzoKeyRegex = new(@"(muzo|mz)_live_[A-Za-z0-9_-]+", RegexOptions.Compiled);
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(8) };
     private readonly object _lock = new();
     private readonly Dictionary<string, DateTimeOffset> _cooldownUntil = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _missUntil = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _perAddonStatus = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _perAddonError = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _perAddonLatencyMs = new(StringComparer.Ordinal);
     private List<AudioAddon> _addons = [];
 
     /// <summary>Optional DPAPI-backed token resolver injected by the Windows app layer.</summary>
@@ -38,6 +52,8 @@ public sealed class AddonStreamProvider
     public Action<string, string>? TokenSetter { get; set; }
 
     public bool IsEnabled { get; set; }
+    public string? PreferredAddonId { get; set; }
+    public bool StrictAddonOnly { get; set; }
     public string LastStatus { get; private set; } = "";
 
     public IReadOnlyList<AudioAddon> Addons
@@ -45,16 +61,139 @@ public sealed class AddonStreamProvider
         get { lock (_lock) return [.. _addons]; }
     }
 
-    public void LoadAddons(IEnumerable<AudioAddon> addons, bool enabled)
+    public void LoadAddons(IEnumerable<AudioAddon> addons, bool enabled, string? preferredAddonId = null, bool strictAddonOnly = false)
     {
         lock (_lock)
         {
             _addons = addons.ToList();
             IsEnabled = enabled;
+            PreferredAddonId = string.IsNullOrWhiteSpace(preferredAddonId) ? null : preferredAddonId;
+            StrictAddonOnly = strictAddonOnly;
             _cooldownUntil.Clear();
             _missUntil.Clear();
+            _perAddonStatus.Clear();
+            _perAddonError.Clear();
+            _perAddonLatencyMs.Clear();
             LastStatus = "";
         }
+    }
+
+    public void SetEnabled(string id, bool enabled)
+    {
+        lock (_lock)
+        {
+            var found = _addons.FirstOrDefault(a => a.Id == id);
+            if (found is null) return;
+            found.Enabled = enabled;
+            if (!enabled && PreferredAddonId == id) PreferredAddonId = null;
+            _cooldownUntil.Remove(id);
+        }
+    }
+
+    public void MoveUp(string id)
+    {
+        lock (_lock)
+        {
+            int idx = _addons.FindIndex(a => a.Id == id);
+            if (idx > 0) (_addons[idx - 1], _addons[idx]) = (_addons[idx], _addons[idx - 1]);
+        }
+    }
+
+    public void MoveDown(string id)
+    {
+        lock (_lock)
+        {
+            int idx = _addons.FindIndex(a => a.Id == id);
+            if (idx >= 0 && idx + 1 < _addons.Count) (_addons[idx + 1], _addons[idx]) = (_addons[idx], _addons[idx + 1]);
+        }
+    }
+
+    public AddonRuntimeStatus GetRuntimeStatus(AudioAddon addon)
+    {
+        string host = Uri.TryCreate(addon.Url, UriKind.Absolute, out var u) ? u.Host : "addon";
+        lock (_lock)
+        {
+            int cdSec = 0;
+            if (_cooldownUntil.TryGetValue(addon.Id, out var cd) && cd > DateTimeOffset.UtcNow)
+                cdSec = (int)Math.Ceiling((cd - DateTimeOffset.UtcNow).TotalSeconds);
+            return new AddonRuntimeStatus(
+                addon.Id,
+                addon.Name,
+                host,
+                addon.Enabled,
+                PreferredAddonId == addon.Id,
+                _perAddonStatus.GetValueOrDefault(addon.Id, ""),
+                _perAddonError.GetValueOrDefault(addon.Id, ""),
+                _perAddonLatencyMs.GetValueOrDefault(addon.Id, 0),
+                cdSec);
+        }
+    }
+
+    public async Task<AudioAddon> InspectAsync(string rawUrl, string token = "", string header = "", string queryParam = "", CancellationToken ct = default)
+    {
+        string clean = rawUrl.Trim().TrimEnd('/');
+        if (!Uri.TryCreate(clean, UriKind.Absolute, out var uri) || !IsAllowedUrl(uri))
+            throw new StreamBridgeException("Use https:// (http only for 127.0.0.1 / localhost)");
+        if (IsMuzo(clean))
+        {
+            if (string.IsNullOrWhiteSpace(token) && !MuzoKeyRegex.IsMatch(clean))
+                throw new StreamBridgeException("Muzo Data requires your muzo_live_ API key");
+            return new AudioAddon { Name = "Muzo Data", Url = clean, AuthHeader = header, AuthQueryParam = queryParam };
+        }
+        bool isManifest = clean.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        string baseUrl = NormalizeBase(clean);
+        var addon = new AudioAddon { Name = uri.Host, Url = clean, ResolveUrl = $"{baseUrl}/resolve", HealthUrl = $"{baseUrl}/health", AuthHeader = header, AuthQueryParam = queryParam };
+        try
+        {
+            string mUrl = isManifest ? clean : $"{baseUrl}/manifest.json";
+            using var req = new HttpRequestMessage(HttpMethod.Get, mUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            ApplyAuthHeader(req, token, header, queryParam);
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                var name = GetString(doc.RootElement, "name");
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    addon.Name = name;
+                    addon.Version = GetString(doc.RootElement, "version");
+                    addon.Url = mUrl;
+                }
+            }
+        }
+        catch { }
+        return addon;
+    }
+
+    public async Task<int> TestAddonAsync(AudioAddon addon, CancellationToken ct = default)
+    {
+        string token = TokenGetter?.Invoke(addon.Id) ?? "";
+        var sw = global::System.Diagnostics.Stopwatch.StartNew();
+        if (IsMuzo(addon.Url))
+        {
+            var res = await ResolveMuzoAsync(addon, new StreamQuery { VideoId = "R-hYM3BqTbA" }, token, ct).ConfigureAwait(false);
+            if (res is null) throw new StreamBridgeException("Muzo test lookup returned no stream");
+            int ms = (int)sw.ElapsedMilliseconds;
+            lock (_lock) { _perAddonLatencyMs[addon.Id] = ms; _perAddonError[addon.Id] = ""; _perAddonStatus[addon.Id] = $"OK ({ms} ms)"; }
+            return ms;
+        }
+        string baseUrl = NormalizeBase(addon.Url);
+        foreach (string probe in new[] { addon.HealthUrl, $"{baseUrl}/manifest.json" })
+        {
+            if (string.IsNullOrWhiteSpace(probe) || !Uri.TryCreate(probe, UriKind.Absolute, out var uri) || !IsAllowedUrl(uri)) continue;
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            ApplyAuthHeader(req, token, addon.AuthHeader, addon.AuthQueryParam);
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
+            {
+                int ms = (int)sw.ElapsedMilliseconds;
+                lock (_lock) { _perAddonLatencyMs[addon.Id] = ms; _perAddonError[addon.Id] = ""; _perAddonStatus[addon.Id] = $"OK ({ms} ms)"; }
+                return ms;
+            }
+        }
+        throw new StreamBridgeException("Health / manifest check failed");
     }
 
     public void Add(AudioAddon addon, string token = "")
@@ -75,8 +214,12 @@ public sealed class AddonStreamProvider
         lock (_lock)
         {
             _addons.RemoveAll(a => a.Id == id);
+            if (PreferredAddonId == id) PreferredAddonId = null;
             _cooldownUntil.Remove(id);
             _missUntil.Remove(id);
+            _perAddonStatus.Remove(id);
+            _perAddonError.Remove(id);
+            _perAddonLatencyMs.Remove(id);
         }
     }
 
@@ -89,36 +232,75 @@ public sealed class AddonStreamProvider
                 || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
     }
 
-    public async Task<IReadOnlyList<ResolvedStream>> ResolveAllAsync(StreamQuery query, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ResolvedStream>> ResolveAllAsync(StreamQuery query, CancellationToken ct = default, string? targetAddonId = null)
     {
         if (!IsEnabled) return [];
+        string? explicitId = string.IsNullOrWhiteSpace(targetAddonId) ? PreferredAddonId : targetAddonId;
         List<AudioAddon> enabledAddons;
-        lock (_lock) enabledAddons = _addons.Where(a => a.Enabled && !string.IsNullOrWhiteSpace(a.Url)).ToList();
+        lock (_lock)
+        {
+            var all = _addons.Where(a => a.Enabled && !string.IsNullOrWhiteSpace(a.Url)).ToList();
+            if (!string.IsNullOrWhiteSpace(explicitId))
+            {
+                var chosen = all.FirstOrDefault(a => a.Id == explicitId);
+                enabledAddons = chosen is not null
+                    ? [chosen, .. all.Where(a => a.Id != explicitId)]
+                    : all;
+            }
+            else
+            {
+                enabledAddons = all;
+            }
+        }
         if (enabledAddons.Count == 0) return [];
 
         var results = new List<ResolvedStream>();
         foreach (var addon in enabledAddons)
         {
             ct.ThrowIfCancellationRequested();
-            if (IsCoolingDown(addon.Id, query.VideoId)) continue;
+            bool isExplicit = addon.Id == explicitId;
+            if (!isExplicit && IsCoolingDown(addon.Id, query.VideoId)) continue;
 
+            var sw = global::System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 var stream = await ResolveOneAsync(addon, query, ct).ConfigureAwait(false);
+                int ms = Math.Max(1, (int)sw.ElapsedMilliseconds);
                 if (stream is not null)
                 {
+                    stream.ResolveLatencyMs = ms;
                     results.Add(stream);
-                    LastStatus = $"{addon.Name}: {stream.QualitySummary}";
+                    LastStatus = $"{addon.Name}: {stream.QualitySummary} ({ms} ms)";
+                    lock (_lock) { _perAddonLatencyMs[addon.Id] = ms; _perAddonError[addon.Id] = ""; _perAddonStatus[addon.Id] = LastStatus; }
+                }
+                else
+                {
+                    string missMsg = "Track not available on this addon";
+                    LastStatus = $"{addon.Name}: {missMsg}";
+                    lock (_lock) { _perAddonLatencyMs[addon.Id] = ms; _perAddonError[addon.Id] = missMsg; _perAddonStatus[addon.Id] = missMsg; }
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                int ms = Math.Max(1, (int)sw.ElapsedMilliseconds);
                 LastStatus = $"{addon.Name}: {ex.Message}";
+                lock (_lock) { _perAddonLatencyMs[addon.Id] = ms; _perAddonError[addon.Id] = ex.Message; _perAddonStatus[addon.Id] = ex.Message; }
                 BridgeIssueLogger.Shared.Warn("ADDON", $"{addon.Name} failed: {ex.Message}");
             }
         }
 
-        return results.OrderByDescending(s => s.QualityScore).ToList();
+        if (!string.IsNullOrWhiteSpace(explicitId) && results.Any(r => r.AddonId == explicitId))
+        {
+            return results
+                .OrderByDescending(s => s.AddonId == explicitId)
+                .ThenByDescending(s => s.QualityScore)
+                .ToList();
+        }
+        return results
+            .OrderByDescending(s => s.IsLossless)
+            .ThenBy(s => enabledAddons.FindIndex(a => a.Id == s.AddonId))
+            .ThenByDescending(s => s.QualityScore)
+            .ToList();
     }
 
     private async Task<ResolvedStream?> ResolveOneAsync(AudioAddon addon, StreamQuery query, CancellationToken ct)
@@ -127,11 +309,13 @@ public sealed class AddonStreamProvider
         if (IsMuzo(addon.Url))
             return await ResolveMuzoAsync(addon, query, token, ct).ConfigureAwait(false);
 
-        string baseUrl = NormalizeBase(string.IsNullOrWhiteSpace(addon.ResolveUrl) ? addon.Url : addon.ResolveUrl);
-        string endpoint = baseUrl.Contains("resolve", StringComparison.OrdinalIgnoreCase)
-            ? baseUrl
-            : $"{baseUrl}/resolve";
+        string cleanBase = NormalizeBase(addon.Url);
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(query.VideoId) && (addon.Url.Contains("/a/", StringComparison.OrdinalIgnoreCase) || addon.Url.Contains("/addon/", StringComparison.OrdinalIgnoreCase)))
+            candidates.Add($"{cleanBase}/stream/{Uri.EscapeDataString(query.VideoId)}");
 
+        string baseUrl = NormalizeBase(string.IsNullOrWhiteSpace(addon.ResolveUrl) ? addon.Url : addon.ResolveUrl);
+        string endpoint = baseUrl.Contains("resolve", StringComparison.OrdinalIgnoreCase) ? baseUrl : $"{baseUrl}/resolve";
         var qp = new List<string>();
         if (!string.IsNullOrWhiteSpace(query.VideoId)) qp.Add($"videoId={Uri.EscapeDataString(query.VideoId)}");
         if (!string.IsNullOrWhiteSpace(query.Title)) qp.Add($"title={Uri.EscapeDataString(query.Title)}");
@@ -139,33 +323,55 @@ public sealed class AddonStreamProvider
         if (query.DurationSec > 0) qp.Add($"duration={(int)Math.Round(query.DurationSec)}");
         if (!string.IsNullOrEmpty(token) && !string.IsNullOrWhiteSpace(addon.AuthQueryParam))
             qp.Add($"{Uri.EscapeDataString(addon.AuthQueryParam)}={Uri.EscapeDataString(token)}");
+        candidates.Add(qp.Count > 0 ? $"{endpoint}?{string.Join('&', qp)}" : endpoint);
+        if (!string.IsNullOrWhiteSpace(query.VideoId) && !candidates.Any(c => c.Contains("/stream/", StringComparison.OrdinalIgnoreCase)))
+            candidates.Add($"{cleanBase}/stream/{Uri.EscapeDataString(query.VideoId)}");
 
-        string fullUrl = qp.Count > 0 ? $"{endpoint}?{string.Join('&', qp)}" : endpoint;
-        if (!Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri) || !IsAllowedUrl(uri))
-            throw new StreamBridgeException("Use https:// (http only for 127.0.0.1 / localhost)");
-
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-        ApplyAuthHeader(req, token, addon.AuthHeader, addon.AuthQueryParam);
-
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        int status = (int)resp.StatusCode;
-        if (status == 429)
+        string lastErr = "";
+        foreach (string fullUrl in candidates)
         {
-            SetCooldown(addon.Id, TimeSpan.FromMinutes(5));
-            throw new StreamBridgeException("rate limit hit (HTTP 429)");
-        }
-        if (status == 404)
-        {
-            SetMiss(addon.Id, query.VideoId, TimeSpan.FromMinutes(10));
-            return null;
-        }
-        if (!resp.IsSuccessStatusCode)
-            throw new StreamBridgeException($"HTTP {status}");
+            if (!Uri.TryCreate(fullUrl, UriKind.Absolute, out var uri) || !IsAllowedUrl(uri))
+                throw new StreamBridgeException("Use https:// (http only for 127.0.0.1 / localhost)");
 
-        string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
-        return ParseResolvedJson(addon, doc.RootElement, query);
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            ApplyAuthHeader(req, token, addon.AuthHeader, addon.AuthQueryParam);
+
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            int status = (int)resp.StatusCode;
+            if (status == 429)
+            {
+                SetCooldown(addon.Id, TimeSpan.FromMinutes(2));
+                throw new StreamBridgeException("rate limit hit (HTTP 429)");
+            }
+            if (status is 404 or 204)
+            {
+                lastErr = $"HTTP {status}";
+                continue;
+            }
+            if (status >= 500)
+            {
+                SetCooldown(addon.Id, TimeSpan.FromSeconds(45));
+                throw new StreamBridgeException($"server error (HTTP {status})");
+            }
+            if (!resp.IsSuccessStatusCode)
+            {
+                lastErr = $"HTTP {status}";
+                continue;
+            }
+
+            string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var parsed = ParseResolvedJson(addon, doc.RootElement, query);
+            if (parsed is not null) return parsed;
+            lastErr = "reply had no usable audio link";
+        }
+
+        if (lastErr == "HTTP 404" || lastErr == "HTTP 204")
+            SetMiss(addon.Id, query.VideoId, TimeSpan.FromMinutes(5));
+        else if (!string.IsNullOrEmpty(lastErr))
+            throw new StreamBridgeException(lastErr);
+        return null;
     }
 
     private async Task<ResolvedStream?> ResolveMuzoAsync(AudioAddon addon, StreamQuery query, string token, CancellationToken ct)

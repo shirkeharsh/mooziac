@@ -1034,9 +1034,12 @@ public sealed class MooziacHubWindow : WindowEx
         _showingEqualizer = true;
         _selectedCategory = null;
         UpdateNavHighlight();
-        _headerTitle.Text = "10-band Equalizer";
-        _headerSubtitle.Text = "Parametric peaking EQ & preamp for online and local playback";
+        _headerTitle.Text = "Audio, Pipeline & EQ";
+        _headerSubtitle.Text = "Live pipeline, instant source switching, 10-band EQ & audio effects";
         _mainContent.Children.Clear();
+        _mainContent.Children.Add(MakeSectionHeader("AUDIO & PIPELINE"));
+        _mainContent.Children.Add(MakeAudioPipelineCard());
+        _mainContent.Children.Add(MakeSectionHeader("10-BAND EQUALIZER"));
         _mainContent.Children.Add(MakeEqualizerInlinePanel());
         AnimateContentEntrance();
     }
@@ -2499,8 +2502,9 @@ public sealed class MooziacHubWindow : WindowEx
         }
         if (_selectedCategory is null)
         {
-            // Surface Stream Sources / JioSaavn (OFF by default + alert) / Addons right on the top level
-            // so users don't have to dig deep into Audio & Playback.
+            // Surface Audio Pipeline, Stream Sources, JioSaavn (OFF by default + alert) & Addons right on top level.
+            _mainContent.Children.Add(MakeSectionHeader("AUDIO & PIPELINE"));
+            _mainContent.Children.Add(MakeAudioPipelineCard());
             _mainContent.Children.Add(MakeSectionHeader("AUDIO SOURCE & ADDONS"));
             _mainContent.Children.Add(MakeStreamSourceCard());
             _mainContent.Children.Add(MakeSectionHeader("ALL SETTINGS"));
@@ -2563,6 +2567,7 @@ public sealed class MooziacHubWindow : WindowEx
                 MakeActionRow(pName, conn ? "Linked account" : "Not connected", conn ? "Disconnect" : "Connect", () => { if (conn) ScrobbleManager.Shared.Disconnect(prov); else ScrobbleConnectWindow.ShowConnect(prov); RenderActiveView(animate: false); return Task.CompletedTask; })));
         }
 
+        list.Add(new(SettingsCategory.Audio, "AUDIO & PIPELINE", "Live Audio Pipeline", "Active source, codec, bitrate, sample rate, decoder, resampler, DSP & WASAPI output", "pipeline source codec bitrate sample rate decoder resampler dsp wasapi flac", MakeAudioPipelineCard));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "Stream Source & Addons", "Auto, InnerTube First, JioSaavn First (OFF by default)", "stream source routing jiosaavn innertube bridge addon", MakeStreamSourceCard));
         list.Add(new(SettingsCategory.Audio, "STREAM BRIDGE", "AutoMix (5s Equal-Power Crossfade)", "Cosine/sine blend between tracks", "automix crossfade transition blend", () =>
             MakeToggleRow("AutoMix (5s Crossfade)", "Smooth equal-power transitions", AutoMixEngine.Shared.IsEnabled, on => AutoMixEngine.Shared.IsEnabled = on)));
@@ -2905,12 +2910,193 @@ public sealed class MooziacHubWindow : WindowEx
         }
         stack.Children.Add(bands);
 
-        var presets = new ComboBox { Header = "Preset", Width = 200 };
+        var presets = new ComboBox { Header = "EQ Preset", Width = 200 };
         foreach (var pr in EqualizerEngine.Presets) presets.Items.Add(pr.Name);
         presets.SelectedItem = EqualizerEngine.Shared.ActivePresetName;
         presets.SelectionChanged += (_, _) => { if (presets.SelectedItem is string s) { EqualizerEngine.Shared.ApplyPreset(s); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); } };
         stack.Children.Add(presets);
+
+        // Audio Effects (Speed, Pitch Shift, Reverb, Bass Boost, Muffle/LPF, 8D Orbit)
+        stack.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 4, 0, 2), Background = new SolidColorBrush(_tokens.Divider) });
+        stack.Children.Add(new TextBlock { Text = "AUDIO EFFECTS", FontSize = 10.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+        var fxPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        foreach (string fxName in EqualizerEngine.EffectPresetNames)
+        {
+            string nameCopy = fxName;
+            var b = new Button { Content = fxName, FontSize = 10.8, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 4) };
+            b.Click += (_, _) => { EqualizerEngine.Shared.ApplyEffectPreset(nameCopy); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+            fxPills.Children.Add(b);
+        }
+        stack.Children.Add(new ScrollViewer { Content = fxPills, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+
+        void AddFxSlider(string label, double min, double max, double step, double val, Func<double, string> fmt, Action<double> set)
+        {
+            var g = new Grid { ColumnSpacing = 10 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            var lTb = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextPrimary) };
+            var vTb = new TextBlock { Text = fmt(val), FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.Accent) };
+            var s = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = val };
+            s.ValueChanged += (_, e) => { vTb.Text = fmt(e.NewValue); set(e.NewValue); };
+            Grid.SetColumn(lTb, 0); Grid.SetColumn(s, 1); Grid.SetColumn(vTb, 2);
+            g.Children.Add(lTb); g.Children.Add(s); g.Children.Add(vTb);
+            stack.Children.Add(g);
+        }
+
+        AddFxSlider("Playback Speed", 0.5, 2.0, 0.05, EqualizerEngine.Shared.PlaybackSpeed, v => $"{v:0.00}x", v => EqualizerEngine.Shared.PlaybackSpeed = (float)v);
+        var linkPitch = new ToggleSwitch { Header = "Link Pitch to Speed (Slowed / Nightcore)", IsOn = EqualizerEngine.Shared.LinkPitchToSpeed };
+        linkPitch.Toggled += (_, _) => { EqualizerEngine.Shared.LinkPitchToSpeed = linkPitch.IsOn; if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+        stack.Children.Add(linkPitch);
+        if (!EqualizerEngine.Shared.LinkPitchToSpeed)
+            AddFxSlider("Pitch Shift", -12, 12, 0.5, EqualizerEngine.Shared.PitchShiftSemitones, v => $"{v:+0.0;-0.0;0} st", v => EqualizerEngine.Shared.PitchShiftSemitones = (float)v);
+        AddFxSlider("Reverb", 0, 1, 0.02, EqualizerEngine.Shared.ReverbMix, v => $"{(int)Math.Round(v * 100)}%", v => EqualizerEngine.Shared.ReverbMix = (float)v);
+        AddFxSlider("Bass Boost (60 Hz)", 0, 12, 0.5, EqualizerEngine.Shared.BassBoostDb, v => $"+{v:0.0} dB", v => EqualizerEngine.Shared.BassBoostDb = (float)v);
+        AddFxSlider("Muffle (Low-Pass)", 0, 1, 0.02, EqualizerEngine.Shared.MuffleAmount, v => $"{(int)Math.Round(v * 100)}%", v => EqualizerEngine.Shared.MuffleAmount = (float)v);
+        var eightDSw = new ToggleSwitch { Header = "8D Orbit Audio", IsOn = EqualizerEngine.Shared.EightDEnabled };
+        eightDSw.Toggled += (_, _) => { EqualizerEngine.Shared.EightDEnabled = eightDSw.IsOn; if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+        stack.Children.Add(eightDSw);
+        if (EqualizerEngine.Shared.EightDEnabled)
+            AddFxSlider("8D Orbit Speed", 0.05, 0.5, 0.01, EqualizerEngine.Shared.EightDSpeed, v => $"{v:0.00} Hz", v => EqualizerEngine.Shared.EightDSpeed = (float)v);
+
+        // Save / Apply / Delete Custom Audio Presets
+        stack.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 6, 0, 2), Background = new SolidColorBrush(_tokens.Divider) });
+        stack.Children.Add(new TextBlock { Text = "SAVED PRESETS", FontSize = 10.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+        var saveRow = new Grid { ColumnSpacing = 8 };
+        saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        saveRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var nameBox = new TextBox { PlaceholderText = "Preset name (e.g. Late Night Bass)" };
+        var saveBtn = new Button { Content = "Save Preset", Padding = new Thickness(12, 5, 12, 5) };
+        saveBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(nameBox.Text)) return;
+            EqualizerEngine.Shared.SaveCurrentPreset(nameBox.Text);
+            if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false);
+        };
+        Grid.SetColumn(nameBox, 0); Grid.SetColumn(saveBtn, 1);
+        saveRow.Children.Add(nameBox); saveRow.Children.Add(saveBtn);
+        stack.Children.Add(saveRow);
+
+        foreach (var saved in EqualizerEngine.Shared.SavedPresets)
+        {
+            var pr = saved;
+            var r = new Grid { ColumnSpacing = 8 };
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock { Text = pr.Name, FontSize = 12.2, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+            info.Children.Add(new TextBlock { Text = $"Speed {pr.PlaybackSpeed:0.00}x · Rev {(int)Math.Round(pr.ReverbMix * 100)}% · Muffle {(int)Math.Round(pr.MuffleAmount * 100)}%{(pr.EightDEnabled ? " · 8D" : "")}", FontSize = 10.5, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
+            var apBtn = new Button { Content = "Apply", FontSize = 10.8, Padding = new Thickness(10, 4, 10, 4) };
+            apBtn.Click += (_, _) => { EqualizerEngine.Shared.ApplySavedPreset(pr); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+            var delBtn = new Button { Content = "Delete", FontSize = 10.8, Padding = new Thickness(10, 4, 10, 4) };
+            delBtn.Click += (_, _) => { EqualizerEngine.Shared.DeleteSavedPreset(pr.Id); if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false); };
+            Grid.SetColumn(info, 0); Grid.SetColumn(apBtn, 1); Grid.SetColumn(delBtn, 2);
+            r.Children.Add(info); r.Children.Add(apBtn); r.Children.Add(delBtn);
+            stack.Children.Add(r);
+        }
+
         card.Child = stack;
+        return card;
+    }
+
+    private FrameworkElement MakeAudioPipelineCard()
+    {
+        var card = MakeCard(new Thickness(16, 14, 16, 14));
+        var st = new StackPanel { Spacing = 8 };
+        var stream = BridgePlayerEngine.Shared.ActiveStream;
+        var q = BridgePlayerEngine.Shared.ActiveQuerySnapshot;
+        string trackTitle = !string.IsNullOrWhiteSpace(stream?.MatchedTitle) ? stream!.MatchedTitle : (q?.Title ?? "No Track Playing");
+        string sourceName = stream?.ActiveSourceDisplayName ?? (NativeAudioPlayer.Shared.CurrentTrack is not null ? "Local File" : "Idle");
+        string qualityText = stream is not null ? $"{stream.QualityTier} · {stream.QualitySummary}" : "Play a track to inspect live pipeline";
+
+        st.Children.Add(new TextBlock { Text = trackTitle, FontSize = 14.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(_tokens.TextPrimary), TextTrimming = TextTrimming.CharacterEllipsis });
+        st.Children.Add(new TextBlock { Text = $"{sourceName}  ·  {qualityText}", FontSize = 11.8, FontWeight = Microsoft.UI.Text.FontWeights.Medium, Foreground = new SolidColorBrush(_tokens.Accent), TextTrimming = TextTrimming.CharacterEllipsis });
+
+        string fbNote = !string.IsNullOrWhiteSpace(stream?.FallbackReason) ? stream!.FallbackReason : BridgePlayerEngine.Shared.ActiveFallbackReason;
+        if (!string.IsNullOrWhiteSpace(fbNote))
+            st.Children.Add(new TextBlock { Text = $"⚠ Fallback: {fbNote}", FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 193, 94)) });
+
+        // Instant multi-addon & source switcher pills
+        var pillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var prefAddonId = AddonStreamProvider.Shared.PreferredAddonId;
+        var mode = StreamBridgeResolver.Shared.RoutingMode;
+        var pills = new List<(string Key, string Label, bool Active)>
+        {
+            ("auto", "Auto", string.IsNullOrEmpty(prefAddonId) && mode == StreamRoutingMode.Auto)
+        };
+        foreach (var a in AddonStreamProvider.Shared.Addons.Where(x => x.Enabled))
+        {
+            string lbl = a.Name.Length > 18 ? a.Name[..18] : a.Name;
+            bool act = prefAddonId == a.Id || (stream?.AddonId == a.Id && string.IsNullOrEmpty(prefAddonId) && mode == StreamRoutingMode.Auto);
+            pills.Add(($"addon:{a.Id}", lbl, act));
+        }
+        if (StreamBridgeResolver.Shared.IsJioSaavnEnabled)
+            pills.Add(("saavn", "JioSaavn", string.IsNullOrEmpty(prefAddonId) && mode == StreamRoutingMode.JioSaavnFirst));
+        pills.Add(("ytm", "YouTube", string.IsNullOrEmpty(prefAddonId) && mode == StreamRoutingMode.InnerTubeFirst));
+
+        foreach (var (key, label, active) in pills)
+        {
+            string kCopy = key;
+            var btn = new Button
+            {
+                Content = label,
+                FontSize = 11,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(11, 4, 11, 4),
+                BorderThickness = new Thickness(active ? 0 : 1),
+                BorderBrush = new SolidColorBrush(_tokens.Divider),
+                Background = new SolidColorBrush(active ? _tokens.Accent : _tokens.PillBg),
+                Foreground = new SolidColorBrush(active ? _tokens.OnAccent : _tokens.TextPrimary)
+            };
+            btn.Click += async (_, _) =>
+            {
+                btn.IsEnabled = false;
+                await BridgePlayerEngine.Shared.SwitchStreamSourceAsync(kCopy);
+                if (_showingEqualizer) ShowEqualizerView(); else RenderActiveView(animate: false);
+            };
+            pillRow.Children.Add(btn);
+        }
+        st.Children.Add(new ScrollViewer { Content = pillRow, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+
+        // 6-stage pipeline readout
+        bool usingMpv = NativeAudioPlayer.Shared.IsUsingMpv;
+        int mpvSr = usingMpv ? MpvAudioEngine.Shared.AudioSampleRateHz : 0;
+        int outSr = AudioRouteMonitor.Shared.CurrentOutputSampleRateHz;
+        int inSr = mpvSr > 0 ? mpvSr : (stream?.SampleRateHz ?? 0);
+        string host = stream?.Url.Host ?? "—";
+        string lat = (stream?.ResolveLatencyMs ?? 0) > 0 ? $" · {stream!.ResolveLatencyMs} ms" : "";
+        string decoder = usingMpv
+            ? $"libmpv / FFmpeg ({(string.IsNullOrEmpty(MpvAudioEngine.Shared.AudioCodecName) ? (stream?.DisplayCodec ?? "Audio") : MpvAudioEngine.Shared.AudioCodecName)})"
+            : "NAudio / MediaFoundation";
+        string resampler = (inSr > 0 && outSr > 0)
+            ? (inSr == outSr ? $"Direct / Bypass ({inSr} Hz)" : $"{inSr} Hz → {outSr} Hz")
+            : (outSr > 0 ? $"Output {outSr} Hz" : "WASAPI Automatic");
+        string dsp = usingMpv
+            ? $"lavfi · {EqualizerEngine.Shared.ActiveDspSummary()}"
+            : $"Float64 Biquad · {EqualizerEngine.Shared.ActiveDspSummary()}";
+        string outDev = $"{AudioRouteMonitor.Shared.CurrentOutputDeviceName} · {(usingMpv ? "WASAPI/WinMM" : "WaveOut")}{(outSr > 0 ? $" · {outSr} Hz" : "")}";
+
+        foreach (var (stage, val) in new[]
+        {
+            ("1 · Source", $"{sourceName} ({host}){lat}"),
+            ("2 · Quality", stream is not null ? $"{stream.QualityTier} · {stream.QualitySummary}" : "Waiting for stream"),
+            ("3 · Decoder", decoder),
+            ("4 · Resampler", resampler),
+            ("5 · DSP", dsp),
+            ("6 · Output", outDev),
+        })
+        {
+            var r = new Grid { ColumnSpacing = 10 };
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var kTb = new TextBlock { Text = stage, FontSize = 10.8, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
+            var vTb = new TextBlock { Text = val, FontSize = 11.4, Foreground = new SolidColorBrush(_tokens.TextPrimary), TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(kTb, 0); Grid.SetColumn(vTb, 1);
+            r.Children.Add(kTb); r.Children.Add(vTb);
+            st.Children.Add(r);
+        }
+        card.Child = st;
         return card;
     }
 
@@ -2919,28 +3105,74 @@ public sealed class MooziacHubWindow : WindowEx
         var card = MakeCard(new Thickness(14, 12, 14, 12));
         var st = new StackPanel { Spacing = 8 };
         var en = new ToggleSwitch { Header = "Enable Addons", IsOn = AddonStreamProvider.Shared.IsEnabled };
-        en.Toggled += (_, _) => { AddonStreamProvider.Shared.IsEnabled = en.IsOn; WebViewTokenBridge.Shared.PersistAddons(); };
-        var urlBox = new TextBox { PlaceholderText = "https://data.kouzu.in or custom addon URL" };
+        en.Toggled += (_, _) => { AddonStreamProvider.Shared.IsEnabled = en.IsOn; WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); };
+        var strict = new ToggleSwitch { Header = "Strict Addon Priority (skip JioSaavn fallback)", IsOn = AddonStreamProvider.Shared.StrictAddonOnly };
+        strict.Toggled += (_, _) => { AddonStreamProvider.Shared.StrictAddonOnly = strict.IsOn; WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); };
+        var urlBox = new TextBox { PlaceholderText = "https://host/manifest.json, /a/<token>/, or https://data.kouzu.in" };
         var keyBox = new PasswordBox { PlaceholderText = "Optional API key (DPAPI encrypted)" };
-        var addBtn = new Button { Content = "Add Addon" };
-        addBtn.Click += (_, _) =>
+        var addBtn = new Button { Content = "Inspect & Add Addon" };
+        addBtn.Click += async (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(urlBox.Text)) return;
-            AddonStreamProvider.Shared.Add(new AudioAddon { Name = urlBox.Text.Trim(), Url = urlBox.Text.Trim() }, keyBox.Password);
-            WebViewTokenBridge.Shared.PersistAddons();
-            RenderActiveView(animate: false);
+            addBtn.IsEnabled = false;
+            try
+            {
+                var addon = await AddonStreamProvider.Shared.InspectAsync(urlBox.Text.Trim(), keyBox.Password);
+                AddonStreamProvider.Shared.Add(addon, keyBox.Password);
+                WebViewTokenBridge.Shared.PersistAddons();
+                StreamBridgeResolver.Shared.ClearCaches();
+                RenderActiveView(animate: false);
+            }
+            catch { addBtn.IsEnabled = true; }
         };
-        st.Children.Add(en); st.Children.Add(urlBox); st.Children.Add(keyBox); st.Children.Add(addBtn);
-        foreach (var a in AddonStreamProvider.Shared.Addons)
+        st.Children.Add(en); st.Children.Add(strict); st.Children.Add(urlBox); st.Children.Add(keyBox); st.Children.Add(addBtn);
+
+        var addons = AddonStreamProvider.Shared.Addons;
+        for (int i = 0; i < addons.Count; i++)
         {
-            var r = new Grid();
+            var a = addons[i];
+            var rt = AddonStreamProvider.Shared.GetRuntimeStatus(a);
+            string id = a.Id;
+            var r = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 4, 0, 0) };
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            r.Children.Add(new TextBlock { Text = a.Url, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-            var rem = new Button { Content = "Remove", FontSize = 10.5 };
-            string id = a.Id;
-            rem.Click += (_, _) => { AddonStreamProvider.Shared.Remove(id); WebViewTokenBridge.Shared.PersistAddons(); RenderActiveView(animate: false); };
-            Grid.SetColumn(rem, 1); r.Children.Add(rem);
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var idxTb = new TextBlock { Text = $"#{i + 1}", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(rt.IsPreferred ? _tokens.Accent : _tokens.TextTertiary) };
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock { Text = $"{a.Name}{(rt.IsPreferred ? " · Selected" : "")}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
+            var meta = new List<string> { rt.Host, a.Enabled ? "On" : "Off" };
+            if (rt.LatencyMs > 0) meta.Add($"{rt.LatencyMs} ms");
+            if (rt.CooldownRemainingSec > 0) meta.Add($"cooldown {rt.CooldownRemainingSec}s");
+            if (!string.IsNullOrEmpty(rt.LastError)) meta.Add($"Err: {rt.LastError}");
+            else if (!string.IsNullOrEmpty(rt.LastStatus)) meta.Add(rt.LastStatus);
+            info.Children.Add(new TextBlock { Text = string.Join(" · ", meta), FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(!string.IsNullOrEmpty(rt.LastError) ? Color.FromArgb(255, 255, 193, 94) : _tokens.TextSecondary) });
+
+            var up = new Button { Content = "↑", FontSize = 10.5, Padding = new Thickness(6, 2, 6, 2), IsEnabled = i > 0 };
+            up.Click += (_, _) => { AddonStreamProvider.Shared.MoveUp(id); WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); RenderActiveView(animate: false); };
+            var dn = new Button { Content = "↓", FontSize = 10.5, Padding = new Thickness(6, 2, 6, 2), IsEnabled = i + 1 < addons.Count };
+            dn.Click += (_, _) => { AddonStreamProvider.Shared.MoveDown(id); WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); RenderActiveView(animate: false); };
+            var useBtn = new Button { Content = rt.IsPreferred ? "Active" : "Use", FontSize = 10.5, Padding = new Thickness(8, 3, 8, 3) };
+            useBtn.Click += async (_, _) => { await BridgePlayerEngine.Shared.SwitchStreamSourceAsync($"addon:{id}"); RenderActiveView(animate: false); };
+            var testBtn = new Button { Content = "Test", FontSize = 10.5, Padding = new Thickness(8, 3, 8, 3) };
+            testBtn.Click += async (_, _) =>
+            {
+                try { await AddonStreamProvider.Shared.TestAddonAsync(a); } catch { }
+                RenderActiveView(animate: false);
+            };
+            var swAndRem = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            var sw = new ToggleSwitch { IsOn = a.Enabled, OnContent = "", OffContent = "", MinWidth = 42 };
+            sw.Toggled += (_, _) => { AddonStreamProvider.Shared.SetEnabled(id, sw.IsOn); WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); };
+            var rem = new Button { Content = "✕", FontSize = 10.5, Padding = new Thickness(6, 2, 6, 2) };
+            rem.Click += (_, _) => { AddonStreamProvider.Shared.Remove(id); WebViewTokenBridge.Shared.PersistAddons(); StreamBridgeResolver.Shared.ClearCaches(); RenderActiveView(animate: false); };
+            swAndRem.Children.Add(sw); swAndRem.Children.Add(rem);
+
+            Grid.SetColumn(idxTb, 0); Grid.SetColumn(info, 1); Grid.SetColumn(up, 2); Grid.SetColumn(dn, 3); Grid.SetColumn(useBtn, 4); Grid.SetColumn(testBtn, 5); Grid.SetColumn(swAndRem, 6);
+            r.Children.Add(idxTb); r.Children.Add(info); r.Children.Add(up); r.Children.Add(dn); r.Children.Add(useBtn); r.Children.Add(testBtn); r.Children.Add(swAndRem);
             st.Children.Add(r);
         }
         card.Child = st;

@@ -107,6 +107,8 @@ public sealed class ResolvedStream
     public int SampleRateHz { get; init; }
     public int BitDepth { get; init; }
     public string AddonId { get; init; } = "";
+    public string FallbackReason { get; set; } = "";
+    public int ResolveLatencyMs { get; set; }
 
     public bool IsLossless
     {
@@ -118,6 +120,43 @@ public sealed class ResolvedStream
     }
 
     public double EffectiveKbps => ActualKbps > 1 ? ActualKbps : BitrateKbps;
+
+    /// <summary>Clean codec label (never displays raw container names like MP4, M4A, or WEBM).</summary>
+    public string DisplayCodec
+    {
+        get
+        {
+            string m = MimeType.ToLowerInvariant();
+            if (m.Contains("flac")) return "FLAC";
+            if (m.Contains("alac")) return "ALAC";
+            if (m.Contains("wav") || m.Contains("pcm")) return "WAV";
+            if (m.Contains("aiff")) return "AIFF";
+            if (m.Contains("opus") || m.Contains("webm") || m.Contains("ogg")) return "Opus";
+            if (m.Contains("mp3") || m.Contains("mpeg")) return "MP3";
+            if (m.Contains("mp4") || m.Contains("m4a") || m.Contains("aac")) return "AAC";
+            return IsLossless ? "FLAC" : "AAC";
+        }
+    }
+
+    public string QualityTier
+    {
+        get
+        {
+            if (IsLossless && (BitDepth >= 24 || SampleRateHz > 48_000)) return "Hi-Res Lossless";
+            if (IsLossless) return "Lossless";
+            if (EffectiveKbps >= 250) return "High";
+            return "Standard";
+        }
+    }
+
+    public string ActiveSourceDisplayName => Provider switch
+    {
+        StreamProviderKind.Addon => string.IsNullOrWhiteSpace(Detail) ? "Addon" : Detail.Split(" · ")[0].Trim(),
+        StreamProviderKind.JioSaavn => "JioSaavn",
+        StreamProviderKind.InnerTube => "YouTube Music",
+        StreamProviderKind.WebView => "WebView Fallback",
+        _ => "Unknown"
+    };
 
     public double QualityScore
     {
@@ -159,13 +198,12 @@ public sealed class ResolvedStream
     {
         get
         {
-            string codec = MimeType.Replace("audio/", "", StringComparison.OrdinalIgnoreCase).ToUpperInvariant();
-            var parts = new List<string> { codec };
+            var parts = new List<string> { DisplayCodec };
             if (BitDepth > 0) parts.Add($"{BitDepth}-bit");
             if (SampleRateHz > 0) parts.Add($"{SampleRateHz / 1000.0:G}kHz");
             int kbps = (int)Math.Round(EffectiveKbps);
-            if (kbps > 0) parts.Add($"{kbps}k");
-            return string.Join(' ', parts);
+            if (kbps > 0) parts.Add($"{kbps} kbps");
+            return string.Join(" · ", parts);
         }
     }
 

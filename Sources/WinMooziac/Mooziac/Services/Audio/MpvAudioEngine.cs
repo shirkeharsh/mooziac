@@ -82,6 +82,10 @@ public sealed class MpvAudioEngine : IDisposable
     private long _cachedDurBits = BitConverter.DoubleToInt64Bits(0.0);
     private double _lastPosPollSec;
     private int _pollInFlight;
+    public int AudioSampleRateHz { get; private set; }
+    public int AudioChannels { get; private set; }
+    public int AudioBitrateKbps { get; private set; }
+    public string AudioCodecName { get; private set; } = "";
     private readonly global::System.Threading.Channels.Channel<Action> _cmdChannel =
         global::System.Threading.Channels.Channel.CreateUnbounded<Action>(new() { SingleReader = true, SingleWriter = false });
     private Thread? _cmdThread;
@@ -368,6 +372,15 @@ public sealed class MpvAudioEngine : IDisposable
                 double dur = GetDoubleProp("duration");
                 Volatile.Write(ref _cachedPosBits, BitConverter.DoubleToInt64Bits(pos));
                 Volatile.Write(ref _cachedDurBits, BitConverter.DoubleToInt64Bits(dur));
+                double sr = GetDoubleProp("audio-params/samplerate");
+                double ch = GetDoubleProp("audio-params/channel-count");
+                double br = GetDoubleProp("audio-bitrate");
+                if (sr > 0) AudioSampleRateHz = (int)Math.Round(sr);
+                if (ch > 0) AudioChannels = (int)Math.Round(ch);
+                if (br > 0) AudioBitrateKbps = (int)Math.Round(br / 1000.0);
+                string? codec;
+                lock (_lock) { codec = (_ctx != IntPtr.Zero && _mpvGetProp is not null && _mpvFree is not null) ? GetPropUnsafe("audio-codec-name") : null; }
+                if (!string.IsNullOrWhiteSpace(codec)) AudioCodecName = codec.ToUpperInvariant();
             }
             finally
             {
@@ -394,7 +407,19 @@ public sealed class MpvAudioEngine : IDisposable
         }
     }
 
-    public void ApplyEqualizer(bool enabled, float preampDb, float[] freqs, float[] gains)
+    public void ApplyEqualizer(
+        bool enabled,
+        float preampDb,
+        float[] freqs,
+        float[] gains,
+        float speed = 1.0f,
+        bool linkPitch = false,
+        float pitchShiftSemitones = 0.0f,
+        float bassBoostDb = 0.0f,
+        float reverbMix = 0.0f,
+        float muffleAmount = 0.0f,
+        bool eightDEnabled = false,
+        float eightDSpeed = 0.14f)
     {
         float[] gCopy = (float[])gains.Clone();
         float[] fCopy = (float[])freqs.Clone();
@@ -403,20 +428,45 @@ public sealed class MpvAudioEngine : IDisposable
             lock (_lock)
             {
                 if (_ctx == IntPtr.Zero) return;
-                if (!enabled)
-                {
-                    SetPropUnsafe("af", "");
-                    return;
-                }
+                SetPropUnsafe("speed", Math.Clamp(speed, 0.5f, 2.0f).ToString("F2", CultureInfo.InvariantCulture));
+                SetPropUnsafe("audio-pitch-correction", linkPitch ? "no" : "yes");
+
                 var parts = new List<string>();
-                if (Math.Abs(preampDb) > 0.05f)
-                    parts.Add($"volume=volume={preampDb.ToString("F2", CultureInfo.InvariantCulture)}dB");
-                for (int i = 0; i < Math.Min(fCopy.Length, gCopy.Length); i++)
+                if (enabled)
                 {
-                    if (Math.Abs(gCopy[i]) < 0.05f) continue;
-                    string f = fCopy[i].ToString("F0", CultureInfo.InvariantCulture);
-                    string g = gCopy[i].ToString("F2", CultureInfo.InvariantCulture);
-                    parts.Add($"equalizer=f={f}:t=q:w=1.41:g={g}");
+                    if (Math.Abs(preampDb) > 0.05f)
+                        parts.Add($"volume=volume={preampDb.ToString("F2", CultureInfo.InvariantCulture)}dB");
+                    for (int i = 0; i < Math.Min(fCopy.Length, gCopy.Length); i++)
+                    {
+                        if (Math.Abs(gCopy[i]) < 0.05f) continue;
+                        string f = fCopy[i].ToString("F0", CultureInfo.InvariantCulture);
+                        string g = gCopy[i].ToString("F2", CultureInfo.InvariantCulture);
+                        parts.Add($"equalizer=f={f}:t=q:w=1.41:g={g}");
+                    }
+                }
+                if (bassBoostDb > 0.1f)
+                    parts.Add($"bass=g={bassBoostDb.ToString("F1", CultureInfo.InvariantCulture)}:f=60:w=0.707");
+                if (muffleAmount > 0.01f)
+                {
+                    double cutoff = 18000.0 * Math.Pow(420.0 / 18000.0, Math.Clamp(muffleAmount, 0f, 1f));
+                    parts.Add($"lowpass=f={cutoff.ToString("F0", CultureInfo.InvariantCulture)}");
+                }
+                if (reverbMix > 0.01f)
+                {
+                    double wet = Math.Clamp(reverbMix * 0.45, 0.05, 0.55);
+                    parts.Add($"aecho=0.8:0.88:60|110:{wet.ToString("F2", CultureInfo.InvariantCulture)}|{(wet * 0.65).ToString("F2", CultureInfo.InvariantCulture)}");
+                }
+                if (eightDEnabled)
+                {
+                    double hz = Math.Clamp(eightDSpeed, 0.05f, 0.5f);
+                    parts.Add($"apulsator=mode=sine:hz={hz.ToString("F2", CultureInfo.InvariantCulture)}:amount=0.88");
+                }
+                if (!linkPitch && Math.Abs(pitchShiftSemitones) > 0.05f)
+                {
+                    double sr = AudioSampleRateHz > 8000 ? AudioSampleRateHz : 48000.0;
+                    double ratio = Math.Clamp(Math.Pow(2.0, pitchShiftSemitones / 12.0), 0.5, 2.0);
+                    double inv = Math.Clamp(1.0 / ratio, 0.5, 2.0);
+                    parts.Add($"asetrate={(sr * ratio).ToString("F0", CultureInfo.InvariantCulture)},aresample={sr.ToString("F0", CultureInfo.InvariantCulture)},atempo={inv.ToString("F4", CultureInfo.InvariantCulture)}");
                 }
                 SetPropUnsafe("af", parts.Count > 0 ? $"lavfi=[{string.Join(",", parts)}]" : "");
             }
