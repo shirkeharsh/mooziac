@@ -77,6 +77,7 @@ public sealed class MpvAudioEngine : IDisposable
     private Thread? _eventThread;
     private volatile bool _running;
     private bool _initAttempted;
+    private int _downloadStarted;
     private int _loadGen;
     private long _cachedPosBits = BitConverter.DoubleToInt64Bits(0.0);
     private long _cachedDurBits = BitConverter.DoubleToInt64Bits(0.0);
@@ -119,7 +120,9 @@ public sealed class MpvAudioEngine : IDisposable
 
             if (!TryLoadLibrary(out _libHandle, out string loadedPath))
             {
-                BridgeIssueLogger.Shared.Info("MPV", "libmpv-2.dll not found — falling back to NAudio");
+                _initAttempted = false; // allow retry once background bootstrap finishes
+                BridgeIssueLogger.Shared.Info("MPV", "libmpv-2.dll not found — starting one-time background download (falling back to NAudio temporarily)");
+                StartBackgroundDownloadIfMissing();
                 return false;
             }
 
@@ -229,6 +232,85 @@ public sealed class MpvAudioEngine : IDisposable
         return Marshal.GetDelegateForFunctionPointer<T>(sym);
     }
 
+    private static string CachedLibDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mooziac", "lib");
+
+    private static string CachedLibPath => Path.Combine(CachedLibDir, "libmpv-2.dll");
+
+    private void StartBackgroundDownloadIfMissing()
+    {
+        if (Interlocked.CompareExchange(ref _downloadStarted, 1, 0) != 0) return;
+        _ = Task.Run(async () =>
+        {
+            string tmpPath = CachedLibPath + ".tmp";
+            string[] urls =
+            [
+                "https://github.com/shirkeharsh/mooziac/releases/latest/download/libmpv-2.dll",
+                "https://github.com/shirkeharsh/mooziac/releases/download/v2.0.0/libmpv-2.dll"
+            ];
+            try
+            {
+                Directory.CreateDirectory(CachedLibDir);
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("Mooziac-Windows/2.0.0");
+
+                foreach (string url in urls)
+                {
+                    try
+                    {
+                        BridgeIssueLogger.Shared.Info("MPV", $"Downloading libmpv-2.dll from {url}");
+                        using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            BridgeIssueLogger.Shared.Warn("MPV", $"libmpv-2.dll download HTTP {(int)resp.StatusCode} from {url}");
+                            continue;
+                        }
+
+                        if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                        await using (var remote = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                        {
+                            await remote.CopyToAsync(fs).ConfigureAwait(false);
+                        }
+
+                        var fi = new FileInfo(tmpPath);
+                        if (!fi.Exists || fi.Length < 50_000_000 || !HasPeHeader(tmpPath))
+                        {
+                            BridgeIssueLogger.Shared.Warn("MPV", $"Downloaded libmpv-2.dll invalid (size={fi.Length})");
+                            try { File.Delete(tmpPath); } catch { }
+                            continue;
+                        }
+
+                        File.Move(tmpPath, CachedLibPath, overwrite: true);
+                        BridgeIssueLogger.Shared.Info("MPV", $"Downloaded libmpv-2.dll ({fi.Length / (1024 * 1024)} MB) to {CachedLibPath}");
+                        EnsureInitialized();
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        BridgeIssueLogger.Shared.Warn("MPV", $"libmpv-2.dll download attempt failed: {ex.GetType().Name}: {ex.Message}");
+                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                BridgeIssueLogger.Shared.Error("MPV", $"libmpv-2.dll bootstrap error: {ex.GetType().Name}: {ex.Message}");
+            }
+        });
+    }
+
+    private static bool HasPeHeader(string path)
+    {
+        try
+        {
+            Span<byte> hdr = stackalloc byte[2];
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return fs.Read(hdr) == 2 && hdr[0] == (byte)'M' && hdr[1] == (byte)'Z';
+        }
+        catch { return false; }
+    }
+
     private static bool TryLoadLibrary(out IntPtr handle, out string loadedPath)
     {
         handle = IntPtr.Zero;
@@ -237,6 +319,8 @@ public sealed class MpvAudioEngine : IDisposable
         var roots = new List<string>();
         try { if (Path.GetDirectoryName(Environment.ProcessPath) is { } p) roots.Add(p); } catch { }
         try { roots.Add(AppContext.BaseDirectory); } catch { }
+        try { roots.Add(CachedLibDir); } catch { }
+        try { roots.Add(@"C:\Program Files\Mooziac"); } catch { }
 
         foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {

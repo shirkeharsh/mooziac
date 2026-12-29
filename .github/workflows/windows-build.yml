@@ -137,7 +137,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release upload "${{ inputs.release_tag }}" `
-            publish/Mooziac.exe `
-            Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe `
-            --clobber
+          $assets = @(
+            "publish/Mooziac.exe",
+            "Sources/WinMooziac/installer/Output/Mooziac-Setup-win-x64.exe"
+          )
+          if (Test-Path "publish/libmpv-2.dll") {
+            $assets += "publish/libmpv-2.dll"
+          }
+          gh release upload "${{ inputs.release_tag }}" $assets --clobber
