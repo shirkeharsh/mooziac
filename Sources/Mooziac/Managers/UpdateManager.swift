@@ -565,7 +565,7 @@ private final class UpdatePromptWindowController: NSWindowController {
         self.onStar = onStar
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 390),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -657,6 +657,9 @@ private final class UpdatePromptWindowController: NSWindowController {
         let starBtn = NSButton(title: "Star on GitHub", target: self, action: #selector(handleStar))
         starBtn.bezelStyle = .rounded
 
+        let coffeeBtn = NSButton(title: "Buy a Coffee", target: self, action: #selector(handleCoffee))
+        coffeeBtn.bezelStyle = .rounded
+
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
@@ -668,6 +671,7 @@ private final class UpdatePromptWindowController: NSWindowController {
         updateBtn.keyEquivalent = "\r"
 
         footer.addArrangedSubview(starBtn)
+        footer.addArrangedSubview(coffeeBtn)
         footer.addArrangedSubview(spacer)
         footer.addArrangedSubview(laterBtn)
         footer.addArrangedSubview(updateBtn)
@@ -698,6 +702,12 @@ private final class UpdatePromptWindowController: NSWindowController {
 
     @objc private func handleStar() {
         onStar()
+    }
+
+    @objc private func handleCoffee() {
+        if let url = URL(string: "https://buymeacoffee.com/shirkeharsh") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func handleLater() {
