@@ -293,19 +293,24 @@ public sealed class FullscreenVideoWindow : WindowEx
         int cap = SettingsService.Shared.Read(d => d.HeroVideoMaxHeight);
         DispatcherQueue?.TryEnqueue(() => _metaTb.Text = $"Resolving {cap}p video stream...");
 
-        var resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, cap);
-        if (resolved is null || _loadedVideoId != videoId)
+        var curSt = NowPlayingManager.Shared.CurrentState;
+        var trackVideo = await InnerTubeStreamProvider.Shared.ResolveVideoStreamForTrackAsync(
+            videoId, curSt.Title, curSt.Artist, curSt.Duration, cap);
+        if (trackVideo is null || _loadedVideoId != videoId)
         {
             DispatcherQueue?.TryEnqueue(() => _metaTb.Text = "Video stream unavailable for this track");
             return;
         }
+        var resolved = trackVideo.Stream;
 
         DispatcherQueue?.TryEnqueue(() =>
         {
-            _metaTb.Text = $"Zero-WebView MP4 · {resolved.Value.QualityLabel}";
+            _metaTb.Text = trackVideo.UpgradedFromAtv
+                ? $"Official MV · {resolved.QualityLabel}"
+                : $"Zero-WebView MP4 · {resolved.QualityLabel}";
             try
             {
-                _mediaPlayer.Source = MediaSource.CreateFromUri(resolved.Value.Url);
+                _mediaPlayer.Source = MediaSource.CreateFromUri(resolved.Url);
                 _mediaPlayer.Play();
             }
             catch { }

@@ -1051,7 +1051,7 @@ public sealed class NativeAudioPlayer : IDisposable
             CurrentTime = currentTime,
             Duration = dur,
             PageUrl = new Uri(track.FilePath).AbsoluteUri,
-            VideoId = track.Id,
+            VideoId = !string.IsNullOrEmpty(track.YtVideoId) ? track.YtVideoId : track.Id,
             TrackId = track.Id,
             HostTimestampSec = PlaybackState.CurrentMonotonicSeconds(),
             PlaybackRate = IsPlaying ? 1.0 : 0.0,

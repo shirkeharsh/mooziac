@@ -1604,9 +1604,9 @@ public sealed class DynamicIslandPlayerView : Grid
         }
 
         string vid = ResolveCurrentVideoId(_lastState);
-        bool hasVideoId = !string.IsNullOrWhiteSpace(vid);
+        bool hasVideoId = !string.IsNullOrWhiteSpace(vid) && StringHelpers.IsValidYouTubeVideoId(vid);
         // Note: PlayOnlineVideoIdAsync sets EngineMode=Offline for Stream Bridge songs so NAudio/libmpv drives controls.
-        // Only treat it as local-file-only when Bridge isn't active AND there is no YouTube videoId.
+        // Only treat it as local-file-only when Bridge isn't active AND there is no valid YouTube videoId.
         bool isLocalFileOnly = _lastState.EngineMode == PlaybackEngineMode.Offline
             && !Mooziac.Services.Bridge.BridgePlayerEngine.Shared.IsActive
             && !hasVideoId;
@@ -1670,9 +1670,18 @@ public sealed class DynamicIslandPlayerView : Grid
         }
         else
         {
-            resolved = await InnerTubeStreamProvider.Shared.ResolveVideoStreamAsync(videoId, targetCap);
-            if (resolved is not null)
-                _heroVideoUrlCache[cacheKey] = (resolved.Value.Url, resolved.Value.QualityLabel, DateTimeOffset.UtcNow.AddMinutes(30));
+            // Exact macOS parity: automatically upgrade - Topic / ATV songs to their real official 16:9 music video!
+            var trackVideo = await InnerTubeStreamProvider.Shared.ResolveVideoStreamForTrackAsync(
+                videoId, _lastState.Title, _lastState.Artist, _lastState.Duration, targetCap);
+            if (trackVideo is not null)
+            {
+                var strm = trackVideo.Stream;
+                resolved = (strm.Url, strm.QualityLabel);
+                var ttl = (targetCap >= 720 && strm.Height > 0 && strm.Height < 720)
+                    ? TimeSpan.FromSeconds(90)
+                    : TimeSpan.FromMinutes(30);
+                _heroVideoUrlCache[cacheKey] = (strm.Url, strm.QualityLabel, DateTimeOffset.UtcNow + ttl);
+            }
         }
         if (resolved is null)
         {
