@@ -975,12 +975,12 @@ enum MediaLoader {
 
         var out: [String: SlideAudioClip] = [:]
         let fm = FileManager.default
-        let ytdlpCandidates = [
+        let ytdlpCandidates: [String] = ([
             Bundle.main.url(forResource: "yt-dlp", withExtension: nil)?.path,
             "/opt/homebrew/bin/yt-dlp",
             "/usr/local/bin/yt-dlp",
             fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mooziac/bin/yt-dlp").path
-        ].compactMap { $0 }
+        ] as [String?]).compactMap { $0 }
         let ytdlp = ytdlpCandidates.first(where: { fm.isExecutableFile(atPath: $0) })
 
         for item in desired {
