@@ -504,7 +504,7 @@ public sealed class DynamicIslandPlayerView : Grid
         ConfigureBtn(_addToPlaylistBtn, "\uE8FD", 13.5, "Playlists, History & Downloads", 24, AppIcons.Playlists);
         ConfigureBtn(_repeatBtn, "\uE8EE", 14.0, "Repeat Track", 24, AppIcons.Repeat);
         ConfigureBtn(_prevBtn, "\uE892", 14.3, "Previous Track", 24, AppIcons.Previous);
-        ConfigureBtn(_playPauseBtn, "\uE768", 16.0, "Play / Pause", 26, AppIcons.Play);
+        ConfigureBtn(_playPauseBtn, "\uE768", 15.0, "Play / Pause", 26, AppIcons.Play);
         ConfigureBtn(_nextBtn, "\uE893", 14.3, "Next Track", 24, AppIcons.Next);
         ConfigureBtn(_likeBtn, "\uEB51", 16.0, "Like Track", 24, AppIcons.HeartOutline);
         ConfigureBtn(_searchBtn, "\uE721", 15.5, "Search Songs or /video", 24, AppIcons.Search);

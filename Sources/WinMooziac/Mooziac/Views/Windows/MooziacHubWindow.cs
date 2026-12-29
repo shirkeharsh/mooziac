@@ -170,9 +170,9 @@ public sealed class MooziacHubWindow : WindowEx
     private readonly Button _miniPrevBtn = new();
     private readonly Button _miniPlayBtn = new();
     private readonly Button _miniNextBtn = new();
-    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPrevPath = AppIcons.CreateIconPath(AppIcons.Previous, 11);
-    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPlayPath = AppIcons.CreateIconPath(AppIcons.Play, 10.5);
-    private readonly Microsoft.UI.Xaml.Shapes.Path _miniNextPath = AppIcons.CreateIconPath(AppIcons.Next, 11);
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPrevPath = AppIcons.CreateIconPath(AppIcons.Previous, 10.5);
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniPlayPath = AppIcons.CreateIconPath(AppIcons.Play, 9.5);
+    private readonly Microsoft.UI.Xaml.Shapes.Path _miniNextPath = AppIcons.CreateIconPath(AppIcons.Next, 10.5);
     private string _miniLastArtworkUrl = "";
     private string _miniLastVideoId = "";
     private string _miniLastTitle = "";

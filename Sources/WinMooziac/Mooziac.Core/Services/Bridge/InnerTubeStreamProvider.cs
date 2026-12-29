@@ -34,6 +34,65 @@ public sealed class InnerTubeStreamProvider
     private const string ProducerUa = "com.google.ios.youtubeproducer/0.10 (iPhone16,2; U; CPU iOS 18_6_2 like Mac OS X;)";
     private string? _cachedVisitorData;
     private DateTimeOffset _visitorFetchedAt = DateTimeOffset.MinValue;
+    private readonly object _circuitLock = new();
+    private readonly Dictionary<string, DateTimeOffset> _clientExcludedUntil = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _unplayableUntil = new(StringComparer.Ordinal);
+    private static readonly TimeSpan ClientExcludeTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan UnplayableTtl = TimeSpan.FromMinutes(10);
+
+    public void ClearExclusions()
+    {
+        lock (_circuitLock)
+        {
+            _clientExcludedUntil.Clear();
+            _unplayableUntil.Clear();
+        }
+    }
+
+    private bool IsClientExcluded(string videoId, string profileId)
+    {
+        lock (_circuitLock)
+        {
+            string key = $"{videoId}|{profileId}";
+            if (_clientExcludedUntil.TryGetValue(key, out var until))
+            {
+                if (DateTimeOffset.UtcNow < until) return true;
+                _clientExcludedUntil.Remove(key);
+            }
+            return false;
+        }
+    }
+
+    private void ExcludeClient(string videoId, string profileId)
+    {
+        lock (_circuitLock)
+        {
+            if (_clientExcludedUntil.Count > 128) _clientExcludedUntil.Clear();
+            _clientExcludedUntil[$"{videoId}|{profileId}"] = DateTimeOffset.UtcNow + ClientExcludeTtl;
+        }
+    }
+
+    private bool IsKnownUnplayable(string videoId)
+    {
+        lock (_circuitLock)
+        {
+            if (_unplayableUntil.TryGetValue(videoId, out var until))
+            {
+                if (DateTimeOffset.UtcNow < until) return true;
+                _unplayableUntil.Remove(videoId);
+            }
+            return false;
+        }
+    }
+
+    private void MarkUnplayable(string videoId)
+    {
+        lock (_circuitLock)
+        {
+            if (_unplayableUntil.Count > 128) _unplayableUntil.Clear();
+            _unplayableUntil[videoId] = DateTimeOffset.UtcNow + UnplayableTtl;
+        }
+    }
 
     public sealed record ClientProfile(
         string Id,
@@ -91,15 +150,19 @@ public sealed class InnerTubeStreamProvider
         if (string.IsNullOrWhiteSpace(videoId))
             throw new StreamBridgeException("Empty videoId");
 
+        if (IsKnownUnplayable(videoId))
+            throw new StreamBridgeException("Track recently marked unplayable (cached 10m)");
+
         var auth = AuthSnapshotProvider?.Invoke();
         var results = new List<ResolvedStream>();
         string lastError = "No playable InnerTube format";
+        var candidates = Profiles.Where(p => (!p.RequiresAuth || auth is { HasAuth: true }) && !IsClientExcluded(videoId, p.Id)).ToList();
+        if (candidates.Count == 0)
+            candidates = Profiles.Where(p => !p.RequiresAuth || auth is { HasAuth: true }).ToList();
 
-        foreach (var profile in Profiles)
+        foreach (var profile in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            if (profile.RequiresAuth && auth is not { HasAuth: true })
-                continue;
 
             try
             {
@@ -114,12 +177,18 @@ public sealed class InnerTubeStreamProvider
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 lastError = $"{profile.Id}: {ex.Message}";
+                ExcludeClient(videoId, profile.Id);
                 BridgeIssueLogger.Shared.Warn("INNERTUBE", lastError);
             }
         }
 
         if (results.Count == 0)
+        {
+            if (lastError.Contains("Unplayable", StringComparison.OrdinalIgnoreCase)
+                && !lastError.Contains("Sign in", StringComparison.OrdinalIgnoreCase))
+                MarkUnplayable(videoId);
             throw new StreamBridgeException(lastError);
+        }
 
         return results
             .OrderByDescending(s => s.MimeType.Contains("mp4", StringComparison.OrdinalIgnoreCase))
