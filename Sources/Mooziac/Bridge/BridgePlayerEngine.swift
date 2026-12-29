@@ -387,6 +387,11 @@ public final class BridgePlayerEngine {
             queue: .main
         ) { [weak self, weak item] _ in
             guard let self, !self.isCrossfading, itemGeneration == self.playGeneration, item === self.player?.currentItem else { return }
+            let curVid = self.activeQuery?.videoId ?? ""
+            if curVid.isEmpty || self.endTriggeredForVideoId != curVid {
+                if !curVid.isEmpty { self.endTriggeredForVideoId = curVid }
+                RatingPromptManager.shared.recordSongCompleted()
+            }
             self.isPlaying = false
             self.emit()
             if self.isAutoSuggestEnabled || self.nextUpTrack != nil {
@@ -428,6 +433,7 @@ public final class BridgePlayerEngine {
                    !curVid.isEmpty,
                    self.endTriggeredForVideoId != curVid {
                     self.endTriggeredForVideoId = curVid
+                    RatingPromptManager.shared.recordSongCompleted()
                     BridgeIssueLogger.shared.info("PLAYER", "REACHED_REAL_END vid='\(curVid)' dur=\(String(format: "%.1f", self.duration))s rawT=\(String(format: "%.1f", t))s")
                     if NowPlayingManager.shared.currentState.isRepeatOn {
                         self.endTriggeredForVideoId = ""
@@ -533,6 +539,10 @@ public final class BridgePlayerEngine {
                 guard self.isCrossfading, let nextStream = result.stream, let oldPlayer = self.player else {
                     self.isCrossfading = false
                     return
+                }
+                if self.endTriggeredForVideoId != curVid {
+                    self.endTriggeredForVideoId = curVid
+                    RatingPromptManager.shared.recordSongCompleted()
                 }
                 let opts: [String: Any] = nextStream.headers.isEmpty ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": nextStream.headers]
                 let nextItem = AVPlayerItem(asset: AVURLAsset(url: nextStream.url, options: opts))

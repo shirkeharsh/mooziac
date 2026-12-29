@@ -628,6 +628,7 @@ public final class NativeAudioPlayer: NSObject {
         NotificationCenter.default.removeObserver(self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self = self else { return }
+            RatingPromptManager.shared.recordSongCompleted()
             if self.ephemeralTrack != nil {
                 if self.repeatMode == .one {
                     self.seek(to: 0)
