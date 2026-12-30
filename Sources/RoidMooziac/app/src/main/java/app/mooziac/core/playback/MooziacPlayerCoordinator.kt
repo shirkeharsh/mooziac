@@ -1049,6 +1049,37 @@ class MooziacPlayerCoordinator(
                 val held = now < castHoldUntil
                 val duration = remote.durationMs.takeIf { it > 0 } ?: st.durationMs
                 val playing = if (held) st.isPlaying else remote.isPlaying
+                // Keep Android's AudioPipelineState & badge synced to the remote PC stream specs instead of stale phone 48 kHz.
+                val remoteCodec = when {
+                    remote.mimeType.contains("flac", true) -> "FLAC"
+                    remote.mimeType.contains("alac", true) -> "ALAC"
+                    remote.mimeType.contains("wav", true) -> "WAV"
+                    remote.mimeType.contains("opus", true) -> "Opus"
+                    remote.mimeType.contains("mp4", true) || remote.mimeType.contains("aac", true) -> "AAC"
+                    remote.mimeType.contains("mpeg", true) || remote.mimeType.contains("mp3", true) -> "MP3"
+                    else -> ""
+                }
+                if (remote.activeSource.isNotBlank() || remote.sampleRateHz > 0 || remote.bitrateKbps > 0 || remoteCodec.isNotBlank()) {
+                    AudioPipelineState.inputSampleRateHz = remote.sampleRateHz
+                    AudioPipelineState.inputBitDepth = remote.bitDepth
+                    AudioPipelineState.inputBitrateKbps = remote.bitrateKbps
+                    AudioPipelineState.inputCodec = remoteCodec
+                    AudioPipelineState.inputFileSizeBytes = 0L
+                }
+                val remoteFmt = buildList {
+                    if (remote.isLossless && remote.bitDepth >= 24) add("${remote.bitDepth}-bit")
+                    else if (remote.isLossless && remote.bitDepth > 0) add("${remote.bitDepth}-bit")
+                    if (remote.sampleRateHz > 0) {
+                        val khz = remote.sampleRateHz / 1000.0
+                        add(if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else String.format(java.util.Locale.US, "%.1f kHz", khz))
+                    }
+                    if (remoteCodec.isNotBlank()) add(remoteCodec)
+                    else if (remote.qualityLabel.isNotBlank()) add(remote.qualityLabel)
+                    if (remote.bitrateKbps > 0 && !remote.isLossless) add("${remote.bitrateKbps} kbps")
+                }.joinToString(" · ")
+                if (remoteFmt.isNotBlank()) {
+                    (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.media?.playingFormat?.value = remoteFmt
+                }
                 _state.value = st.copy(
                     positionMs = if (held) st.positionMs else remote.positionMs,
                     durationMs = duration,

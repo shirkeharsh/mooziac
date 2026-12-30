@@ -363,6 +363,7 @@ public final class MooziacConnectServer {
         let enabledAddons: [[String: Any]] = addonsEnabled
             ? AddonStreamProvider.shared.addons.filter { $0.enabled }.map { ["id": $0.id, "name": $0.name] }
             : []
+        let effKbps = Int((stream?.actualKbps ?? 0) > 0 ? (stream?.actualKbps ?? 0).rounded() : Double(stream?.bitrateKbps ?? 0))
         var payload: [String: Any] = [
             "type": "state",
             "name": deviceName,
@@ -381,7 +382,13 @@ public final class MooziacConnectServer {
             "routingMode": StreamBridgeResolver.shared.routingMode.rawValue,
             "activeSource": stream?.activeSourceDisplayName ?? "",
             "activeSourceBadge": stream?.provider.badge ?? "",
-            "activeAddonId": (stream?.provider == .addon ? stream?.addonId : nil) ?? ""
+            "activeAddonId": (stream?.provider == .addon ? stream?.addonId : nil) ?? "",
+            "sampleRateHz": stream?.sampleRateHz ?? 0,
+            "bitDepth": stream?.bitDepth ?? 0,
+            "bitrateKbps": effKbps,
+            "mimeType": stream?.mimeType ?? "",
+            "isLossless": stream?.isLossless ?? false,
+            "qualityLabel": stream?.qualityTier ?? ""
         ]
         // While loading a handoff, report the target instead of 0 or the previous song's timing.
         if let pending = pendingTransfer, pending.id == st.videoId {

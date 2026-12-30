@@ -1060,7 +1060,7 @@ fun NowPlayingSheet(
                         // Apple-style sliding bubbly Liquid Glass bottom capsule: Lyrics | Listen Together | Playing Next
                         BottomLiquidDockCapsule(
                             backdrop = if (!lowPower && liveGlass) sheetBackdrop else null,
-                            isLight = tokens.isLightSurface,
+                            isLight = themeStyle.isLightSurface,
                             tint = themeStyle.controlTint.copy(alpha = 0.92f),
                             jamConnected = jamSnap.isConnected,
                             jamTint = jamAccent,
@@ -1233,7 +1233,7 @@ fun NowPlayingSheet(
                 exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.94f, animationSpec = tween(130)),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                val isLightMenu = tokens.isLightSurface
+                val isLightMenu = themeStyle.isLightSurface
                 val menuInk = if (isLightMenu) Color(0xFF141418) else Color.White
                 val menuSubInk = menuInk.copy(alpha = 0.68f)
                 val dividerColor = menuInk.copy(alpha = 0.14f)
@@ -1505,7 +1505,7 @@ fun NowPlayingSheet(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 val preferredOutput by graph.player.preferredOutput.collectAsState()
-                val isLightSheet = tokens.isLightSurface
+                val isLightSheet = themeStyle.isLightSurface
                 val sheetShape = RoundedCornerShape(30.dp)
                 val glassCardMod = if (!lowPower && liveGlass) {
                     Modifier
@@ -3249,7 +3249,7 @@ private fun AudioFormatBadge(
         else -> cleanedParts.take(2).joinToString(" · ").ifBlank { return }
     }
 
-    val isLight = tokens.isLightSurface
+    val isLight = textPrimary.red * 0.299f + textPrimary.green * 0.587f + textPrimary.blue * 0.114f < 0.5f
     val glassFill = if (isLight) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.12f)
     val glassInk = if (isLight) Color(0xFF111115) else textPrimary.copy(alpha = 0.92f)
 

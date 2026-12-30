@@ -479,6 +479,9 @@ public sealed class MooziacConnectServer
                 .Select(a => new { id = a.Id, name = a.Name })
                 .ToArray()
             : [];
+        int effKbps = activeStream is not null
+            ? (int)Math.Round(activeStream.ActualKbps > 0 ? activeStream.ActualKbps : activeStream.BitrateKbps)
+            : 0;
         return JsonSerializer.Serialize(new
         {
             type = "state",
@@ -498,7 +501,13 @@ public sealed class MooziacConnectServer
             routingMode = StreamBridgeResolver.Shared.RoutingMode.ToStorageString(),
             activeSource = activeStream?.ActiveSourceDisplayName ?? "",
             activeSourceBadge = activeStream?.Provider.Badge() ?? "",
-            activeAddonId = activeStream?.Provider == StreamProviderKind.Addon ? (activeStream.AddonId ?? "") : ""
+            activeAddonId = activeStream?.Provider == StreamProviderKind.Addon ? (activeStream.AddonId ?? "") : "",
+            sampleRateHz = activeStream?.SampleRateHz ?? 0,
+            bitDepth = activeStream?.BitDepth ?? 0,
+            bitrateKbps = effKbps,
+            mimeType = activeStream?.MimeType ?? "",
+            isLossless = activeStream?.IsLossless ?? false,
+            qualityLabel = activeStream?.QualityTier ?? ""
         });
     }
 }

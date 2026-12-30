@@ -71,6 +71,12 @@ data class RemotePlaybackState(
     val activeSource: String = "",
     val activeSourceBadge: String = "",
     val activeAddonId: String? = null,
+    val sampleRateHz: Int = 0,
+    val bitDepth: Int = 0,
+    val bitrateKbps: Int = 0,
+    val mimeType: String = "",
+    val isLossless: Boolean = false,
+    val qualityLabel: String = "",
     val error: String? = null,
 )
 
@@ -253,6 +259,12 @@ object MooziacConnectClient {
                             activeSource = obj.optString("activeSource", ""),
                             activeSourceBadge = obj.optString("activeSourceBadge", ""),
                             activeAddonId = rawAddonId.ifBlank { null },
+                            sampleRateHz = obj.optInt("sampleRateHz", 0),
+                            bitDepth = obj.optInt("bitDepth", 0),
+                            bitrateKbps = obj.optInt("bitrateKbps", 0),
+                            mimeType = obj.optString("mimeType", ""),
+                            isLossless = obj.optBoolean("isLossless", false),
+                            qualityLabel = obj.optString("qualityLabel", ""),
                         )
                     }
                 }
