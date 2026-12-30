@@ -143,6 +143,36 @@ public static class YtmInjectedScripts
                         });
                     } catch(e) { JSON.parse = patchedParse; }
                 }
+
+                if (!window.__mooziacYtmAdFastSkip) {
+                    window.__mooziacYtmAdFastSkip = true;
+                    var wasAd = false, mutedBefore = false;
+                    setInterval(function() {
+                        if (window.__mooziacAdShieldEnabled === false) return;
+                        var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                        var v = document.querySelector('video');
+                        if (!p || !v) return;
+                        var isAd = !!(p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+                        if (isAd) {
+                            if (!wasAd) mutedBefore = v.muted;
+                            wasAd = true;
+                            v.muted = true;
+                            try {
+                                if (isFinite(v.duration) && v.duration > 0) {
+                                    if (v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
+                                } else if (v.playbackRate < 16) {
+                                    v.playbackRate = 16;
+                                }
+                            } catch(e) {}
+                            var btn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-ad-overlay-close-button');
+                            if (btn) try { btn.click(); } catch(e) {}
+                        } else if (wasAd) {
+                            wasAd = false;
+                            v.muted = mutedBefore;
+                            try { if (v.playbackRate > 2) v.playbackRate = 1; } catch(e) {}
+                        }
+                    }, 400);
+                }
             } catch(e) {}
         })();
         """;

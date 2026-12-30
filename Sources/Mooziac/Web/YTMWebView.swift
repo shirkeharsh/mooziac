@@ -198,7 +198,14 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
         if #available(macOS 14.0, *) {
             config.preferences.inactiveSchedulingPolicy = .throttle
         }
+        if #available(macOS 15.4, *) {
+            config.webExtensionController = WebExtensionManager.shared.webExtensionController
+        }
         config.preferences.setValue(false, forKey: "developerExtrasEnabled")
+
+        if YouTubeSettings.shared.isAdBlockEnabled {
+            YouTubeAdBlocker.configure(userContentController: config.userContentController)
+        }
         
         // YouTube Ad Shield Bootstrap Script (atDocumentStart, mainFrameOnly):
         // Uses a Function.prototype.toString mask to remain undetected by YouTube's anti-adblock,
@@ -756,7 +763,12 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
             { "trigger": { "url-filter": ".*mobileads\\\\.google\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
             { "trigger": { "url-filter": ".*adsafeprotected\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
             { "trigger": { "url-filter": ".*scorecardresearch\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
-            { "trigger": { "url-filter": ".*quantserve\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } }
+            { "trigger": { "url-filter": ".*quantserve\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
+            { "trigger": { "url-filter": ".*adservice\\\\.google\\\\..*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
+            { "trigger": { "url-filter": ".*pagead2\\\\.googlesyndication\\\\.com.*", "unless-domain": ["*accounts.google.com", "*myaccount.google.com"] }, "action": { "type": "block" } },
+            { "trigger": { "url-filter": ".*youtube\\\\.com/pagead/.*" }, "action": { "type": "block" } },
+            { "trigger": { "url-filter": ".*youtube\\\\.com/api/stats/ads.*" }, "action": { "type": "block" } },
+            { "trigger": { "url-filter": ".*youtube\\\\.com/ptracking.*" }, "action": { "type": "block" } }
         ]
         """
 

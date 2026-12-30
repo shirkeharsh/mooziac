@@ -140,11 +140,12 @@ public final class YouTubeSettings {
     })();
     """
 
-    /// When signed in to a Google/YouTube account and the user has not manually
-    /// overridden Ad Blocker, default Ad Blocker to OFF once (keeping SponsorBlock ON).
-    /// The user can always turn Ad Blocker back ON from Quick Controls or the Shield menu.
-    public func applySignedInDefaultsIfNeeded() {
-        guard !hasUserExplicitlySetAdBlock,
+    /// Only disable Ad Blocker automatically when the signed-in account is actually
+    /// YouTube Premium (and the user has not manually overridden Ad Blocker).
+    /// Non-Premium signed-in accounts keep Ad Blocker ON.
+    public func applySignedInDefaultsIfNeeded(isPremium: Bool = false) {
+        guard isPremium,
+              !hasUserExplicitlySetAdBlock,
               !defaults.bool(forKey: Keys.hasAppliedPremiumDefault) else { return }
         defaults.set(true, forKey: Keys.hasAppliedPremiumDefault)
         defaults.set(false, forKey: Keys.isAdBlockEnabled)
@@ -152,7 +153,7 @@ public final class YouTubeSettings {
     }
 
     public func applyPremiumDefaultsIfNeeded() {
-        applySignedInDefaultsIfNeeded()
+        applySignedInDefaultsIfNeeded(isPremium: true)
     }
 
     public func restoreAdBlockDefaultOnSignOutIfNeeded() {

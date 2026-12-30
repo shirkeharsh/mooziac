@@ -99,14 +99,21 @@ public enum YouTubeAdBlocker {
                 }
 
                 if (isAd) {
+                    if (window.__mooziacAdShieldEnabled === false) return;
                     if (!wasAdPlaying) { mutedBeforeAd = video.muted; }
                     wasAdPlaying = true;
-                    // Instantly mute ad audio so user never hears ad blip
+                    // Mute, fast-forward to end, and click any skip control immediately.
                     video.muted = true;
+                    try {
+                        if (isFinite(video.duration) && video.duration > 0) {
+                            if (video.currentTime < video.duration - 0.1) {
+                                video.currentTime = video.duration;
+                            }
+                        } else if (video.playbackRate < 16) {
+                            video.playbackRate = 16;
+                        }
+                    } catch(e) {}
 
-                    // Respect YouTube's ad timing. Only use its own skip control once it is
-                    // visible and enabled; forced skips and accelerated playback can trigger
-                    // YouTube's "Experiencing interruptions" recovery flow.
                     var skipSelectors = [
                         '.ytp-ad-skip-button-modern',
                         '.ytp-skip-ad-button',
@@ -130,9 +137,10 @@ public enum YouTubeAdBlocker {
                         }
                     }
                 } else if (wasAdPlaying) {
-                    // Ad ended: restore the prior mute state; YouTube controls resuming playback.
+                    // Ad ended: restore prior mute state and normal playback rate.
                     wasAdPlaying = false;
                     video.muted = mutedBeforeAd;
+                    try { if (video.playbackRate > 2) video.playbackRate = 1; } catch(e) {}
                 }
             }
 

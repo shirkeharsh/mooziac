@@ -26,7 +26,9 @@ public sealed partial class YTMWebView : UserControl
         "mobileads.google.com",
         "adsafeprotected.com",
         "scorecardresearch.com",
-        "quantserve.com"
+        "quantserve.com",
+        "adservice.google.com",
+        "pagead2.googlesyndication.com"
     ];
 
     private bool _initialized;
