@@ -128,13 +128,28 @@ public sealed class UpdateManager
         return (hasUpdate, string.IsNullOrEmpty(asset.TagName) ? "ci-latest" : asset.TagName, asset.DownloadUrl);
     }
 
+    [global::System.Runtime.InteropServices.DllImport("user32.dll", CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    private static void ShowUpdateInfoDialog(string title, string message)
+    {
+        if (Program.IsHeadless) return;
+        _ = Task.Run(() =>
+        {
+            try { MessageBoxW(IntPtr.Zero, message, title, 0x00000040 | 0x00010000); } catch { }
+        });
+    }
+
     public async Task CheckAndStageUpdateAsync(bool userInitiated = false, CancellationToken ct = default)
     {
         if (Program.IsHeadless) return;
         if (!TryGetStandaloneExecutablePath(out string exePath))
         {
             if (userInitiated)
+            {
                 SetStatus(UpdateStage.Failed, "Self-update only applies to standalone Mooziac.exe", 0);
+                ShowUpdateInfoDialog("Check for Updates", "In-app auto-update applies to standalone Mooziac.exe. Visit github.com/shirkeharsh/mooziac/releases to check manually.");
+            }
             return;
         }
 
@@ -164,6 +179,8 @@ public sealed class UpdateManager
             {
                 SetStatus(userInitiated ? UpdateStage.Failed : UpdateStage.Idle,
                     userInitiated ? "Could not reach GitHub update feed" : "Automatic updates active", 0);
+                if (userInitiated)
+                    ShowUpdateInfoDialog("Update Check Failed", "Could not reach GitHub to check for updates. Please check your internet connection and try again.");
                 return;
             }
 
@@ -172,6 +189,8 @@ public sealed class UpdateManager
             if (!UpdateReleaseLogic.IsUpdateAvailable(currentSha, currentWriteUtc, asset, CurrentVersion))
             {
                 SetStatus(UpdateStage.UpToDate, "You're on the latest build", 1.0);
+                if (userInitiated)
+                    ShowUpdateInfoDialog("Mooziac is Up to Date", $"You're already running the latest version (v{CurrentVersion}).");
                 return;
             }
 

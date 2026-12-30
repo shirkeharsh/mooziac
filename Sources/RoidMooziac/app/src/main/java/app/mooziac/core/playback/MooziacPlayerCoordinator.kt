@@ -1056,6 +1056,8 @@ class MooziacPlayerCoordinator(
                     playWhenReady = playing,
                     isLoading = false,
                     isBuffering = false,
+                    activeQualitySource = remote.activeSource.ifBlank { st.activeQualitySource },
+                    activeAddonId = if (remote.activeSource.isNotBlank()) remote.activeAddonId else st.activeAddonId,
                 )
                 if (held || duration < 10_000L) return@collect
                 // Move to the phone's next song just before the desktop picks one of its own.
@@ -1604,6 +1606,10 @@ class MooziacPlayerCoordinator(
 
     /** Re-runs external lossless / JioSaavn upgrade on demand for the currently playing track. */
     fun upgradeCurrentTrackQuality() {
+        if (casting.value) {
+            app.mooziac.core.connect.MooziacConnectClient.switchSource("auto")
+            return
+        }
         val track = _state.value.currentTrack ?: return
         if (track.isLocal || _state.value.isVideoMode) return
         val artUri = track.artworkUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
@@ -1612,6 +1618,10 @@ class MooziacPlayerCoordinator(
 
     /** Switches the live stream instantly at the current playback position between auto, addon:<id>, addon, saavn, and ytm. */
     fun switchCurrentStreamSource(targetSource: String) {
+        if (casting.value) {
+            app.mooziac.core.connect.MooziacConnectClient.switchSource(targetSource)
+            return
+        }
         val track = _state.value.currentTrack ?: return
         if (track.isLocal || _state.value.isVideoMode) return
         losslessUpgradeJob?.cancel()

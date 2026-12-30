@@ -360,11 +360,12 @@ internal fun AudioOutputIconButton(
     val hasActiveExternal = isExternalDevice && activeType != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
     if (!isActiveCasting && !hasActiveExternal && !remoteState.connected) return
 
-    val showLaptopIcon = isActiveCasting || (!hasActiveExternal && remoteState.connected)
-    val isBluetoothEarbuds = !showLaptopIcon && isLikelyEarbuds(activeName, activeType)
+    val showLaptopIcon = isActiveCasting
+    val isBluetoothEarbuds = !showLaptopIcon && hasActiveExternal && isLikelyEarbuds(activeName, activeType)
     val iconTint = if (isActiveCasting) tokens.accent else tint
     val icon = when {
         showLaptopIcon -> Icons.Rounded.Laptop
+        !hasActiveExternal -> Icons.Rounded.PhoneAndroid
         activeType == AudioDeviceInfo.TYPE_USB_HEADSET || activeType == AudioDeviceInfo.TYPE_USB_DEVICE -> Icons.Rounded.Usb
         isLikelySpeaker(activeName, activeType) -> Icons.Rounded.Speaker
         isLikelyOverEar(activeName, activeType) -> Icons.Rounded.Headphones
@@ -383,7 +384,7 @@ internal fun AudioOutputIconButton(
         } else {
             Icon(
                 imageVector = icon,
-                contentDescription = if (isActiveCasting) remoteState.deviceName else activeLabel,
+                contentDescription = if (isActiveCasting) remoteState.deviceName else if (hasActiveExternal) activeLabel else "This phone",
                 tint = iconTint,
                 modifier = Modifier.size(19.dp),
             )

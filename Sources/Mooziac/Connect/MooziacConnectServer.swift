@@ -298,6 +298,12 @@ public final class MooziacConnectServer {
                         self.pendingTransfer = nil
                     }
                 }
+            case "switch_source":
+                if let sourceKey = obj["source"] as? String, !sourceKey.isEmpty {
+                    BridgePlayerEngine.shared.switchStreamSource(sourceKey) { [weak self] _, _ in
+                        self?.broadcastState()
+                    }
+                }
             default:
                 break
             }
@@ -352,6 +358,11 @@ public final class MooziacConnectServer {
 
     private func buildStatePayload() -> [String: Any] {
         let st = NowPlayingManager.shared.currentState
+        let stream = BridgePlayerEngine.shared.activeStream
+        let addonsEnabled = AddonStreamProvider.shared.isEnabled
+        let enabledAddons: [[String: Any]] = addonsEnabled
+            ? AddonStreamProvider.shared.addons.filter { $0.enabled }.map { ["id": $0.id, "name": $0.name] }
+            : []
         var payload: [String: Any] = [
             "type": "state",
             "name": deviceName,
@@ -363,7 +374,14 @@ public final class MooziacConnectServer {
             "isPlaying": st.isPlaying,
             "positionMs": Int64(max(0, st.currentTime * 1000)),
             "durationMs": Int64(max(0, st.duration * 1000)),
-            "volume": Double(max(0.0, min(1.0, AppVolumeManager.shared.getEffectiveVolume())))
+            "volume": Double(max(0.0, min(1.0, AppVolumeManager.shared.getEffectiveVolume()))),
+            "addons": enabledAddons,
+            "addonsEnabled": addonsEnabled,
+            "jioSaavnEnabled": StreamBridgeResolver.shared.isJioSaavnEnabled,
+            "routingMode": StreamBridgeResolver.shared.routingMode.rawValue,
+            "activeSource": stream?.activeSourceDisplayName ?? "",
+            "activeSourceBadge": stream?.provider.badge ?? "",
+            "activeAddonId": (stream?.provider == .addon ? stream?.addonId : nil) ?? ""
         ]
         // While loading a handoff, report the target instead of 0 or the previous song's timing.
         if let pending = pendingTransfer, pending.id == st.videoId {

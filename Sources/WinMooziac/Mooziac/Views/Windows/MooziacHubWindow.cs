@@ -1087,11 +1087,82 @@ public sealed class MooziacHubWindow : WindowEx
         _ => "Search..."
     };
 
+    private bool _fetchingAccountAvatar;
+    private string? _appliedAccountAvatarUrl;
+
     private void RefreshLoginStatus()
     {
         bool ok = WebViewTokenBridge.Shared.HasValidAuth;
-        _accountTitleTb.Text = ok ? "Signed In" : "Sign In";
+        string? identity = ok ? AccountSessionManager.Shared.DisplayIdentity : null;
+        _accountTitleTb.Text = ok ? (identity ?? "Signed In") : "Sign In";
         _loginStatusTb.Text = ok ? "Google Account · Synced" : "Tap to sign in";
+
+        if (ok)
+        {
+            string? cachedUrl = AccountSessionManager.Shared.CachedAvatarUrl;
+            if (!string.IsNullOrEmpty(cachedUrl))
+            {
+                ApplyAccountAvatarUrl(cachedUrl);
+            }
+            else if (!_fetchingAccountAvatar)
+            {
+                _ = FetchAccountAvatarAsync();
+            }
+        }
+        else
+        {
+            _appliedAccountAvatarUrl = null;
+            _accountAvatar.Background = new SolidColorBrush(_tokens.PillBg);
+            _accountIcon.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ApplyAccountAvatarUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (_appliedAccountAvatarUrl == url && _accountAvatar.Background is ImageBrush) return;
+        try
+        {
+            _accountAvatar.Background = new ImageBrush
+            {
+                ImageSource = new BitmapImage(new Uri(url)),
+                Stretch = Stretch.UniformToFill
+            };
+            _accountIcon.Visibility = Visibility.Collapsed;
+            _appliedAccountAvatarUrl = url;
+        }
+        catch
+        {
+            _accountIcon.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task FetchAccountAvatarAsync()
+    {
+        if (_fetchingAccountAvatar) return;
+        _fetchingAccountAvatar = true;
+        try
+        {
+            var (avatarUrl, displayName) = await YtmClient.Shared.FetchAccountMenuInfoAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(displayName))
+                AccountSessionManager.Shared.UpdateDisplayIdentity(displayName);
+            if (!string.IsNullOrEmpty(avatarUrl))
+                AccountSessionManager.Shared.CachedAvatarUrl = avatarUrl;
+
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!WebViewTokenBridge.Shared.HasValidAuth) return;
+                if (!string.IsNullOrEmpty(displayName))
+                    _accountTitleTb.Text = displayName;
+                if (!string.IsNullOrEmpty(avatarUrl))
+                    ApplyAccountAvatarUrl(avatarUrl);
+            });
+        }
+        catch { }
+        finally
+        {
+            _fetchingAccountAvatar = false;
+        }
     }
 
     private void ApplyTheme()
@@ -1112,7 +1183,8 @@ public sealed class MooziacHubWindow : WindowEx
         _loginStatusTb.Foreground = secondaryBrush;
         _accountIcon.Foreground = primaryBrush;
         _accountChevron.Foreground = tertiaryBrush;
-        _accountAvatar.Background = new SolidColorBrush(_tokens.PillBg);
+        if (!WebViewTokenBridge.Shared.HasValidAuth || string.IsNullOrEmpty(_appliedAccountAvatarUrl) || _accountAvatar.Background is not ImageBrush)
+            _accountAvatar.Background = new SolidColorBrush(_tokens.PillBg);
 
         _searchBarHost.Background = new SolidColorBrush(_tokens.CardBg);
         _searchBarHost.BorderBrush = new SolidColorBrush(_tokens.Divider);

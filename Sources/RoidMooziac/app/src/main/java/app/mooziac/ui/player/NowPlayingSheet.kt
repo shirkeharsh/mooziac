@@ -1237,14 +1237,32 @@ fun NowPlayingSheet(
                 val menuInk = if (isLightMenu) Color(0xFF141418) else Color.White
                 val menuSubInk = menuInk.copy(alpha = 0.68f)
                 val dividerColor = menuInk.copy(alpha = 0.14f)
-                val activeSrcLabel = state.activeQualitySource ?: "YouTube"
-                val enabledAddons = remember(context, showQualityGlassMenu) {
-                    if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context)) {
+                val isRemoteCasting by graph.player.casting.collectAsState()
+                val remoteConnectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
+                val useRemoteSource = isRemoteCasting && remoteConnectState.connected
+                val activeSrcLabel = if (useRemoteSource && remoteConnectState.activeSource.isNotBlank()) {
+                    remoteConnectState.activeSource
+                } else {
+                    state.activeQualitySource ?: "YouTube"
+                }
+                val activeAddonSelectionId = if (useRemoteSource) remoteConnectState.activeAddonId else state.activeAddonId
+                val enabledAddons = remember(context, showQualityGlassMenu, useRemoteSource, remoteConnectState.addons) {
+                    if (useRemoteSource) {
+                        remoteConnectState.addons.map { ra ->
+                            app.mooziac.core.stream.AudioAddon(
+                                id = ra.id,
+                                name = ra.name,
+                                url = "",
+                                enabled = true,
+                            )
+                        }
+                    } else if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context)) {
                         app.mooziac.core.stream.ExternalAudioProvider.listAddons(context).filter { it.enabled }
                     } else emptyList()
                 }
-                val hasSaavn = remember(context, showQualityGlassMenu) {
-                    app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)
+                val hasSaavn = remember(context, showQualityGlassMenu, useRemoteSource, remoteConnectState.jioSaavnEnabled) {
+                    if (useRemoteSource) remoteConnectState.jioSaavnEnabled
+                    else app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)
                 }
                 val menuScope = rememberCoroutineScope()
                 val menuDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -1435,13 +1453,14 @@ fun NowPlayingSheet(
                         GlassMenuItem(
                             title = "Auto (Best Quality)",
                             subtitle = "Verified addons → YouTube",
-                            selected = state.activeAddonId == null && !activeSrcLabel.contains("YouTube", true) && !activeSrcLabel.contains("Saavn", true),
+                            selected = activeAddonSelectionId == null && !activeSrcLabel.contains("YouTube", true) && !activeSrcLabel.contains("Saavn", true),
                         ) { graph.player.switchCurrentStreamSource("auto") }
 
                         enabledAddons.forEach { addon ->
-                            val rt = app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
-                            val trunc = app.mooziac.core.stream.ExternalAudioProvider.isTrackTruncated(addon.id, track.id)
+                            val rt = if (useRemoteSource) null else app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
+                            val trunc = if (useRemoteSource) false else app.mooziac.core.stream.ExternalAudioProvider.isTrackTruncated(addon.id, track.id)
                             val note = when {
+                                useRemoteSource -> "${remoteConnectState.deviceName.ifBlank { "PC" }} addon"
                                 trunc -> rt?.message ?: "4 MB cap — skipped"
                                 !rt?.message.isNullOrBlank() -> rt.message
                                 else -> "External addon"
@@ -1449,7 +1468,7 @@ fun NowPlayingSheet(
                             GlassMenuItem(
                                 title = addon.name,
                                 subtitle = note,
-                                selected = state.activeAddonId == addon.id,
+                                selected = activeAddonSelectionId == addon.id,
                             ) { graph.player.switchCurrentStreamSource("addon:${addon.id}") }
                         }
 
@@ -2771,12 +2790,27 @@ private fun AudioPipelineContent(
     val tileBorder = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
     val warnBg = if (isLight) Color(0x1ED97706) else Color(0x22FFD166)
     val warnInk = if (isLight) Color(0xFF92400E) else Color(0xFFFFD166)
-    val enabledAddons = remember(context) {
-        if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context))
+    val isRemoteCasting by graph.player.casting.collectAsState()
+    val remoteConnectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
+    val useRemoteSource = isRemoteCasting && remoteConnectState.connected
+    val enabledAddons = remember(context, useRemoteSource, remoteConnectState.addons) {
+        if (useRemoteSource) {
+            remoteConnectState.addons.map { ra ->
+                app.mooziac.core.stream.AudioAddon(
+                    id = ra.id,
+                    name = ra.name,
+                    url = "",
+                    enabled = true,
+                )
+            }
+        } else if (app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context))
             app.mooziac.core.stream.ExternalAudioProvider.listAddons(context).filter { it.enabled }
         else emptyList()
     }
-    val hasSaavn = remember(context) { app.mooziac.core.stream.JioSaavnProvider.isEnabled(context) }
+    val hasSaavn = remember(context, useRemoteSource, remoteConnectState.jioSaavnEnabled) {
+        if (useRemoteSource) remoteConnectState.jioSaavnEnabled
+        else app.mooziac.core.stream.JioSaavnProvider.isEnabled(context)
+    }
 
     val formatDisplay = inCodec.ifBlank {
         when {
@@ -2863,8 +2897,9 @@ private fun AudioPipelineContent(
             if (track.isLocal) emptyList() else buildList {
                 add(Triple("auto", "Auto (Best)", "Verified addons → best fallback"))
                 enabledAddons.forEach { addon ->
-                    val rt = app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
-                    val note = rt?.message?.takeIf { it.isNotBlank() } ?: "External addon"
+                    val rt = if (useRemoteSource) null else app.mooziac.core.stream.ExternalAudioProvider.runtimeStatus(addon.id)
+                    val note = if (useRemoteSource) "${remoteConnectState.deviceName.ifBlank { "PC" }} addon"
+                        else rt?.message?.takeIf { it.isNotBlank() } ?: "External addon"
                     add(Triple("addon:${addon.id}", addon.name, note))
                 }
                 if (hasSaavn) add(Triple("saavn", "JioSaavn", "Fallback / manual · may change version"))

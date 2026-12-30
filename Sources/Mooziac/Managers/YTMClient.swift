@@ -1736,4 +1736,60 @@ public final class YTMClient {
         }
         task.resume()
     }
+
+    /// Direct cookie-authenticated account lookup (0 MB WebView) returning avatar URL and display name.
+    public func fetchAccountMenuInfo(completion: @escaping (_ avatarURL: URL?, _ displayName: String?) -> Void) {
+        post(endpoint: "account/account_menu", payload: [:]) { result in
+            guard case .success(let json) = result else {
+                DispatchQueue.main.async { completion(nil, nil) }
+                return
+            }
+            let avatarURL = Self.extractAccountAvatarURL(from: json)
+            let displayName = Self.extractAccountDisplayName(from: json)
+            DispatchQueue.main.async { completion(avatarURL, displayName) }
+        }
+    }
+
+    private static func extractAccountAvatarURL(from node: Any) -> URL? {
+        if let dict = node as? [String: Any] {
+            if let photo = dict["accountPhoto"] as? [String: Any],
+               let thumbs = photo["thumbnails"] as? [[String: Any]],
+               let raw = thumbs.last?["url"] as? String {
+                let normalized = raw.hasPrefix("//") ? "https:\(raw)" : raw
+                if let url = URL(string: normalized), normalized.hasPrefix("http") {
+                    return url
+                }
+            }
+            for (_, v) in dict {
+                if let found = extractAccountAvatarURL(from: v) { return found }
+            }
+        } else if let arr = node as? [Any] {
+            for item in arr {
+                if let found = extractAccountAvatarURL(from: item) { return found }
+            }
+        }
+        return nil
+    }
+
+    private static func extractAccountDisplayName(from node: Any) -> String? {
+        if let dict = node as? [String: Any] {
+            if let nameObj = dict["accountName"] as? [String: Any] {
+                if let simple = nameObj["simpleText"] as? String, !simple.isEmpty {
+                    return simple.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let runs = nameObj["runs"] as? [[String: Any]] {
+                    let text = runs.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { return text }
+                }
+            }
+            for (_, v) in dict {
+                if let found = extractAccountDisplayName(from: v) { return found }
+            }
+        } else if let arr = node as? [Any] {
+            for item in arr {
+                if let found = extractAccountDisplayName(from: item) { return found }
+            }
+        }
+        return nil
+    }
 }

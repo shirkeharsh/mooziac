@@ -1602,37 +1602,52 @@ public final class LiquidGlassDockWindowController: NSWindowController, NSWindow
         if cachedAccountAvatarImage != nil { return }
         isFetchingAccountAvatar = true
 
-        let js = """
-        (function() {
-            try {
-                var sels = [
-                    'ytmusic-settings-button img',
-                    'ytmusic-account-chip-renderer img',
-                    '#avatar-btn img',
-                    'yt-img-shadow#avatar img',
-                    'img[src*="googleusercontent.com"]',
-                    'img[src*="ggpht.com"]'
-                ];
-                for (var i = 0; i < sels.length; i++) {
-                    var el = document.querySelector(sels[i]);
-                    if (el && el.src && el.src.indexOf('http') === 0) return el.src;
-                }
-                return '';
-            } catch(e) { return ''; }
-        })();
-        """
-        NowPlayingManager.shared.evaluateJSWithResult(js) { [weak self] result in
+        // Primary: direct HTTP account/account_menu using signed-in cookies (works with 0 MB WebView playback!)
+        YTMClient.shared.fetchAccountMenuInfo { [weak self] avatarURL, displayName in
             guard let self else { return }
-            if let str = result as? String, let url = URL(string: str), !str.isEmpty {
-                self.downloadAccountAvatar(from: url)
+            if let displayName, !displayName.isEmpty {
+                AccountSessionManager.shared.updateDisplayIdentity(displayName)
+                let signedIn = LikedSongsManager.shared.isSignedIn
+                self.accountCard.configure(signedIn: signedIn, identity: displayName, avatarImage: self.cachedAccountAvatarImage, palette: self.palette)
+            }
+            if let avatarURL {
+                self.downloadAccountAvatar(from: avatarURL)
                 return
             }
-            InnerTubeClient.shared.fetchAccountInfo { [weak self] avatarURL, _ in
+
+            // Fallback: inspect live WebView DOM or InnerTubeClient if available
+            let js = """
+            (function() {
+                try {
+                    var sels = [
+                        'ytmusic-settings-button img',
+                        'ytmusic-account-chip-renderer img',
+                        '#avatar-btn img',
+                        'yt-img-shadow#avatar img',
+                        'img[src*="googleusercontent.com"]',
+                        'img[src*="ggpht.com"]'
+                    ];
+                    for (var i = 0; i < sels.length; i++) {
+                        var el = document.querySelector(sels[i]);
+                        if (el && el.src && el.src.indexOf('http') === 0) return el.src;
+                    }
+                    return '';
+                } catch(e) { return ''; }
+            })();
+            """
+            NowPlayingManager.shared.evaluateJSWithResult(js) { [weak self] result in
                 guard let self else { return }
-                if let avatarURL {
-                    self.downloadAccountAvatar(from: avatarURL)
-                } else {
-                    self.isFetchingAccountAvatar = false
+                if let str = result as? String, let url = URL(string: str), !str.isEmpty {
+                    self.downloadAccountAvatar(from: url)
+                    return
+                }
+                InnerTubeClient.shared.fetchAccountInfo { [weak self] fallbackURL, _ in
+                    guard let self else { return }
+                    if let fallbackURL {
+                        self.downloadAccountAvatar(from: fallbackURL)
+                    } else {
+                        self.isFetchingAccountAvatar = false
+                    }
                 }
             }
         }

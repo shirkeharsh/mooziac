@@ -45,6 +45,11 @@ data class SavedConnectDevice(
     val pin: String = "",
 )
 
+data class RemoteAddonInfo(
+    val id: String,
+    val name: String,
+)
+
 data class RemotePlaybackState(
     val connected: Boolean = false,
     val host: String = "",
@@ -59,6 +64,13 @@ data class RemotePlaybackState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val volume: Float = 1f,
+    val addons: List<RemoteAddonInfo> = emptyList(),
+    val addonsEnabled: Boolean = false,
+    val jioSaavnEnabled: Boolean = false,
+    val routingMode: String = "auto",
+    val activeSource: String = "",
+    val activeSourceBadge: String = "",
+    val activeAddonId: String? = null,
     val error: String? = null,
 )
 
@@ -206,6 +218,20 @@ object MooziacConnectClient {
                         } else {
                             incomingVol
                         }
+                        val remoteAddons = buildList {
+                            val arr = obj.optJSONArray("addons")
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val ao = arr.optJSONObject(i) ?: continue
+                                    val aid = ao.optString("id").trim()
+                                    val aname = ao.optString("name").trim()
+                                    if (aid.isNotEmpty() && aname.isNotEmpty()) {
+                                        add(RemoteAddonInfo(id = aid, name = aname))
+                                    }
+                                }
+                            }
+                        }
+                        val rawAddonId = obj.optString("activeAddonId", "").trim()
                         _state.value = RemotePlaybackState(
                             connected = true,
                             host = cleanHost,
@@ -220,6 +246,13 @@ object MooziacConnectClient {
                             positionMs = obj.optLong("positionMs", 0L),
                             durationMs = obj.optLong("durationMs", 0L),
                             volume = effectiveVol,
+                            addons = remoteAddons,
+                            addonsEnabled = obj.optBoolean("addonsEnabled", remoteAddons.isNotEmpty()),
+                            jioSaavnEnabled = obj.optBoolean("jioSaavnEnabled", false),
+                            routingMode = obj.optString("routingMode", "auto"),
+                            activeSource = obj.optString("activeSource", ""),
+                            activeSourceBadge = obj.optString("activeSourceBadge", ""),
+                            activeAddonId = rawAddonId.ifBlank { null },
                         )
                     }
                 }
@@ -259,6 +292,18 @@ object MooziacConnectClient {
             if (!title.isNullOrBlank()) obj.put("title", title)
             if (!artist.isNullOrBlank()) obj.put("artist", artist)
             sendJsonInternal(obj)
+        }
+    }
+
+    fun switchSource(sourceKey: String) {
+        if (sourceKey.isBlank()) return
+        sendScope.launch {
+            sendJsonInternal(
+                JSONObject()
+                    .put("type", "cmd")
+                    .put("action", "switch_source")
+                    .put("source", sourceKey),
+            )
         }
     }
 

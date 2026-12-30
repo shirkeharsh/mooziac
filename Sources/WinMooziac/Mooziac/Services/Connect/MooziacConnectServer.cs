@@ -5,8 +5,10 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Mooziac.Core.Services.Bridge;
 using Mooziac.Core.Settings;
 using Mooziac.Services.Audio;
+using Mooziac.Services.Bridge;
 using Mooziac.Services.Playback;
 
 namespace Mooziac.Services.Connect;
@@ -244,6 +246,7 @@ public sealed class MooziacConnectServer
             bool isPlayingArg = hasIsPlaying ? ipp.GetBoolean() : true;
             double? posMsArg = root.TryGetProperty("positionMs", out var pmp) && pmp.TryGetDouble(out double pmd) ? pmd : null;
             double? volArg = root.TryGetProperty("volume", out var volp) && volp.TryGetDouble(out double vold) ? vold : null;
+            string sourceKey = root.TryGetProperty("source", out var sp) ? sp.GetString() ?? "" : "";
 
             // Always marshal onto the WinUI UI thread so CoreWebView2, SMTC, and UI observers never hit RPC_E_WRONG_THREAD.
             NowPlayingManager.Shared.Enqueue(() =>
@@ -300,6 +303,10 @@ public sealed class MooziacConnectServer
                                 _pendingTransfer = null;
                             }
                         }
+                        break;
+                    case "switch_source":
+                        if (!string.IsNullOrEmpty(sourceKey))
+                            _ = BridgePlayerEngine.Shared.SwitchStreamSourceAsync(sourceKey);
                         break;
                 }
             });
@@ -464,6 +471,14 @@ public sealed class MooziacConnectServer
             durMs = 0;
             isPlaying = pending.ShouldPlay;
         }
+        var activeStream = BridgePlayerEngine.Shared.ActiveStream;
+        bool addonsEnabled = AddonStreamProvider.Shared.IsEnabled;
+        var enabledAddons = addonsEnabled
+            ? AddonStreamProvider.Shared.Addons
+                .Where(a => a.Enabled)
+                .Select(a => new { id = a.Id, name = a.Name })
+                .ToArray()
+            : [];
         return JsonSerializer.Serialize(new
         {
             type = "state",
@@ -476,7 +491,14 @@ public sealed class MooziacConnectServer
             isPlaying,
             positionMs = posMs,
             durationMs = durMs,
-            volume = Math.Round(vol, 3)
+            volume = Math.Round(vol, 3),
+            addons = enabledAddons,
+            addonsEnabled,
+            jioSaavnEnabled = StreamBridgeResolver.Shared.IsJioSaavnEnabled,
+            routingMode = StreamBridgeResolver.Shared.RoutingMode.ToStorageString(),
+            activeSource = activeStream?.ActiveSourceDisplayName ?? "",
+            activeSourceBadge = activeStream?.Provider.Badge() ?? "",
+            activeAddonId = activeStream?.Provider == StreamProviderKind.Addon ? (activeStream.AddonId ?? "") : ""
         });
     }
 }

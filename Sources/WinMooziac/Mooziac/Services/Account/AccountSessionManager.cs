@@ -23,6 +23,8 @@ public sealed class AccountSessionManager
         SettingsService.Shared.Read(d =>
             string.IsNullOrWhiteSpace(d.AccountDisplayIdentity) ? null : d.AccountDisplayIdentity.Trim());
 
+    public string? CachedAvatarUrl { get; set; }
+
     public void AttachCookieManager(CoreWebView2CookieManager manager, DispatcherQueue? dispatcherQueue = null)
     {
         _cookieManager = manager;
@@ -115,6 +117,7 @@ public sealed class AccountSessionManager
             }
             catch { }
         }
+        CachedAvatarUrl = null;
         SettingsService.Shared.Update(d => d.AccountDisplayIdentity = null, "accountDisplayIdentity");
     }
 

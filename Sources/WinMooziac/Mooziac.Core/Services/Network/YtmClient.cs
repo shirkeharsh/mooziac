@@ -548,4 +548,96 @@ public sealed class YtmClient
         using var nextDoc = await PostAsync("next", body, ct);
         return YtmJsonParsers.ParseWatchNextQueue(nextDoc.RootElement);
     }
+
+    public async Task<(string? AvatarUrl, string? DisplayName)> FetchAccountMenuInfoAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var doc = await PostAsync("account/account_menu", [], ct);
+            string? avatarUrl = FindAccountAvatarUrl(doc.RootElement);
+            string? displayName = FindAccountDisplayName(doc.RootElement);
+            return (avatarUrl, displayName);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static string? FindAccountAvatarUrl(JsonElement el)
+    {
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            if (el.TryGetProperty("accountPhoto", out var photo) &&
+                photo.ValueKind == JsonValueKind.Object &&
+                photo.TryGetProperty("thumbnails", out var thumbs) &&
+                thumbs.ValueKind == JsonValueKind.Array &&
+                thumbs.GetArrayLength() > 0)
+            {
+                var last = thumbs[thumbs.GetArrayLength() - 1];
+                if (last.ValueKind == JsonValueKind.Object &&
+                    last.TryGetProperty("url", out var urlProp) &&
+                    urlProp.ValueKind == JsonValueKind.String)
+                {
+                    string raw = urlProp.GetString() ?? "";
+                    if (raw.StartsWith("//", StringComparison.Ordinal)) raw = "https:" + raw;
+                    if (raw.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return raw;
+                }
+            }
+            foreach (var prop in el.EnumerateObject())
+            {
+                string? found = FindAccountAvatarUrl(prop.Value);
+                if (!string.IsNullOrEmpty(found)) return found;
+            }
+        }
+        else if (el.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in el.EnumerateArray())
+            {
+                string? found = FindAccountAvatarUrl(item);
+                if (!string.IsNullOrEmpty(found)) return found;
+            }
+        }
+        return null;
+    }
+
+    private static string? FindAccountDisplayName(JsonElement el)
+    {
+        if (el.ValueKind == JsonValueKind.Object)
+        {
+            if (el.TryGetProperty("accountName", out var nameObj) && nameObj.ValueKind == JsonValueKind.Object)
+            {
+                if (nameObj.TryGetProperty("simpleText", out var st) && st.ValueKind == JsonValueKind.String)
+                {
+                    string? s = st.GetString()?.Trim();
+                    if (!string.IsNullOrEmpty(s)) return s;
+                }
+                if (nameObj.TryGetProperty("runs", out var runs) && runs.ValueKind == JsonValueKind.Array)
+                {
+                    var sb = new StringBuilder();
+                    foreach (var r in runs.EnumerateArray())
+                    {
+                        if (r.ValueKind == JsonValueKind.Object && r.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                            sb.Append(t.GetString());
+                    }
+                    string s = sb.ToString().Trim();
+                    if (!string.IsNullOrEmpty(s)) return s;
+                }
+            }
+            foreach (var prop in el.EnumerateObject())
+            {
+                string? found = FindAccountDisplayName(prop.Value);
+                if (!string.IsNullOrEmpty(found)) return found;
+            }
+        }
+        else if (el.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in el.EnumerateArray())
+            {
+                string? found = FindAccountDisplayName(item);
+                if (!string.IsNullOrEmpty(found)) return found;
+            }
+        }
+        return null;
+    }
 }
