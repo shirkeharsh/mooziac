@@ -1237,7 +1237,8 @@ fun NowPlayingSheet(
                 val menuInk = if (isLightMenu) Color(0xFF141418) else Color.White
                 val menuSubInk = menuInk.copy(alpha = 0.68f)
                 val dividerColor = menuInk.copy(alpha = 0.14f)
-                val isRemoteCasting by graph.player.casting.collectAsState()
+                val playerCoord = remember(context) { (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.player }
+    val isRemoteCasting = playerCoord?.casting?.collectAsState()?.value == true
                 val remoteConnectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
                 val useRemoteSource = isRemoteCasting && remoteConnectState.connected
                 val activeSrcLabel = if (useRemoteSource && remoteConnectState.activeSource.isNotBlank()) {
@@ -2790,7 +2791,8 @@ private fun AudioPipelineContent(
     val tileBorder = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
     val warnBg = if (isLight) Color(0x1ED97706) else Color(0x22FFD166)
     val warnInk = if (isLight) Color(0xFF92400E) else Color(0xFFFFD166)
-    val isRemoteCasting by graph.player.casting.collectAsState()
+    val playerCoord = remember(context) { (context.applicationContext as? app.mooziac.MooziacApp)?.graph?.player }
+    val isRemoteCasting = playerCoord?.casting?.collectAsState()?.value == true
     val remoteConnectState by app.mooziac.core.connect.MooziacConnectClient.state.collectAsState()
     val useRemoteSource = isRemoteCasting && remoteConnectState.connected
     val enabledAddons = remember(context, useRemoteSource, remoteConnectState.addons) {
