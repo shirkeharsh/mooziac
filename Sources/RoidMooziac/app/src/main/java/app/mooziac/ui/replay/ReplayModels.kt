@@ -130,6 +130,7 @@ object ReplayCacheManager {
                 val fb = withContext(Dispatchers.IO) { app.mooziac.flashback.RealListeningStats.fromMooziacDatabase(context, db, streamResolver) }
                 if (fb.totalPlays > 0) _flashbackStats.value = fb
                 _badgeState.value = if (hasOpened(context, year)) ReplayBadgeState.OPENED else ReplayBadgeState.UNOPENED_GIFT
+                app.mooziac.core.greeting.ReplayReadyNotifier.maybeSend(context, year)
                 if (System.currentTimeMillis() - existing.generatedAtMs < REFRESH_INTERVAL_MS && fb.resolvedStreamUrls.isNotEmpty()) return
             }
 
@@ -151,6 +152,7 @@ object ReplayCacheManager {
             _snapshot.value = fresh
             if (freshFb.totalPlays > 0) _flashbackStats.value = freshFb
             _badgeState.value = if (hasOpened(context, year)) ReplayBadgeState.OPENED else ReplayBadgeState.UNOPENED_GIFT
+            app.mooziac.core.greeting.ReplayReadyNotifier.maybeSend(context, year)
         } catch (_: Exception) {
             if (_snapshot.value == null) _badgeState.value = ReplayBadgeState.HIDDEN
         } finally {

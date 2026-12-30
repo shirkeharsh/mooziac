@@ -113,14 +113,12 @@ fun ReplayGiftHeaderBadge(
             .then(
                 if (clickable) {
                     Modifier
-                        .semantics { contentDescription = if (isGift) "Open Replay 2026 gift" else "Replay 2026 (hold to open)" }
+                        .semantics { contentDescription = "Open Replay 2026" }
                         .combinedClickable(
                             role = Role.Button,
                             onClick = {
-                                if (isGift) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onOpenReplay()
-                                }
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenReplay()
                             },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)

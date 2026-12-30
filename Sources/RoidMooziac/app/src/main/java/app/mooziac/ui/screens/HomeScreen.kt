@@ -236,6 +236,24 @@ private fun HomeTitle(
                         letterSpacing = (-0.5).sp,
                         modifier = Modifier.weight(1f),
                     )
+                    if (replayBadgeState != app.mooziac.ui.replay.ReplayBadgeState.HIDDEN) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(tokens.accent.copy(alpha = 0.16f))
+                                .border(1.dp, tokens.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .clickable { onOpenReplay() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "Replay '${app.mooziac.ui.replay.ReplayCacheManager.currentYear().toString().takeLast(2)}",
+                                color = tokens.accent,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             runCatching { uriHandler.openUri(CoffeeUrl) }.onFailure {

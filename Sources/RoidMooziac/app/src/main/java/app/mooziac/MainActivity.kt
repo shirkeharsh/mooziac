@@ -297,7 +297,17 @@ class MainActivity : ComponentActivity() {
             }
 
             var showDiscordInvitePopup by remember { mutableStateOf(false) }
-            var showReplay26 by remember { mutableStateOf(false) }
+            var showReplay26 by remember {
+                mutableStateOf(
+                    intent?.getBooleanExtra(app.mooziac.core.greeting.ReplayReadyNotifier.EXTRA_OPEN_REPLAY, false) == true,
+                )
+            }
+            LaunchedEffect(Unit) {
+                if (showReplay26) {
+                    intent?.removeExtra(app.mooziac.core.greeting.ReplayReadyNotifier.EXTRA_OPEN_REPLAY)
+                    app.mooziac.ui.replay.ReplayCacheManager.markOpened(this@MainActivity)
+                }
+            }
             LaunchedEffect(Unit) {
                 if (!graph.prefs.discordFirstLaunchPopupShown) {
                     graph.prefs.discordFirstLaunchPopupShown = true
