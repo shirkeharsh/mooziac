@@ -821,7 +821,13 @@ internal fun SettingsScreen(
                             val next = presets[(presets.indexOfFirst { it.id == autoEqId } + 1) % presets.size]
                             autoEqId = next.id
                             autoEqPrefs.edit().putString("autoeq_preset", next.id).apply()
-                            Toast.makeText(context, "AutoEQ: ${next.name}", Toast.LENGTH_SHORT).show()
+                            app.mooziac.core.playback.EqSettings.load(context)
+                            app.mooziac.core.playback.EqSettings.enabled = next.id != "flat"
+                            for (i in 0 until minOf(app.mooziac.core.playback.EqSettings.BANDS, next.gainsDb10Band.size)) {
+                                app.mooziac.core.playback.EqSettings.gains[i] = next.gainsDb10Band[i]
+                            }
+                            app.mooziac.core.playback.EqSettings.save(context)
+                            Toast.makeText(context, "AutoEQ applied: ${next.name}", Toast.LENGTH_SHORT).show()
                         },
                         trailing = { SettingsValueChevron("Cycle") },
                     )
@@ -2749,8 +2755,14 @@ private fun DownloadSettings(graph: AppGraph) {
             subtitle = "Saves non-secret preferences & exclusions to Downloads",
             onClick = {
                 scope.launch(Dispatchers.IO) {
+                    val safePrefs = mapOf(
+                        "romanize_lyrics" to context.getSharedPreferences("mooziac_lyrics_prefs", android.content.Context.MODE_PRIVATE)
+                            .getBoolean("romanize_lyrics", false).toString(),
+                        "autoeq_preset" to (context.getSharedPreferences("mooziac_audio_prefs", android.content.Context.MODE_PRIVATE)
+                            .getString("autoeq_preset", "flat") ?: "flat"),
+                    )
                     val json = app.mooziac.core.data.SettingsBackupManager.exportJson(
-                        preferences = emptyMap(),
+                        preferences = safePrefs,
                         excludedSongIds = emptySet(),
                         excludedArtists = emptySet(),
                     )
@@ -2762,6 +2774,45 @@ private fun DownloadSettings(graph: AppGraph) {
                 }
             },
             trailing = { SettingsValueChevron("Export") },
+        )
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.Update,
+            title = "Import Settings Backup (JSON)",
+            subtitle = "Restores saved non-secret preferences from backup",
+            onClick = {
+                scope.launch(Dispatchers.IO) {
+                    val src = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "mooziac-settings-backup.json")
+                    val msg = if (!src.isFile) {
+                        "No backup found yet"
+                    } else {
+                        runCatching {
+                            val payload = app.mooziac.core.data.SettingsBackupManager.importJson(src.readText())
+                            payload.preferences["romanize_lyrics"]?.toBooleanStrictOrNull()?.let { r ->
+                                context.getSharedPreferences("mooziac_lyrics_prefs", android.content.Context.MODE_PRIVATE)
+                                    .edit().putBoolean("romanize_lyrics", r).apply()
+                            }
+                            payload.preferences["autoeq_preset"]?.let { pid ->
+                                context.getSharedPreferences("mooziac_audio_prefs", android.content.Context.MODE_PRIVATE)
+                                    .edit().putString("autoeq_preset", pid).apply()
+                                app.mooziac.core.playback.AutoEqPreset.builtIn.firstOrNull { it.id == pid }?.let { preset ->
+                                    app.mooziac.core.playback.EqSettings.load(context)
+                                    app.mooziac.core.playback.EqSettings.enabled = preset.id != "flat"
+                                    for (i in 0 until minOf(app.mooziac.core.playback.EqSettings.BANDS, preset.gainsDb10Band.size)) {
+                                        app.mooziac.core.playback.EqSettings.gains[i] = preset.gainsDb10Band[i]
+                                    }
+                                    app.mooziac.core.playback.EqSettings.save(context)
+                                }
+                            }
+                            "Backup restored"
+                        }.getOrElse { "Invalid backup file" }
+                    }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            trailing = { SettingsValueChevron("Import") },
         )
     }
 }

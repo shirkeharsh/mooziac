@@ -97,8 +97,11 @@ data class ThemeSettings(
     val appFont: AppFont = AppFont.INTER,
     val buttonAnimation: ButtonAnimation = ButtonAnimation.MORPH,
     val lyricsStyle: LyricsStyle = LyricsStyle.KARAOKE,
+    val accentMode: AccentMode = AccentMode.DYNAMIC,
+    val customAccentHex: String = "#FA4059",
+    val amoledOverride: Boolean = false,
 ) {
-    val pureOledBlack: Boolean get() = themeMode == MooziacThemeMode.OLED_DARK
+    val pureOledBlack: Boolean get() = themeMode == MooziacThemeMode.OLED_DARK || amoledOverride
 }
 
 data class PlaybackPrefs(

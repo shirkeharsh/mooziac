@@ -853,11 +853,20 @@ class MooziacPlayerCoordinator(
         }
     }
 
+    private val smartShuffle = SmartShuffleTracker()
+
     fun playList(tracks: List<MooziacTrack>, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
         switchMode(false)
         _state.value = _state.value.copy(isShuffleEnabled = shuffle)
-        playTrack(if (shuffle) tracks.random() else tracks.first(), tracks)
+        val firstTrack = if (shuffle) {
+            val pickIdx = smartShuffle.pickNextIndex(tracks.map { it.id }, -1) ?: 0
+            tracks[pickIdx]
+        } else {
+            smartShuffle.markPlayed(tracks.first().id)
+            tracks.first()
+        }
+        playTrack(firstTrack, tracks)
     }
 
     fun appendTracks(tracks: List<MooziacTrack>) {

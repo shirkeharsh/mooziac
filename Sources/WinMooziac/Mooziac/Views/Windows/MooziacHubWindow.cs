@@ -2731,7 +2731,15 @@ public sealed class MooziacHubWindow : WindowEx
                     }
                 }
                 var chosen = presets[idx];
-                SettingsService.Shared.Update(d => d.EqualizerActivePreset = chosen.Name);
+                for (int b = 0; b < chosen.GainsDb10Band.Length; b++)
+                {
+                    EqualizerEngine.Shared.SetBandGain(b, chosen.GainsDb10Band[b]);
+                }
+                SettingsService.Shared.Update(d =>
+                {
+                    d.EqualizerEnabled = chosen.Id != "flat";
+                    d.EqualizerActivePreset = chosen.Name;
+                });
                 RenderActiveView(animate: false);
                 return Task.CompletedTask;
             })));

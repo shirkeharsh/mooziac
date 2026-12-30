@@ -144,6 +144,20 @@ class UnifiedLyricsEngine(private val db: MooziacDatabase) {
         val disabled = LyricsSettings.disabledProviders
         val wantWordSync = LyricsSettings.preferWordSync
 
+        // Offline-first: check matching sidecar `.lrc` for local audio files before network lookup.
+        if (videoId.startsWith("/")) {
+            LocalLrcLoader.loadSidecarLrc(videoId)?.let { sidecar ->
+                val parsed = parseEnhancedLrc(sidecar)
+                if (parsed.isNotEmpty()) {
+                    return@withContext LyricsResult(
+                        lines = parsed,
+                        provider = "Local LRC",
+                        hasWordSync = parsed.any { it.words.isNotEmpty() },
+                    )
+                }
+            }
+        }
+
         // Fetch base (original) synced lyrics from cache first
         var baseResult: LyricsResult? = db.loadLyricsCache(cacheKey)?.let { (provider, raw) ->
             if (provider !in disabled) {

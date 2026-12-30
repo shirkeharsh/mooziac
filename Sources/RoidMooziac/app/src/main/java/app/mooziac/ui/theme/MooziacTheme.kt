@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.mooziac.R
+import app.mooziac.core.data.AccentMode
 import app.mooziac.core.data.MooziacThemeMode
 import app.mooziac.core.data.NowPlayingTheme
 import app.mooziac.core.data.ButtonAnimation
@@ -216,8 +217,33 @@ internal fun previewTokensForMode(
     ambientColors: List<Color> = emptyList(),
 ): MooziacUiTokens = buildTokens(ThemeSettings(themeMode = mode), ambientColors)
 
+private fun parseHexColor(hex: String, fallback: Color = Color(0xFFFA4059)): Color =
+    runCatching {
+        Color(android.graphics.Color.parseColor(if (hex.startsWith("#")) hex else "#$hex"))
+    }.getOrDefault(fallback)
+
+private fun applyAccentAndAmoled(tokens: MooziacUiTokens, settings: ThemeSettings): MooziacUiTokens {
+    val adjustedCanvas = if (settings.amoledOverride && !tokens.isLightSurface) Color.Black else tokens.canvasBg
+    val adjustedAccent = when (settings.accentMode) {
+        AccentMode.DYNAMIC -> tokens.accent
+        AccentMode.MONOCHROME -> if (tokens.isLightSurface) Color(0xFF141418) else Color.White
+        AccentMode.MANUAL -> ensureContrast(parseHexColor(settings.customAccentHex, tokens.accent), tokens.cardBg, minRatio = 4.0f)
+    }
+    val adjustedOnAccent = if (relativeContrast(Color(0xFF0A0A0C), adjustedAccent) >= relativeContrast(Color.White, adjustedAccent)) {
+        Color(0xFF0A0A0C)
+    } else {
+        Color.White
+    }
+    return tokens.copy(
+        pureOledBlack = tokens.pureOledBlack || (settings.amoledOverride && !tokens.isLightSurface),
+        canvasBg = adjustedCanvas,
+        accent = adjustedAccent,
+        onAccent = adjustedOnAccent,
+    )
+}
+
 private fun buildTokens(settings: ThemeSettings, ambientColors: List<Color>): MooziacUiTokens {
-    return when (settings.themeMode) {
+    val base = when (settings.themeMode) {
         MooziacThemeMode.ADAPTIVE -> {
             val dom = ambientColors.firstOrNull { it.luminance() > 0.08f } ?: ambientColors.firstOrNull()
             // Harmonious artwork-derived accent clamped to stay vivid and readable on dark surfaces
@@ -333,6 +359,7 @@ private fun buildTokens(settings: ThemeSettings, ambientColors: List<Color>): Mo
             fieldBorder = Color(0xFF000000).copy(alpha = 0.10f),
         )
     }
+    return applyAccentAndAmoled(base, settings)
 }
 
 val LocalLowPower = androidx.compose.runtime.compositionLocalOf { false }

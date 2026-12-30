@@ -551,7 +551,10 @@ private final class FullscreenLyricRowView: NSView {
         activePill.translatesAutoresizingMaskIntoConstraints = false
         addSubview(activePill)
 
-        label.stringValue = line.text
+        let initialDisplay = UserDefaults.standard.bool(forKey: "mooziac.lyrics.romanize")
+            ? LyricsRomanizer.romanize(line.text)
+            : line.text
+        label.stringValue = initialDisplay
         label.font = inactiveFont
         label.textColor = NSColor.white.withAlphaComponent(0.32)
         label.alignment = .left
@@ -632,8 +635,11 @@ private final class FullscreenLyricRowView: NSView {
             activePill.layer?.borderWidth = 0.0
             activePill.layer?.shadowOpacity = 0.0
             let alpha: CGFloat = distance == 1 ? 0.44 : (distance == 2 ? 0.32 : 0.22)
+            let displayLine = UserDefaults.standard.bool(forKey: "mooziac.lyrics.romanize")
+                ? LyricsRomanizer.romanize(line.text)
+                : line.text
             label.font = inactiveFont
-            label.attributedStringValue = NSAttributedString(string: line.text, attributes: [
+            label.attributedStringValue = NSAttributedString(string: displayLine, attributes: [
                 .font: inactiveFont,
                 .foregroundColor: NSColor.white.withAlphaComponent(isHovered ? 0.68 : alpha)
             ])
@@ -642,20 +648,23 @@ private final class FullscreenLyricRowView: NSView {
 
     private func buildActiveAttributedString(wordIndex: Int, accent: NSColor) -> NSAttributedString {
         let activeColor = accent.blended(withFraction: 0.72, of: .white) ?? .white
+        let romanizeOn = UserDefaults.standard.bool(forKey: "mooziac.lyrics.romanize")
         let attr = NSMutableAttributedString()
         guard !line.words.isEmpty else {
             let sh = NSShadow()
             sh.shadowColor = NSColor.black.withAlphaComponent(0.45)
             sh.shadowBlurRadius = 10
             sh.shadowOffset = CGSize(width: 0, height: -2)
-            return NSAttributedString(string: line.text, attributes: [
+            let plain = romanizeOn ? LyricsRomanizer.romanize(line.text) : line.text
+            return NSAttributedString(string: plain, attributes: [
                 .font: activeFont,
                 .foregroundColor: NSColor.white,
                 .shadow: sh
             ])
         }
         for (i, w) in line.words.enumerated() {
-            let text = i == line.words.count - 1 ? w.text : "\(w.text) "
+            let rawWord = romanizeOn ? LyricsRomanizer.romanize(w.text) : w.text
+            let text = i == line.words.count - 1 ? rawWord : "\(rawWord) "
             let color: NSColor
             if i < wordIndex {
                 color = NSColor.white.withAlphaComponent(0.98)
