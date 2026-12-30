@@ -89,6 +89,7 @@ public sealed class UpdateAvailableWindow : WindowEx
         };
 
         Content = BuildUi(currentVersion, newVersion, releaseNotes);
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(Content as UIElement);
 
         _statusHandler = (stage, text, progress) =>
         {

@@ -140,6 +140,7 @@ public sealed class ScrobbleConnectWindow : WindowEx
         root.Children.Add(btns);
 
         Content = root;
+        UiCursorHelper.InstallAutoHandCursor(root);
         Activate();
     }
 
@@ -195,6 +196,7 @@ public sealed class ScrobbleConnectWindow : WindowEx
         root.Children.Add(errTb);
         root.Children.Add(btns);
         Content = root;
+        UiCursorHelper.InstallAutoHandCursor(root);
         Activate();
 
         try

@@ -37,6 +37,7 @@ public sealed class DiscordPromptWindow : WindowEx
         this.CenterOnScreen();
 
         Content = BuildUi();
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(Content as UIElement);
     }
 
     private UIElement BuildUi()

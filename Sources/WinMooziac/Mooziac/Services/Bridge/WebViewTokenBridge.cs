@@ -110,9 +110,18 @@ public sealed class WebViewTokenBridge
     {
         try
         {
+            static bool HasSapiSid(IReadOnlyList<CoreWebView2Cookie>? list) =>
+                list is not null && list.Any(c =>
+                    c.Name is "SAPISID" or "__Secure-3PAPISID" or "__Secure-1PAPISID" &&
+                    !string.IsNullOrWhiteSpace(c.Value));
+
             var cookies = await core.CookieManager.GetCookiesAsync("https://music.youtube.com");
-            if (cookies is null || cookies.Count == 0)
-                cookies = await core.CookieManager.GetCookiesAsync("https://www.youtube.com");
+            if (!HasSapiSid(cookies))
+            {
+                var ytCookies = await core.CookieManager.GetCookiesAsync("https://www.youtube.com");
+                if (HasSapiSid(ytCookies) || cookies is null || cookies.Count == 0)
+                    cookies = ytCookies;
+            }
             if (cookies is null || cookies.Count == 0)
                 return null;
 
@@ -149,8 +158,9 @@ public sealed class WebViewTokenBridge
 
             return snapshot;
         }
-        catch
+        catch (Exception ex)
         {
+            BridgeIssueLogger.Shared.Warn("LOGIN", $"Cookie capture failed: {ex.GetType().Name}: {ex.Message}");
             return null;
         }
     }
@@ -158,64 +168,247 @@ public sealed class WebViewTokenBridge
     /// <summary>
     /// Opens a temporary login-only WebView2 window, captures Google/YTM cookies once signed in,
     /// then closes and disposes the WebView2 immediately so 0 MB RAM stays allocated.
+    /// Runs environment and CoreWebView2 initialization strictly on the UI (STA) thread and
+    /// surfaces any error inside the window instead of closing silently.
     /// </summary>
-    public Task<InnerTubeAuthSnapshot?> ShowLoginCaptureWindowAsync()
+    public Task<InnerTubeAuthSnapshot?> ShowLoginCaptureWindowAsync(bool clearExistingCookies = false)
     {
-        var tcs = new TaskCompletionSource<InnerTubeAuthSnapshot?>();
-        if (!WebViewEnvironmentProvider.IsRuntimeAvailable(out _))
+        var tcs = new TaskCompletionSource<InnerTubeAuthSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!WebViewEnvironmentProvider.IsRuntimeAvailable(out string? runtimeVersion))
         {
+            BridgeIssueLogger.Shared.Error("LOGIN", "WebView2 Runtime not available on this machine.");
             tcs.TrySetResult(null);
             return tcs.Task;
         }
 
+        BridgeIssueLogger.Shared.Info("LOGIN", $"Opening login window (WebView2={runtimeVersion}, clearCookies={clearExistingCookies})");
+
         Window? win = null;
         WebView2? wv = null;
         bool finished = false;
+        bool initStarted = false;
+        bool shouldClearCookies = clearExistingCookies || Mooziac.Services.Account.AccountSessionManager.Shared.ConsumePendingCookieClear();
 
         void Complete(InnerTubeAuthSnapshot? snap)
         {
             if (finished) return;
             finished = true;
-            try
+
+            void TeardownOnUi()
             {
-                if (wv is not null)
+                try
                 {
-                    wv.Close();
-                    wv = null;
+                    if (win is not null)
+                        win.Content = null;
                 }
+                catch { }
+                try
+                {
+                    if (wv is not null)
+                    {
+                        wv.Close();
+                        wv = null;
+                    }
+                }
+                catch { }
+                try { win?.Close(); } catch { }
+                tcs.TrySetResult(snap);
             }
-            catch { }
-            try { win?.Close(); } catch { }
-            tcs.TrySetResult(snap);
+
+            if (win?.DispatcherQueue is { } dq && !dq.HasThreadAccess)
+            {
+                if (!dq.TryEnqueue(TeardownOnUi))
+                    tcs.TrySetResult(snap);
+                return;
+            }
+
+            TeardownOnUi();
         }
 
         try
         {
             wv = new WebView2();
+            var statusTb = new TextBlock
+            {
+                Text = "Loading Google Sign-In…",
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 12, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(220, 255, 255, 255)),
+                FontSize = 12
+            };
+            var retryBtn = new Button
+            {
+                Content = "Retry",
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 6, 8, 6)
+            };
             var doneBtn = new Button
             {
                 Content = "Capture Login & Close",
-                HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 6, 8, 6)
             };
+
+            var barGrid = new Grid();
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(statusTb, 0);
+            Grid.SetColumn(retryBtn, 1);
+            Grid.SetColumn(doneBtn, 2);
+            barGrid.Children.Add(statusTb);
+            barGrid.Children.Add(retryBtn);
+            barGrid.Children.Add(doneBtn);
 
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             var bar = new Border
             {
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 0, 0, 0)),
-                Child = doneBtn
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 18, 18, 22)),
+                Child = barGrid
             };
             Grid.SetRow(bar, 0);
             Grid.SetRow(wv, 1);
             root.Children.Add(bar);
             root.Children.Add(wv);
+            Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(root);
 
             win = new Window
             {
-                Title = "Mooziac — Sign In (WebView2 Login Only)",
+                Title = "Mooziac — Sign In",
                 Content = root
+            };
+
+            try
+            {
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(win);
+                var appWin = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd));
+                appWin.Resize(new global::Windows.Graphics.SizeInt32(920, 720));
+            }
+            catch { }
+
+            void ShowError(string message)
+            {
+                statusTb.Text = message;
+                statusTb.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 130, 130));
+                retryBtn.Visibility = Visibility.Visible;
+            }
+
+            void ResetStatus(string message)
+            {
+                statusTb.Text = message;
+                statusTb.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(220, 255, 255, 255));
+                retryBtn.Visibility = Visibility.Collapsed;
+            }
+
+            async Task InitializeLoginWebViewAsync()
+            {
+                if (finished || wv is null) return;
+                try
+                {
+                    ResetStatus("Initializing browser…");
+                    // Must run on the UI (STA) thread — calling CreateWithOptionsAsync from Task.Run (MTA)
+                    // causes COM/threading failures that previously closed the window immediately.
+                    var env = await WebViewEnvironmentProvider.GetSharedEnvironmentAsync();
+                    if (finished || wv is null) return;
+
+                    await wv.EnsureCoreWebView2Async(env);
+                    if (finished || wv is null || wv.CoreWebView2 is not { } core)
+                    {
+                        if (!finished) ShowError("Failed to initialize WebView2 core.");
+                        return;
+                    }
+
+                    core.Settings.AreDefaultScriptDialogsEnabled = true;
+                    core.Settings.IsStatusBarEnabled = false;
+
+                    core.NewWindowRequested += (sender, args) =>
+                    {
+                        args.Handled = true;
+                        if (!string.IsNullOrWhiteSpace(args.Uri))
+                            sender.Navigate(args.Uri);
+                    };
+
+                    core.ProcessFailed += (_, args) =>
+                    {
+                        BridgeIssueLogger.Shared.Error("LOGIN", $"WebView2 process failed: kind={args.ProcessFailedKind}, reason={args.Reason}, exitCode={args.ExitCode}");
+                        win.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!finished)
+                                ShowError($"Login browser crashed ({args.ProcessFailedKind}). Click Retry.");
+                        });
+                    };
+
+                    core.NavigationCompleted += async (_, args) =>
+                    {
+                        if (finished) return;
+                        string src = core.Source ?? "";
+                        if (!args.IsSuccess)
+                        {
+                            BridgeIssueLogger.Shared.Warn("LOGIN", $"Navigation failed: status={args.WebErrorStatus}, url={src}");
+                            if (src.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase) ||
+                                src.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ShowError($"Page failed to load ({args.WebErrorStatus}). Click Retry.");
+                            }
+                            return;
+                        }
+
+                        if (src.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ResetStatus("Checking YouTube Music session…");
+                            var snap = await CaptureCookiesFromWebViewAsync(core);
+                            if (snap is { HasAuth: true })
+                            {
+                                BridgeIssueLogger.Shared.Info("LOGIN", "Captured valid Google/YTM auth cookies; closing login window.");
+                                Complete(snap);
+                            }
+                            else
+                            {
+                                ResetStatus("Connected to YouTube Music — sign in or click Capture Login & Close.");
+                            }
+                        }
+                        else
+                        {
+                            ResetStatus("Sign in with your Google account to sync YouTube Music.");
+                        }
+                    };
+
+                    if (shouldClearCookies)
+                    {
+                        shouldClearCookies = false;
+                        try
+                        {
+                            core.CookieManager.DeleteAllCookies();
+                            BridgeIssueLogger.Shared.Info("LOGIN", "Cleared existing WebView2 cookies before Google Sign-In.");
+                        }
+                        catch (Exception ex)
+                        {
+                            BridgeIssueLogger.Shared.Warn("LOGIN", $"Failed to clear cookies: {ex.Message}");
+                        }
+                    }
+
+                    core.Navigate("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F");
+                }
+                catch (Exception ex)
+                {
+                    BridgeIssueLogger.Shared.Error("LOGIN", $"Login WebView2 init failed: {ex}");
+                    ShowError($"Sign-in error: {ex.Message}");
+                }
+            }
+
+            retryBtn.Click += async (_, _) =>
+            {
+                if (wv?.CoreWebView2 is { } core)
+                {
+                    ResetStatus("Reloading Google Sign-In…");
+                    core.Navigate("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F");
+                }
+                else
+                {
+                    await InitializeLoginWebViewAsync();
+                }
             };
 
             doneBtn.Click += async (_, _) =>
@@ -230,49 +423,25 @@ public sealed class WebViewTokenBridge
                 if (!finished) Complete(null);
             };
 
+            wv.Loaded += async (_, _) =>
+            {
+                if (initStarted || finished) return;
+                initStarted = true;
+                await InitializeLoginWebViewAsync();
+            };
+
             win.Activate();
 
-            _ = Task.Run(async () =>
+            // Fallback in case Loaded already fired before handler attachment
+            if (wv.IsLoaded && !initStarted && !finished)
             {
-                try
-                {
-                    var env = await WebViewEnvironmentProvider.GetSharedEnvironmentAsync();
-                    win.DispatcherQueue.TryEnqueue(async () =>
-                    {
-                        if (finished || wv is null) return;
-                        try
-                        {
-                            await wv.EnsureCoreWebView2Async(env);
-                            if (wv.CoreWebView2 is { } core)
-                            {
-                                core.NavigationCompleted += async (_, _) =>
-                                {
-                                    if (finished) return;
-                                    string src = core.Source ?? "";
-                                    if (src.StartsWith("https://music.youtube.com", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        var snap = await CaptureCookiesFromWebViewAsync(core);
-                                        if (snap is { HasAuth: true })
-                                            Complete(snap);
-                                    }
-                                };
-                                core.Navigate("https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com");
-                            }
-                        }
-                        catch
-                        {
-                            Complete(null);
-                        }
-                    });
-                }
-                catch
-                {
-                    win.DispatcherQueue.TryEnqueue(() => Complete(null));
-                }
-            });
+                initStarted = true;
+                _ = InitializeLoginWebViewAsync();
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            BridgeIssueLogger.Shared.Error("LOGIN", $"Failed to create login window: {ex}");
             Complete(null);
         }
 

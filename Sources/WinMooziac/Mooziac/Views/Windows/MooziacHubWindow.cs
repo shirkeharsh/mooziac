@@ -374,6 +374,7 @@ public sealed class MooziacHubWindow : WindowEx
         }
         brandRow.Children.Add(_brandTitleTb);
         brandRow.Tapped += (_, _) => { if (_isYouTubeMode) ExitYouTubeMode(); _activeMoodIndex = 0; SwitchTab(HubTab.Home); };
+        UiCursorHelper.SetHandCursor(brandRow);
         topSideStack.Children.Add(brandRow);
         Grid.SetRow(topSideStack, 0);
         sideGrid.Children.Add(topSideStack);
@@ -403,10 +404,11 @@ public sealed class MooziacHubWindow : WindowEx
         accountCard.Child = accGrid;
         accountCard.Tapped += async (_, _) =>
         {
-            await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync();
+            await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(clearExistingCookies: WebViewTokenBridge.Shared.HasValidAuth);
             RefreshLoginStatus();
             if (_ytInitialized) _ytWebView.CoreWebView2?.Reload();
         };
+        UiCursorHelper.SetHandCursor(accountCard);
         RefreshLoginStatus();
         Grid.SetRow(accountCard, 1);
         sideGrid.Children.Add(accountCard);
@@ -520,6 +522,7 @@ public sealed class MooziacHubWindow : WindowEx
         _root.Children.Add(_mainPane);
 
         Content = _root;
+        UiCursorHelper.InstallAutoHandCursor(_root);
     }
 
     private void BuildMusicNavStack()
@@ -579,6 +582,7 @@ public sealed class MooziacHubWindow : WindowEx
             e.Handled = true;
             FullscreenVideoWindow.ShowInstance();
         };
+        UiCursorHelper.SetHandCursor(_miniArtBox);
         ToolTipService.SetToolTip(_miniArtBox, "Click to open fullscreen (Video / Lyrics)");
         Grid.SetColumn(_miniArtBox, 0);
 
@@ -586,6 +590,7 @@ public sealed class MooziacHubWindow : WindowEx
         textCol.Children.Add(_miniTitleTb);
         textCol.Children.Add(_miniArtistTb);
         textCol.Tapped += (_, _) => UndockAndRestoreMiniPlayer();
+        UiCursorHelper.SetHandCursor(textCol);
         ToolTipService.SetToolTip(textCol, "Click to return to miniplayer");
         Grid.SetColumn(textCol, 1);
 
@@ -598,6 +603,7 @@ public sealed class MooziacHubWindow : WindowEx
         _miniSeekHost.Children.Add(_miniSeekTrack);
         _miniSeekHost.Children.Add(_miniSeekFill);
         _miniSeekHost.Children.Add(_miniSeekThumb);
+        UiCursorHelper.SetHandCursor(_miniSeekHost);
         _miniSeekHost.SizeChanged += (_, _) => RenderMiniSeekVisuals();
         _miniSeekHost.PointerPressed += (_, e) =>
         {
@@ -1486,6 +1492,7 @@ public sealed class MooziacHubWindow : WindowEx
         grid.Children.Add(art); grid.Children.Add(info); grid.Children.Add(playBtn);
         card.Child = grid;
         card.Tapped += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
+        UiCursorHelper.SetHandCursor(card);
         AttachOnlineTrackMenu(card, t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration,
             () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true));
         return card;
@@ -1505,6 +1512,7 @@ public sealed class MooziacHubWindow : WindowEx
             card.Child = stack;
             var play = item.Play;
             card.Tapped += (_, _) => play();
+            UiCursorHelper.SetHandCursor(card);
             AttachOnlineTrackMenu(card, item.VideoId, item.Title, item.Artist, item.ArtworkUrl, item.Duration, play);
             row.Children.Add(card);
         }
@@ -1528,6 +1536,7 @@ public sealed class MooziacHubWindow : WindowEx
             // Exact macOS behavior: Music Video cards play natively in zero-WebView FullscreenVideoWindow (InnerTube MP4).
             Action playVideo = () => FullscreenVideoWindow.ShowInstance(vid, vTitle, vArtist, vArt);
             card.Tapped += (_, _) => playVideo();
+            UiCursorHelper.SetHandCursor(card);
             AttachOnlineTrackMenu(card, vid, vTitle, vArtist, vArt, vDur, playVideo, isVideo: true);
             row.Children.Add(card);
         }
@@ -1687,6 +1696,7 @@ public sealed class MooziacHubWindow : WindowEx
         card.Child = grid;
         Action playNow = () => { if (!string.IsNullOrEmpty(videoId)) _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(videoId, title, artist, artworkUrl, true); };
         card.Tapped += (_, _) => playNow();
+        UiCursorHelper.SetHandCursor(card);
         AttachOnlineTrackMenu(card, videoId, title, artist, artworkUrl, duration, playNow,
             removeFromPlaylistItemId: removeFromPlaylistItemId,
             removeFromPlaylistId: removeFromPlaylistId);
@@ -2284,6 +2294,7 @@ public sealed class MooziacHubWindow : WindowEx
 
         var card = new Border { CornerRadius = new CornerRadius(12), Child = stack, Background = new SolidColorBrush(Colors.Transparent) };
         card.Tapped += (_, _) => onTap();
+        UiCursorHelper.SetHandCursor(card);
         return card;
     }
 
@@ -2475,6 +2486,7 @@ public sealed class MooziacHubWindow : WindowEx
             grid.Children.Add(art); grid.Children.Add(info);
             card.Child = grid;
             card.Tapped += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(t, tracks);
+            UiCursorHelper.SetHandCursor(card);
             AttachLocalTrackMenu(card, t, tracks);
             _mainContent.Children.Add(card);
         }
@@ -2538,6 +2550,7 @@ public sealed class MooziacHubWindow : WindowEx
         grid.Children.Add(squircle); grid.Children.Add(text); grid.Children.Add(chevron);
         card.Child = grid;
         card.Tapped += (_, _) => { _selectedCategory = cat; RenderActiveView(animate: false); };
+        UiCursorHelper.SetHandCursor(card);
         return card;
     }
 
@@ -2547,7 +2560,7 @@ public sealed class MooziacHubWindow : WindowEx
         bool signedIn = WebViewTokenBridge.Shared.HasValidAuth;
 
         list.Add(new(SettingsCategory.Account, "GOOGLE ACCOUNT (LOGIN ONLY)", signedIn ? "Google Account Signed In" : "Sign In with Google", "One-shot WebView2 cookie capture, disposed right after", "google login signin signout account cookies", () =>
-            MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(); RefreshLoginStatus(); RenderActiveView(animate: false); })));
+            MakeActionRow("Google Account", signedIn ? "Cookies encrypted with DPAPI (0 MB WebView2)" : "Capture once for InnerTube auth", signedIn ? "Re-login" : "Sign In", async () => { await WebViewTokenBridge.Shared.ShowLoginCaptureWindowAsync(clearExistingCookies: signedIn); RefreshLoginStatus(); RenderActiveView(animate: false); })));
         if (signedIn)
         {
             list.Add(new(SettingsCategory.Account, "GOOGLE ACCOUNT (LOGIN ONLY)", "Sign Out", "Clear saved DPAPI cookies & pause account sync", "google logout signout disconnect", () =>

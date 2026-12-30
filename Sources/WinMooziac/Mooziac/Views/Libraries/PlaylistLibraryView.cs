@@ -311,6 +311,7 @@ public sealed class PlaylistLibraryView : Grid
             if (pl.IsSmart)
             {
                 card.Tapped += (_, _) => { _detailPlaylist = pl; Reload(); };
+                UiCursorHelper.SetHandCursor(card);
                 _rowsStack.Children.Add(card);
                 continue;
             }
@@ -341,6 +342,7 @@ public sealed class PlaylistLibraryView : Grid
             if (pl.IsSmart)
             {
                 card.Tapped += (_, _) => PlaylistPlaybackController.Shared.StartPlaylist(pl.Id, item.Id);
+                UiCursorHelper.SetHandCursor(card);
                 _rowsStack.Children.Add(card);
                 continue;
             }

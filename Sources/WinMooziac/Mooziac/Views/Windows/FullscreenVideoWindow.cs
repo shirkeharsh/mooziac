@@ -218,6 +218,7 @@ public sealed class FullscreenVideoWindow : WindowEx
         _root.Children.Add(_hud);
 
         Content = _root;
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(_root);
     }
 
     private void OnPlaybackStateChanged(PlaybackState st)

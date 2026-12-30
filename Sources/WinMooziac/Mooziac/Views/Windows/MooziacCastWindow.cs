@@ -57,6 +57,7 @@ public sealed class MooziacCastWindow : WindowEx
         root.Children.Add(row);
 
         Content = root;
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(root);
 
         MooziacCastClient.Shared.StateChanged += Refresh;
         Closed += (_, _) => MooziacCastClient.Shared.StateChanged -= Refresh;

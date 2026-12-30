@@ -298,6 +298,7 @@ public sealed partial class YouTubeMainWindow : WindowEx
         Grid.SetRow(webHost, 1);
         root.Children.Add(webHost);
         Content = root;
+        UiCursorHelper.InstallAutoHandCursor(root);
     }
 
     public async void ShowAndInitialize(string? initialUrl = null)

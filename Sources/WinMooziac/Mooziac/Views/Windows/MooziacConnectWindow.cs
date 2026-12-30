@@ -57,6 +57,7 @@ public sealed class MooziacConnectWindow : WindowEx
         Closed += (_, _) => MooziacConnectServer.Shared.StatusChanged -= OnStatusChanged;
 
         Content = BuildUi();
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(Content as UIElement);
         Refresh();
     }
 

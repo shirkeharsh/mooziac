@@ -574,6 +574,7 @@ public sealed class DynamicIslandPlayerView : Grid
         _toastBanner.Background = new SolidColorBrush(Color.FromArgb(228, 18, 18, 28));
         _toastBanner.Visibility = Visibility.Collapsed;
         _toastBanner.IsHitTestVisible = true;
+        UiCursorHelper.SetHandCursor(_toastBanner);
         _toastBanner.Tapped += (_, _) =>
         {
             if (Mooziac.Services.System.UpdateManager.Shared.Stage == Mooziac.Services.System.UpdateStage.ReadyToRestart)

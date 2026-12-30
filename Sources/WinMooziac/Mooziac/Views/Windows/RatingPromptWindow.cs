@@ -41,6 +41,7 @@ public sealed class RatingPromptWindow : WindowEx
         this.CenterOnScreen();
 
         Content = BuildUi();
+        UiCursorHelper.InstallAutoHandCursor(Content as UIElement);
     }
 
     private UIElement BuildUi()

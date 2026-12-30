@@ -16,6 +16,8 @@ public sealed class AccountSessionManager
 
     private CoreWebView2CookieManager? _cookieManager;
     private DispatcherQueue? _dispatcherQueue;
+    private static readonly string PendingCookieClearMarkerPath =
+        Path.Combine(SettingsService.DefaultDataDirectory, ".clear_cookies_pending");
 
     public string? DisplayIdentity =>
         SettingsService.Shared.Read(d =>
@@ -100,7 +102,33 @@ public sealed class AccountSessionManager
 
     public void ClearSharedSession()
     {
-        _cookieManager?.DeleteAllCookies();
+        if (_cookieManager is not null)
+        {
+            try { _cookieManager.DeleteAllCookies(); } catch { }
+        }
+        else
+        {
+            try
+            {
+                Directory.CreateDirectory(SettingsService.DefaultDataDirectory);
+                File.WriteAllText(PendingCookieClearMarkerPath, "1");
+            }
+            catch { }
+        }
         SettingsService.Shared.Update(d => d.AccountDisplayIdentity = null, "accountDisplayIdentity");
+    }
+
+    public bool ConsumePendingCookieClear()
+    {
+        try
+        {
+            if (!File.Exists(PendingCookieClearMarkerPath)) return false;
+            File.Delete(PendingCookieClearMarkerPath);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

@@ -81,6 +81,10 @@ public sealed partial class YTMWebView : UserControl
         core.Settings.AreDefaultScriptDialogsEnabled = false;
 
         AccountSessionManager.Shared.AttachCookieManager(core.CookieManager, DispatcherQueue);
+        if (AccountSessionManager.Shared.ConsumePendingCookieClear())
+        {
+            try { core.CookieManager.DeleteAllCookies(); } catch { }
+        }
         YtmClient.Shared.InPageFetchProvider = PostViaWebViewIfReadyAsync;
 
         await InjectBootScriptsAsync(core);
@@ -470,10 +474,7 @@ public sealed partial class YTMWebView : UserControl
 
         string url = CurrentUrl;
         if (url.Contains("myaccount.google.com", StringComparison.OrdinalIgnoreCase) ||
-            (url.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase) &&
-             !url.Contains("ServiceLogin", StringComparison.OrdinalIgnoreCase) &&
-             !url.Contains("signin", StringComparison.OrdinalIgnoreCase) &&
-             !url.Contains("v3/signin", StringComparison.OrdinalIgnoreCase)))
+            url.Contains("accounts.google.com/ManageAccount", StringComparison.OrdinalIgnoreCase))
         {
             LoadMusicHome();
             return;

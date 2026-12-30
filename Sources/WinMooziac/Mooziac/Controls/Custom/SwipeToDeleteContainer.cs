@@ -151,6 +151,7 @@ public sealed class SwipeToDeleteContainer : Grid
             SwipeActionCoordinator.Shared.CloseAll();
             RowClicked?.Invoke();
         };
+        Mooziac.Services.UI.UiCursorHelper.SetHandCursor(_cardHost);
         Children.Add(_cardHost);
 
         // Sleek macOS-style #EB3338 swipe delete pill ON TOP of right revealed slot so clicks NEVER fall through to _cardHost

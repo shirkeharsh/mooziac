@@ -86,5 +86,6 @@ public sealed class GestureTutorialWindow : WindowEx
 
         root.Children.Add(new ScrollViewer { Content = stack });
         Content = root;
+        UiCursorHelper.InstallAutoHandCursor(root);
     }
 }

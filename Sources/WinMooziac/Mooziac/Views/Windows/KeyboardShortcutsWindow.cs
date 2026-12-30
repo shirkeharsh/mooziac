@@ -110,5 +110,6 @@ public sealed class KeyboardShortcutsWindow : WindowEx
         stack.Children.Add(new ScrollViewer { Content = list, MaxHeight = 320 });
         root.Children.Add(stack);
         Content = root;
+        UiCursorHelper.InstallAutoHandCursor(root);
     }
 }

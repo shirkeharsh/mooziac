@@ -191,6 +191,7 @@ public sealed class FullscreenLyricsStageWindow : WindowEx
         _root.Children.Add(layout);
         _root.RequestedTheme = ElementTheme.Dark;
         Content = _root;
+        UiCursorHelper.InstallAutoHandCursor(_root);
     }
 
     private void HookEvents()
@@ -268,6 +269,7 @@ public sealed class FullscreenLyricsStageWindow : WindowEx
                 Opacity = 0.45
             };
             tb.Tapped += (_, _) => NowPlayingManager.Shared.Seek(Math.Max(0, ts));
+            UiCursorHelper.SetHandCursor(tb);
             _lineBlocks.Add(tb);
             _lyricsStack.Children.Add(tb);
         }

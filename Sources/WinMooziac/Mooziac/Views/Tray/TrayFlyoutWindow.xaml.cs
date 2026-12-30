@@ -97,6 +97,7 @@ public sealed partial class TrayFlyoutWindow : WindowEx
         AppArtworkHelper.Shared.SetUiDispatcher(DispatcherQueue);
         ShellView = new MainShellView();
         RootPill.Children.Insert(0, ShellView);
+        UiCursorHelper.InstallAutoHandCursor(RootPill);
 
         SyncBackdropForPalette(ArtworkThemeManager.Shared.GetCurrentPalette(), initialConfigure: true);
         ArtworkThemeManager.Shared.ThemeChanged += palette => DispatcherQueue.TryEnqueue(() =>

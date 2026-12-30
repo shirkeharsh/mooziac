@@ -55,6 +55,7 @@ public sealed class ShortsWindow : WindowEx
         Grid.SetRow(_webView, 1);
         root.Children.Add(_webView);
         Content = root;
+        Mooziac.Services.UI.UiCursorHelper.InstallAutoHandCursor(root);
 
         AppWindow.Closing += (_, args) =>
         {
