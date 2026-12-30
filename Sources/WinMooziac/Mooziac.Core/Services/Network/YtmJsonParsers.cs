@@ -407,50 +407,118 @@ public static class YtmJsonParsers
         var results = new List<YtmTrackRef>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
+        var rawItems = new List<JsonElement>();
         foreach (var section in sections.EnumerateArray())
         {
-            if (!section.TryGetProperty("musicShelfRenderer", out var shelf) ||
-                !shelf.TryGetProperty("contents", out var items) ||
-                items.ValueKind != JsonValueKind.Array)
+            if (section.TryGetProperty("musicShelfRenderer", out var shelf) &&
+                shelf.TryGetProperty("contents", out var items) &&
+                items.ValueKind == JsonValueKind.Array)
             {
-                continue;
+                foreach (var item in items.EnumerateArray()) rawItems.Add(item);
             }
-
-            foreach (var item in items.EnumerateArray())
+            else if (section.TryGetProperty("musicCardShelfRenderer", out var cardShelf) &&
+                     cardShelf.TryGetProperty("contents", out var cardItems) &&
+                     cardItems.ValueKind == JsonValueKind.Array)
             {
-                if (!item.TryGetProperty("musicResponsiveListItemRenderer", out var renderer)) continue;
-                string? videoId = ExtractVideoId(renderer);
-                if (!StringHelpers.IsValidYouTubeVideoId(videoId) || !seen.Add(videoId!)) continue;
-
-                string title = string.Empty;
-                string artist = string.Empty;
-                string album = string.Empty;
-                if (renderer.TryGetProperty("flexColumns", out var cols) && cols.ValueKind == JsonValueKind.Array && cols.GetArrayLength() > 0)
-                {
-                    if (cols[0].TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out var c0) &&
-                        c0.TryGetProperty("text", out var t0))
-                    {
-                        title = TextFrom(t0).Trim();
-                    }
-                    if (cols.GetArrayLength() > 1 &&
-                        cols[1].TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out var c1) &&
-                        c1.TryGetProperty("text", out var t1))
-                    {
-                        var parts = TextFrom(t1).Split(" • ");
-                        artist = parts[0];
-                        if (parts.Length > 1) album = string.Join(" • ", parts.Skip(1));
-                    }
-                }
-
-                string norm = title.ToLowerInvariant();
-                if (string.IsNullOrEmpty(title) || norm is "yt music" or "youtube music") continue;
-
-                bool isVideo = IsVideoRenderer(renderer, artist, album);
-                results.Add(new YtmTrackRef(videoId!, title, artist, album, $"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg", IsVideo: isVideo));
-                if (results.Count >= limit) return results;
+                foreach (var item in cardItems.EnumerateArray()) rawItems.Add(item);
+            }
+            else if (section.TryGetProperty("itemSectionRenderer", out var itemSection) &&
+                     itemSection.TryGetProperty("contents", out var secItems) &&
+                     secItems.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in secItems.EnumerateArray()) rawItems.Add(item);
             }
         }
 
+        foreach (var item in rawItems)
+        {
+            if (!item.TryGetProperty("musicResponsiveListItemRenderer", out var renderer)) continue;
+            string? videoId = ExtractVideoId(renderer);
+            if (!StringHelpers.IsValidYouTubeVideoId(videoId) || !seen.Add(videoId!)) continue;
+
+            string title = string.Empty;
+            string artist = string.Empty;
+            string album = string.Empty;
+            if (renderer.TryGetProperty("flexColumns", out var cols) && cols.ValueKind == JsonValueKind.Array && cols.GetArrayLength() > 0)
+            {
+                if (cols[0].TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out var c0) &&
+                    c0.TryGetProperty("text", out var t0))
+                {
+                    title = TextFrom(t0).Trim();
+                }
+                if (cols.GetArrayLength() > 1 &&
+                    cols[1].TryGetProperty("musicResponsiveListItemFlexColumnRenderer", out var c1) &&
+                    c1.TryGetProperty("text", out var t1))
+                {
+                    var parts = TextFrom(t1).Split(" • ");
+                    artist = parts[0];
+                    if (parts.Length > 1) album = string.Join(" • ", parts.Skip(1));
+                }
+            }
+
+            string norm = title.ToLowerInvariant();
+            if (string.IsNullOrEmpty(title) || norm is "yt music" or "youtube music") continue;
+
+            bool isVideo = IsVideoRenderer(renderer, artist, album);
+            results.Add(new YtmTrackRef(videoId!, title, artist, album, $"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg", IsVideo: isVideo));
+            if (results.Count >= limit) return results;
+        }
+
+        return results;
+    }
+
+    private static readonly string[] VersionQualifiers =
+    [
+        "hindi", "tamil", "telugu", "punjabi", "live", "acoustic", "unplugged", "remix", "slowed", "reverb", "instrumental", "cover"
+    ];
+
+    /// <summary>Builds a dedup key that keeps distinct language/take versions separate.</summary>
+    public static string BuildSongDedupKey(string? title, string? artist)
+    {
+        string t = (title ?? string.Empty).Trim().ToLowerInvariant();
+        if (t.Length == 0) return string.Empty;
+        string a = (artist ?? string.Empty).Trim().ToLowerInvariant();
+        var tags = VersionQualifiers.Where(t.Contains);
+        return $"{t}|{a}|{string.Join(',', tags)}";
+    }
+
+    /// <summary>Parses standard YouTube WEB search `videoRenderer` rows for fallback search.</summary>
+    public static List<YtmTrackRef> ParseWebSearchTracks(JsonElement root, int limit)
+    {
+        var results = new List<YtmTrackRef>();
+        if (limit <= 0) return results;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Walk(JsonElement el)
+        {
+            if (results.Count >= limit) return;
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                if (el.TryGetProperty("videoRenderer", out var vr) && vr.ValueKind == JsonValueKind.Object)
+                {
+                    string? videoId = vr.TryGetProperty("videoId", out var vidEl) ? vidEl.GetString() : null;
+                    if (StringHelpers.IsValidYouTubeVideoId(videoId) && seen.Add(videoId!))
+                    {
+                        string title = vr.TryGetProperty("title", out var tEl) ? TextFrom(tEl).Trim() : string.Empty;
+                        if (!string.IsNullOrEmpty(title))
+                        {
+                            string artist = string.Empty;
+                            if (vr.TryGetProperty("ownerText", out var oEl)) artist = TextFrom(oEl).Trim();
+                            else if (vr.TryGetProperty("shortBylineText", out var sbEl)) artist = TextFrom(sbEl).Trim();
+                            results.Add(new YtmTrackRef(videoId!, title, artist, string.Empty, $"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg", IsVideo: true));
+                        }
+                    }
+                    return;
+                }
+                foreach (var prop in el.EnumerateObject()) Walk(prop.Value);
+            }
+            else if (el.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in el.EnumerateArray()) Walk(item);
+            }
+        }
+
+        Walk(root);
         return results;
     }
 

@@ -6608,6 +6608,88 @@ public final class LiquidGlassDockWindowController: NSWindowController, NSWindow
             }),
         ]
 
+        // 11. LASTWAVE-PARITY ENHANCEMENTS (Strictly inside Liquid Glass Settings Hub)
+        entries += [
+            SettingEntry(category: .audio, sectionTitle: "AUTOEQ HEADPHONES", title: "AutoEQ Headphone Preset", subtitle: "Reference, AirPods Pro 2, Sony XM4/XM5, Vocal Clarity & Late Night", keywords: "autoeq headphone preset eq harman airpods sony vocal", makeView: { [weak self] in
+                guard let self else { return NSView() }
+                let savedId = UserDefaults.standard.string(forKey: "mooziac.autoeq.preset") ?? "flat"
+                let current = AutoEqPreset.builtIn.first { $0.id == savedId } ?? AutoEqPreset.builtIn[0]
+                return self.makeActionRow(icon: "headphones", title: "AutoEQ Preset", subtitle: "Current: \(current.name)", actionTitle: "Choose…") { [weak self] in
+                    let alert = NSAlert()
+                    alert.messageText = "AutoEQ Headphone Preset"
+                    alert.informativeText = "Applies a 10-band correction curve directly to EqualizerEngine."
+                    for p in AutoEqPreset.builtIn { alert.addButton(withTitle: p.name) }
+                    alert.addButton(withTitle: "Cancel")
+                    let resp = alert.runModal()
+                    let idx = resp.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                    if idx >= 0 && idx < AutoEqPreset.builtIn.count {
+                        let chosen = AutoEqPreset.builtIn[idx]
+                        UserDefaults.standard.set(chosen.id, forKey: "mooziac.autoeq.preset")
+                        for (band, gain) in chosen.gainsDb10Band.enumerated() {
+                            EqualizerEngine.shared.setBand(band, gainDB: gain, notify: band == chosen.gainsDb10Band.count - 1)
+                        }
+                        self?.reloadContent()
+                    }
+                }
+            }),
+            SettingEntry(category: .lyrics, sectionTitle: "LIVE LYRICS", title: "Romanize Non-Latin Lyrics", subtitle: "Offline transliteration for Hindi, Japanese, Korean & Cyrillic", keywords: "romanize transliterate lyrics hindi japanese korean offline", makeView: { [weak self] in
+                guard let self else { return NSView() }
+                let isOn = UserDefaults.standard.bool(forKey: "mooziac.lyrics.romanize")
+                return self.makeToggleRow(icon: "character.book.closed", title: "Romanize Non-Latin Lyrics", subtitle: "Uses built-in offline CoreFoundation transliteration", isOn: isOn) { on in
+                    UserDefaults.standard.set(on, forKey: "mooziac.lyrics.romanize")
+                }
+            }),
+            SettingEntry(category: .library, sectionTitle: "IMPORT", title: "Import Apple Music Playlist", subtitle: "Fetch a public music.apple.com playlist via plain HTTP", keywords: "apple music playlist import url", makeView: { [weak self] in
+                guard let self else { return NSView() }
+                return self.makeActionRow(icon: "music.note.list", title: "Import Apple Music Playlist…", subtitle: "Paste a public music.apple.com/playlist/ link", actionTitle: "Import…") {
+                    let alert = NSAlert()
+                    alert.messageText = "Import Apple Music Playlist"
+                    alert.informativeText = "Paste a public Apple Music playlist URL:"
+                    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+                    field.placeholderString = "https://music.apple.com/..."
+                    alert.accessoryView = field
+                    alert.addButton(withTitle: "Import")
+                    alert.addButton(withTitle: "Cancel")
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task {
+                        if let imported = try? await AppleMusicPlaylistImporter.fetchPlaylist(urlString: raw) {
+                            await MainActor.run {
+                                let info = NSAlert()
+                                info.messageText = "Imported \"\(imported.title)\""
+                                info.informativeText = "Parsed \(imported.tracks.count) tracks via HTTP JSON-LD."
+                                info.runModal()
+                            }
+                        }
+                    }
+                }
+            }),
+            SettingEntry(category: .library, sectionTitle: "BACKUP & RESTORE", title: "Export Settings Backup (JSON)", subtitle: "Save non-secret preferences & excluded songs to a JSON file", keywords: "backup export json settings excluded", makeView: { [weak self] in
+                guard let self else { return NSView() }
+                return self.makeActionRow(icon: "square.and.arrow.up", title: "Export Settings Backup", subtitle: "Skips cookies, tokens & auth secrets", actionTitle: "Export…") {
+                    guard let data = try? SettingsBackupManager.exportJSON() else { return }
+                    let panel = NSSavePanel()
+                    panel.nameFieldStringValue = "mooziac-settings-backup.json"
+                    panel.allowedContentTypes = [.json]
+                    if panel.runModal() == .OK, let url = panel.url {
+                        try? data.write(to: url, options: .atomic)
+                    }
+                }
+            }),
+            SettingEntry(category: .library, sectionTitle: "BACKUP & RESTORE", title: "Import Settings Backup (JSON)", subtitle: "Restore preferences & excluded songs from a backup file", keywords: "backup restore import json settings", makeView: { [weak self] in
+                guard let self else { return NSView() }
+                return self.makeActionRow(icon: "square.and.arrow.down", title: "Import Settings Backup", subtitle: "Only restores safe non-secret preferences", actionTitle: "Import…") { [weak self] in
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.allowsMultipleSelection = false
+                    if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+                        try? SettingsBackupManager.importJSON(data)
+                        self?.reloadContent()
+                    }
+                }
+            }),
+        ]
+
         return entries
     }
 

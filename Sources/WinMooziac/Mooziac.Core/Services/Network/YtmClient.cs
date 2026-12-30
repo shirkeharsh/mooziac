@@ -17,7 +17,7 @@ public static class YtmSearchFilterExtensions
     public static string GetParams(this YtmSearchFilter filter) => filter switch
     {
         YtmSearchFilter.Videos => "EgWKAQIQAWoSEAUQDhAJEAMQEBAKEAQQFRAR",
-        _ => "EgWKAQIIAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+        _ => "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
     };
 }
 
@@ -297,13 +297,114 @@ public sealed class YtmClient
         string clean = query.Trim();
         if (string.IsNullOrEmpty(clean) || limit <= 0) return [];
 
-        using var doc = await PostAsync("search", new Dictionary<string, object?>
+        if (filter == YtmSearchFilter.Videos)
         {
-            ["query"] = clean,
-            ["params"] = filter.GetParams()
-        }, ct);
+            using var doc = await PostAsync("search", new Dictionary<string, object?>
+            {
+                ["query"] = clean,
+                ["params"] = filter.GetParams()
+            }, ct);
+            return YtmJsonParsers.ParseSearchTracks(doc.RootElement, limit);
+        }
 
-        return YtmJsonParsers.ParseSearchTracks(doc.RootElement, limit);
+        // Mirror LastWave's song search: run the Songs filter and unfiltered Top Results in parallel
+        // so official music-video-only releases and Top Result cards are not omitted.
+        var filteredTask = FetchSearchTracksCoreAsync(clean, filter.GetParams(), limit, ct);
+        var mixedTask = FetchSearchTracksCoreAsync(clean, null, limit, ct);
+        await Task.WhenAll(filteredTask, mixedTask);
+
+        var (primary, primaryErr) = filteredTask.Result;
+        var (secondary, secondaryErr) = mixedTask.Result;
+
+        if (primary.Count == 0 && secondary.Count == 0)
+        {
+            // Plain HTTP JSON fallback to standard YouTube (WEB client) when WEB_REMIX returns empty.
+            var webFallback = await SearchWebYouTubeFallbackAsync(clean, limit, ct);
+            if (webFallback.Count > 0) return webFallback;
+            if (primaryErr is not null) throw primaryErr;
+            if (secondaryErr is not null) throw secondaryErr;
+            return [];
+        }
+
+        var merged = new List<YtmTrackRef>(Math.Min(limit, primary.Count + secondary.Count));
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var track in primary.Concat(secondary))
+        {
+            if (!seen.Add(track.VideoId)) continue;
+            string dedupKey = YtmJsonParsers.BuildSongDedupKey(track.Title, track.Artist);
+            if (!string.IsNullOrEmpty(dedupKey) && !seenKeys.Add(dedupKey)) continue;
+            merged.Add(track);
+            if (merged.Count >= limit) break;
+        }
+        return merged;
+    }
+
+    private async Task<List<YtmTrackRef>> SearchWebYouTubeFallbackAsync(string cleanQuery, int limit, CancellationToken ct)
+    {
+        try
+        {
+            var payload = new
+            {
+                context = new
+                {
+                    client = new
+                    {
+                        clientName = "WEB",
+                        clientVersion = "2.20261011.05.00",
+                        hl = "en",
+                        gl = "US"
+                    }
+                },
+                query = cleanQuery
+            };
+            using var req = new HttpRequestMessage(
+                HttpMethod.Post,
+                "https://www.youtube.com/youtubei/v1/search?prettyPrint=false&key=AIzaSyAO_FJ2SlqAz8GlBg1fA54p0wDE7Xk80mU")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+            };
+            req.Headers.TryAddWithoutValidation("Origin", "https://www.youtube.com");
+            req.Headers.TryAddWithoutValidation("Referer", "https://www.youtube.com/");
+            req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+
+            using var resp = await Http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return [];
+            string body = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(body);
+            return YtmJsonParsers.ParseWebSearchTracks(doc.RootElement, limit);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private async Task<(List<YtmTrackRef> Tracks, Exception? Error)> FetchSearchTracksCoreAsync(
+        string cleanQuery,
+        string? paramsValue,
+        int limit,
+        CancellationToken ct)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?> { ["query"] = cleanQuery };
+            if (!string.IsNullOrEmpty(paramsValue)) payload["params"] = paramsValue;
+            using var doc = await PostAsync("search", payload, ct);
+            return (YtmJsonParsers.ParseSearchTracks(doc.RootElement, limit), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return ([], ex);
+        }
     }
 
     public async Task<string> CreatePlaylistAsync(string title, string description, string privacyStatus, IReadOnlyList<string> videoIds, CancellationToken ct = default)

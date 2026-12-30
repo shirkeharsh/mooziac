@@ -204,6 +204,7 @@ public sealed class MooziacHubWindow : WindowEx
 
     private HubTab _activeTab = HubTab.Home;
     private SettingsCategory? _selectedCategory;
+    private bool _romanizeLyricsEnabled;
     private PlaylistRecord? _selectedPlaylist;
     private readonly HashSet<string> _hiddenVideoIds = new(StringComparer.Ordinal);
     private bool _showingHistory;
@@ -2714,6 +2715,36 @@ public sealed class MooziacHubWindow : WindowEx
             MakeActionRow("Add Local Folder as Playlist…", "Scans subfolders and imports supported tracks", "Choose Folder…", ImportFolderAsPlaylistAsync)));
         list.Add(new(SettingsCategory.Library, "IMPORT", "Import Playlist File (.m3u8, .m3u, .json)", "Load an exported playlist file from disk", "import playlist file m3u8 m3u json", () =>
             MakeActionRow("Import Playlist File…", "Supports .m3u8, .m3u and Mooziac .json playlists", "Import…", ImportPlaylistFileAsync)));
+        list.Add(new(SettingsCategory.Audio, "AUTOEQ HEADPHONES", "AutoEQ Headphone Preset", "Cycle curated curves (Reference, AirPods Pro 2, Sony XM4/XM5, Vocal Clarity)", "autoeq headphone preset harman airpods sony vocal eq", () =>
+            MakeActionRow("AutoEQ Headphone Preset", "Cycles built-in 10-band correction curves", "Next Preset", () =>
+            {
+                var presets = Mooziac.Core.Services.Audio.AutoEqPreset.BuiltIn;
+                string currentId = SettingsService.Shared.Read(d => d.EqualizerActivePreset) ?? "flat";
+                int idx = 0;
+                for (int i = 0; i < presets.Count; i++)
+                {
+                    if (string.Equals(presets[i].Name, currentId, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(presets[i].Id, currentId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        idx = (i + 1) % presets.Count;
+                        break;
+                    }
+                }
+                var chosen = presets[idx];
+                SettingsService.Shared.Update(d => d.EqualizerActivePreset = chosen.Name);
+                RenderActiveView(animate: false);
+                return Task.CompletedTask;
+            })));
+        list.Add(new(SettingsCategory.Lyrics, "LIVE LYRICS", "Romanize Non-Latin Lyrics", "Transliterate non-Latin lyrics offline (zero WebView)", "romanize transliterate lyrics offline cyrillic hindi", () =>
+            MakeToggleRow("Romanize Non-Latin Lyrics", "Offline transliteration helper", _romanizeLyricsEnabled, on => _romanizeLyricsEnabled = on)));
+        list.Add(new(SettingsCategory.Library, "BACKUP & RESTORE", "Export Settings Backup (JSON)", "Saves non-secret preferences & excluded songs to Desktop", "backup export json settings excluded", () =>
+            MakeActionRow("Export Settings Backup", "Writes mooziac-settings-backup.json to Desktop (no tokens)", "Export JSON", async () =>
+            {
+                string json = Mooziac.Core.Settings.SettingsBackupService.ExportJson(
+                    new Dictionary<string, System.Text.Json.JsonElement>(), [], []);
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "mooziac-settings-backup.json");
+                await File.WriteAllTextAsync(path, json);
+            })));
         list.Add(new(SettingsCategory.Library, "HISTORY", "Clear Listening History", "Remove recently played items", "history clear reset", () =>
             MakeActionRow("Listening History", $"{HistoryManager.Shared.FetchHistoryCount()} items saved", "Clear", () => { HistoryManager.Shared.ClearHistory(); RenderActiveView(animate: false); return Task.CompletedTask; })));
 

@@ -236,6 +236,26 @@ object YouTube {
         )
     }
 
+    /** Plain HTTP JSON fallback to standard YouTube (WEB client) when WEB_REMIX returns empty. */
+    suspend fun searchWebFallback(query: String): Result<List<SongItem>> = runCatching {
+        val response = innerTube.search(WEB, query).body<SearchResponse>()
+        val items = mutableListOf<SongItem>()
+        val seen = HashSet<String>()
+        val sections = response.contents?.tabbedSearchResultsRenderer?.tabs?.firstOrNull()
+            ?.tabRenderer?.content?.sectionListRenderer?.contents.orEmpty()
+        for (section in sections) {
+            val fromShelf = section.musicShelfRenderer?.contents?.getItems()
+                ?.mapNotNull { SearchPage.toYTItem(it) as? SongItem }.orEmpty()
+            val fromItem = section.itemSectionRenderer?.contents
+                ?.mapNotNull { it.musicResponsiveListItemRenderer }
+                ?.mapNotNull { SearchSummaryPage.fromMusicResponsiveListItemRenderer(it) as? SongItem }.orEmpty()
+            for (song in fromShelf + fromItem) {
+                if (seen.add(song.id)) items.add(song)
+            }
+        }
+        items
+    }
+
     suspend fun search(query: String, filter: SearchFilter): Result<SearchResult> = runCatching {
         val response = innerTube.search(WEB_REMIX, query, filter.value).body<SearchResponse>()
         val musicShelfRenderer = response.contents?.tabbedSearchResultsRenderer?.tabs?.firstOrNull()

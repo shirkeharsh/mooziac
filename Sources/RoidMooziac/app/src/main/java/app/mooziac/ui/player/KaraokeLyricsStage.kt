@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -106,6 +107,11 @@ fun KaraokeLyricsStage(
                 )
             }
             else -> {
+                val context = LocalContext.current
+                val romanizeOn = remember {
+                    context.getSharedPreferences("mooziac_lyrics_prefs", android.content.Context.MODE_PRIVATE)
+                        .getBoolean("romanize_lyrics", false)
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -121,7 +127,7 @@ fun KaraokeLyricsStage(
                         )
 
                         val size = if (isActive) typography.activeSize else typography.otherSize
-                        val annotated = remember(line, if (isActive) lyricTime else null, typography) {
+                        val annotated = remember(line, if (isActive) lyricTime else null, typography, romanizeOn) {
                             buildAnnotatedString {
                                 if (isActive && line.words.isNotEmpty()) {
                                     line.words.forEachIndexed { wIdx, w ->
@@ -132,12 +138,13 @@ fun KaraokeLyricsStage(
                                                 fontWeight = if (sung) FontWeight.ExtraBold else typography.weight,
                                             ),
                                         ) {
-                                            append(w.text)
+                                            append(if (romanizeOn) app.mooziac.lyrics.LyricsRomanizer.romanize(w.text) else w.text)
                                         }
                                         if (wIdx < line.words.lastIndex) append(" ")
                                     }
                                 } else {
-                                    append(line.text.ifBlank { "•••" })
+                                    val displayRaw = line.text.ifBlank { "•••" }
+                                    append(if (romanizeOn && line.text.isNotBlank()) app.mooziac.lyrics.LyricsRomanizer.romanize(displayRaw) else displayRaw)
                                 }
                             }
                         }

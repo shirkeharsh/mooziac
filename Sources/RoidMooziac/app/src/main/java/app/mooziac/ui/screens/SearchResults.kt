@@ -44,11 +44,55 @@ internal fun groupSearchResults(items: List<YTItem>) = items.groupBy { it.catego
     .map { (kind, rows) -> SearchSection(kind, rows.distinctBy { it.id }) }
 
 internal suspend fun searchSections(query: String): List<SearchSection> = withContext(Dispatchers.IO) {
-    // One mixed search preserves the service's relevance ordering.
-    val sections = groupSearchResults(YouTube.searchSummary(query).getOrNull()?.summaries.orEmpty().flatMap { it.items })
-    if (sections.isNotEmpty()) return@withContext sections
+    // Mirror LastWave's song search: run unfiltered summary and dedicated FILTER_SONG in parallel
+    // so Songs is never incomplete when mixed search only returns an Artist card or video-only top hit.
+    val summaryDeferred = async { YouTube.searchSummary(query).getOrNull()?.summaries.orEmpty().flatMap { it.items } }
+    val songsDeferred = async { YouTube.search(query, YouTube.SearchFilter.FILTER_SONG).getOrNull() }
+
+    val summarySections = groupSearchResults(summaryDeferred.await())
+    val songsPage = songsDeferred.await()
+
+    if (summarySections.isNotEmpty()) {
+        val songRows = songsPage?.items.orEmpty()
+        if (songRows.isEmpty()) return@withContext summarySections
+
+        val existingIdx = summarySections.indexOfFirst { it.category == SearchCategory.SONGS }
+        if (existingIdx >= 0) {
+            val existing = summarySections[existingIdx]
+            val mergedRows = (existing.rows + songRows).distinctBy { it.id }
+            return@withContext summarySections.toMutableList().apply {
+                set(
+                    existingIdx,
+                    existing.copy(
+                        rows = mergedRows,
+                        continuation = songsPage?.continuation ?: existing.continuation,
+                        canExpand = songsPage?.continuation != null || existing.canExpand,
+                    ),
+                )
+            }
+        }
+        return@withContext listOf(
+            SearchSection(
+                SearchCategory.SONGS,
+                songRows.distinctBy { it.id },
+                songsPage?.continuation,
+                songsPage?.continuation != null,
+            ),
+        ) + summarySections
+    }
+
     // Some accounts only return results for filtered queries.
-    SearchCategory.entries.mapNotNull { category ->
+    val filtered = SearchCategory.entries.mapNotNull { category ->
+        if (category == SearchCategory.SONGS && songsPage != null && songsPage.items.isNotEmpty()) {
+            return@mapNotNull async {
+                SearchSection(
+                    category,
+                    songsPage.items.distinctBy { it.id },
+                    songsPage.continuation,
+                    songsPage.continuation != null,
+                )
+            }
+        }
         val filter = category.ytFilter ?: return@mapNotNull null
         async {
             val page = YouTube.search(query, filter).getOrNull() ?: return@async null
@@ -56,6 +100,16 @@ internal suspend fun searchSections(query: String): List<SearchSection> = withCo
             SearchSection(category, page.items.distinctBy { it.id }, page.continuation, page.continuation != null)
         }
     }.awaitAll().filterNotNull()
+
+    if (filtered.isNotEmpty()) return@withContext filtered
+
+    // Final backup: plain HTTP JSON query to standard YouTube (WEB client) when WEB_REMIX is empty.
+    val fallbackSongs = YouTube.searchWebFallback(query).getOrNull().orEmpty().distinctBy { it.id }
+    if (fallbackSongs.isNotEmpty()) {
+        listOf(SearchSection(SearchCategory.SONGS, fallbackSongs, continuation = null, canExpand = false))
+    } else {
+        emptyList()
+    }
 }
 
 // Mixed search sometimes returns artists and audio alone. Publish those immediately

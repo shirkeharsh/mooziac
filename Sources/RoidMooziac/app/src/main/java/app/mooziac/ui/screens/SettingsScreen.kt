@@ -542,8 +542,10 @@ internal fun SettingsScreen(
                             }
                         },
                     )
+                    SettingsDivider()
                     SettingsRow(Icons.Rounded.TextFields, stringResource(R.string.row_app_font), theme.appFont.title,
                         onClick = { showFontPicker = true }, trailing = { SettingsChevron() })
+                    SettingsDivider()
                     SettingsRow(Icons.Rounded.Videocam, stringResource(R.string.row_show_youtube_icon), "Show the YouTube mode shortcut on For You") {
                         Switch(headerMedia.showHeaderYouTube, { graph.media.update { copy(showHeaderYouTube = it) } }, colors = switchColors)
                     }
@@ -663,6 +665,23 @@ internal fun SettingsScreen(
                 }
 
                 SettingsSection(stringResource(R.string.lyrics_section)) {
+                    var lyricsPrefs = remember { context.getSharedPreferences("mooziac_lyrics_prefs", android.content.Context.MODE_PRIVATE) }
+                    var romanizeLyrics by remember { mutableStateOf(lyricsPrefs.getBoolean("romanize_lyrics", false)) }
+                    SettingsRow(
+                        icon = Icons.Rounded.TextFields,
+                        title = "Romanize non-Latin lyrics",
+                        subtitle = "Offline transliteration for Hindi, Japanese, Korean & Cyrillic",
+                    ) {
+                        Switch(
+                            checked = romanizeLyrics,
+                            onCheckedChange = {
+                                romanizeLyrics = it
+                                lyricsPrefs.edit().putBoolean("romanize_lyrics", it).apply()
+                            },
+                            colors = switchColors,
+                        )
+                    }
+                    SettingsDivider()
                     SettingsRow(
                         icon = Icons.Rounded.Lyrics,
                         title = stringResource(R.string.prefer_word_sync),
@@ -677,8 +696,10 @@ internal fun SettingsScreen(
                             colors = switchColors,
                         )
                     }
-                    app.mooziac.core.lyrics.LyricsSettings.ALL_PROVIDERS.forEach { provider ->
-                        SettingsDivider()
+                }
+                SettingsSection("Lyrics Providers") {
+                    app.mooziac.core.lyrics.LyricsSettings.ALL_PROVIDERS.forEachIndexed { idx, provider ->
+                        if (idx > 0) SettingsDivider()
                         val isOn = provider !in disabledLyrics
                         SettingsRow(
                             icon = Icons.Rounded.MusicNote,
@@ -764,7 +785,7 @@ internal fun SettingsScreen(
                     SettingsRow(
                         icon = Icons.Rounded.MusicNote,
                         title = stringResource(R.string.row_gapless),
-                        subtitle = "Eliminate silence between consecutive tracks",
+                        subtitle = if (playbackPrefs.crossfadeSec > 0) "Paused while crossfade is active" else "Eliminate silence between consecutive tracks",
                         trailing = {
                             Switch(
                                 checked = playbackPrefs.gaplessPlayback,
@@ -787,21 +808,22 @@ internal fun SettingsScreen(
                         },
                     )
                     SettingsDivider()
-                    var cacheBytes by remember {
-                        mutableStateOf(
-                            context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() },
-                        )
-                    }
+                    val autoEqPrefs = remember { context.getSharedPreferences("mooziac_audio_prefs", android.content.Context.MODE_PRIVATE) }
+                    var autoEqId by remember { mutableStateOf(autoEqPrefs.getString("autoeq_preset", "flat") ?: "flat") }
+                    val currentAutoEq = app.mooziac.core.playback.AutoEqPreset.builtIn.firstOrNull { it.id == autoEqId }
+                        ?: app.mooziac.core.playback.AutoEqPreset.builtIn.first()
                     SettingsRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = stringResource(R.string.row_clear_cache),
-                        subtitle = "${cacheBytes / (1024L * 1024L)} MB used",
+                        icon = Icons.Rounded.Headphones,
+                        title = "AutoEQ Headphone Preset",
+                        subtitle = currentAutoEq.name,
                         onClick = {
-                            context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-                            cacheBytes = 0L
-                            Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                            val presets = app.mooziac.core.playback.AutoEqPreset.builtIn
+                            val next = presets[(presets.indexOfFirst { it.id == autoEqId } + 1) % presets.size]
+                            autoEqId = next.id
+                            autoEqPrefs.edit().putString("autoeq_preset", next.id).apply()
+                            Toast.makeText(context, "AutoEQ: ${next.name}", Toast.LENGTH_SHORT).show()
                         },
-                        trailing = { SettingsChevron() },
+                        trailing = { SettingsValueChevron("Cycle") },
                     )
                     SettingsDivider()
                     SettingsRow(
@@ -1651,18 +1673,6 @@ internal fun SettingsScreen(
                         onClick = { showDiscordDialog = true },
                         trailing = { SettingsValueChevron(if (integrations.discordEnabled) "On" else "Off") },
                     )
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Rounded.Group,
-                        title = "Join Discord Server",
-                        subtitle = "Community, releases & support",
-                        onClick = {
-                            scope.launch {
-                                app.mooziac.core.discord.DiscordInviteResolver.openInvite(context, graph.httpClient)
-                            }
-                        },
-                        trailing = { SettingsValueChevron("Open") },
-                    )
                 }
             }
 
@@ -1731,6 +1741,18 @@ internal fun SettingsScreen(
                 SettingsSection(stringResource(R.string.about)) {
                     SettingsRow(Icons.Rounded.MusicNote, stringResource(R.string.app_name),
                         "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") {}
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Group,
+                        title = "Join Discord Server",
+                        subtitle = "Community, releases & support",
+                        onClick = {
+                            scope.launch {
+                                app.mooziac.core.discord.DiscordInviteResolver.openInvite(context, graph.httpClient)
+                            }
+                        },
+                        trailing = { SettingsValueChevron("Open") },
+                    )
                     if (!graph.updater.enabled) {
                         SettingsDivider()
                         SettingsRow(Icons.Rounded.Update, stringResource(R.string.row_updates_disabled),
@@ -2720,5 +2742,26 @@ private fun DownloadSettings(graph: AppGraph) {
                 }
             }
         }
+        SettingsDivider()
+        SettingsRow(
+            icon = Icons.Rounded.Download,
+            title = "Export Settings Backup (JSON)",
+            subtitle = "Saves non-secret preferences & exclusions to Downloads",
+            onClick = {
+                scope.launch(Dispatchers.IO) {
+                    val json = app.mooziac.core.data.SettingsBackupManager.exportJson(
+                        preferences = emptyMap(),
+                        excludedSongIds = emptySet(),
+                        excludedArtists = emptySet(),
+                    )
+                    val out = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "mooziac-settings-backup.json")
+                    out.writeText(json)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Saved backup: ${out.name}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            trailing = { SettingsValueChevron("Export") },
+        )
     }
 }

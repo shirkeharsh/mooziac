@@ -81,6 +81,7 @@ public final class YTMClient {
     public final class RequestToken {
         private let lock = NSLock()
         private var task: URLSessionDataTask?
+        private var children: [RequestToken] = []
         private var cancelled = false
 
         fileprivate var isCancelled: Bool {
@@ -96,13 +97,24 @@ public final class YTMClient {
             if shouldCancel { task.cancel() }
         }
 
+        fileprivate func attachChild(_ child: RequestToken) {
+            lock.lock()
+            let shouldCancel = cancelled
+            if !shouldCancel { children.append(child) }
+            lock.unlock()
+            if shouldCancel { child.cancel() }
+        }
+
         public func cancel() {
             lock.lock()
             cancelled = true
             let task = self.task
+            let pendingChildren = children
             self.task = nil
+            self.children.removeAll()
             lock.unlock()
             task?.cancel()
+            pendingChildren.forEach { $0.cancel() }
         }
     }
 
@@ -642,7 +654,7 @@ public final class YTMClient {
             case .videos:
                 return "EgWKAQIQAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
             case .songs:
-                return "EgWKAQIIAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+                return "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
             case .artists:
                 return "EgWKAQIgAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
             case .episodes:
@@ -748,23 +760,105 @@ public final class YTMClient {
             return nil
         }
         let isVideo = (filter == .videos)
-        let filterParam = isVideo
-            ? "EgWKAQIQAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
-            : "EgWKAQIIAWoSEAUQDhAJEAMQEBAKEAQQFRAR"
+        let filterParam = filter.params
 
-        let payload: [String: Any] = [
+        // For video search keep the single filtered request. For songs, mirror LastWave's
+        // strategy: run the Songs filter and unfiltered Top Results in parallel so official
+        // music-video-only releases and Top Result cards are never missed.
+        if isVideo || filter != .songs {
+            let payload: [String: Any] = [
+                "query": cleanQuery,
+                "params": filterParam
+            ]
+            return post(endpoint: "search", payload: payload) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success(let page):
+                    let tracks = Self.parseSearchTracks(from: page, limit: limit, isVideo: isVideo)
+                    completion(.success(tracks))
+                }
+            }
+        }
+
+        let parentToken = RequestToken()
+        let lock = NSLock()
+        var filteredResult: Result<[Track], Error>?
+        var mixedResult: Result<[Track], Error>?
+        var completed = false
+
+        func finishIfReady() {
+            lock.lock()
+            guard !completed, !parentToken.isCancelled,
+                  let f = filteredResult, let m = mixedResult else {
+                lock.unlock()
+                return
+            }
+            completed = true
+            lock.unlock()
+
+            let primary = (try? f.get()) ?? []
+            let secondary = (try? m.get()) ?? []
+
+            if primary.isEmpty && secondary.isEmpty {
+                // Plain JSON HTTP fallback to regular YouTube (WEB client) when WEB_REMIX returns empty.
+                let fallbackChild = Self.searchWebYouTubeFallback(query: cleanQuery, limit: limit) { webResult in
+                    guard !parentToken.isCancelled else { return }
+                    switch webResult {
+                    case .success(let tracks) where !tracks.isEmpty:
+                        completion(.success(tracks))
+                    default:
+                        if case .failure(let err) = f {
+                            completion(.failure(err))
+                        } else if case .failure(let err) = m {
+                            completion(.failure(err))
+                        } else {
+                            completion(.success([]))
+                        }
+                    }
+                }
+                parentToken.attachChild(fallbackChild)
+                return
+            }
+
+            var merged: [Track] = []
+            var seenIds = Set<String>()
+            var seenKeys = Set<String>()
+            for track in primary + secondary {
+                guard seenIds.insert(track.videoId).inserted else { continue }
+                let key = Self.songDedupKey(title: track.title, artist: track.artist)
+                if !key.isEmpty, !seenKeys.insert(key).inserted { continue }
+                merged.append(track)
+                if merged.count >= limit { break }
+            }
+            completion(.success(merged))
+        }
+
+        let filteredPayload: [String: Any] = [
             "query": cleanQuery,
             "params": filterParam
         ]
-        return post(endpoint: "search", payload: payload) { result in
-            switch result {
-            case .failure(let error):
-                completion(.failure(error))
-            case .success(let page):
-                let tracks = Self.parseSearchTracks(from: page, limit: limit, isVideo: isVideo)
-                completion(.success(tracks))
-            }
+        let filteredChild = post(endpoint: "search", payload: filteredPayload) { result in
+            let mapped = result.map { Self.parseSearchTracks(from: $0, limit: limit, isVideo: false) }
+            lock.lock()
+            filteredResult = mapped
+            lock.unlock()
+            finishIfReady()
         }
+        parentToken.attachChild(filteredChild)
+
+        let mixedPayload: [String: Any] = ["query": cleanQuery]
+        let mixedChild = post(endpoint: "search", payload: mixedPayload) { result in
+            let mapped = result.map { Self.parseSearchTracks(from: $0, limit: limit, isVideo: false) }
+            lock.lock()
+            mixedResult = mapped
+            lock.unlock()
+            finishIfReady()
+        }
+        parentToken.attachChild(mixedChild)
+
+        finishIfReady()
+        return parentToken
     }
 
     private static func parseSearchTracks(from page: [String: Any], limit: Int, isVideo: Bool = false) -> [Track] {
@@ -776,49 +870,161 @@ public final class YTMClient {
               let sectionList = content["sectionListRenderer"] as? [String: Any],
               let sections = sectionList["contents"] as? [[String: Any]] else { return [] }
 
+        var rawItems: [[String: Any]] = []
+        for section in sections {
+            if let shelf = section["musicShelfRenderer"] as? [String: Any],
+               let items = shelf["contents"] as? [[String: Any]] {
+                rawItems.append(contentsOf: items)
+            } else if let cardShelf = section["musicCardShelfRenderer"] as? [String: Any] {
+                // Include rows inside the Top Result card shelf (and check its header tap target).
+                if let cardItems = cardShelf["contents"] as? [[String: Any]] {
+                    rawItems.append(contentsOf: cardItems)
+                }
+            } else if let itemSection = section["itemSectionRenderer"] as? [String: Any],
+                      let items = itemSection["contents"] as? [[String: Any]] {
+                rawItems.append(contentsOf: items)
+            }
+        }
+
         var results: [Track] = []
         var seen = Set<String>()
-        for section in sections {
-            guard let shelf = section["musicShelfRenderer"] as? [String: Any],
-                  let items = shelf["contents"] as? [[String: Any]] else { continue }
-            for item in items {
-                guard let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any],
-                      let videoId = extractVideoId(from: renderer),
-                      videoId.count == 11,
-                      videoId.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
-                      !seen.contains(videoId) else { continue }
+        for item in rawItems {
+            guard let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any],
+                  let videoId = extractVideoId(from: renderer),
+                  videoId.count == 11,
+                  videoId.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+                  !seen.contains(videoId) else { continue }
 
-                // Only read the title column on the actual song row. Walking the whole
-                // response tree can mistake page labels such as “YT Music” for a track.
-                let columns = renderer["flexColumns"] as? [[String: Any]] ?? []
-                let firstColumn = columns.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any]
-                let title = textFrom(firstColumn?["text"] ?? renderer["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let normalizedTitle = title.lowercased()
-                guard !title.isEmpty,
-                      normalizedTitle != "yt music",
-                      normalizedTitle != "youtube music" else { continue }
+            // Only read the title column on the actual song row. Walking the whole
+            // response tree can mistake page labels such as “YT Music” for a track.
+            let columns = renderer["flexColumns"] as? [[String: Any]] ?? []
+            let firstColumn = columns.first?["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any]
+            let title = textFrom(firstColumn?["text"] ?? renderer["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedTitle = title.lowercased()
+            guard !title.isEmpty,
+                  normalizedTitle != "yt music",
+                  normalizedTitle != "youtube music" else { continue }
 
-                var artist = ""
-                var album = ""
-                if columns.count > 1,
-                   let secondColumn = columns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
-                    let parts = textFrom(secondColumn["text"]).components(separatedBy: " • ")
-                        .filter { !isDurationText($0) }
-                    artist = parts.first ?? ""
-                    if parts.count > 1 { album = parts.dropFirst().joined(separator: " • ") }
-                }
-
-                let artworkURL = "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
-                seen.insert(videoId)
-                results.append(Track(videoId: videoId,
-                                     title: title,
-                                     artist: artist,
-                                     album: album,
-                                     artworkUrl: artworkURL,
-                                     duration: durationText(in: renderer),
-                                     isVideo: isVideo))
-                if results.count >= limit { return results }
+            var artist = ""
+            var album = ""
+            if columns.count > 1,
+               let secondColumn = columns[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any] {
+                let parts = textFrom(secondColumn["text"]).components(separatedBy: " • ")
+                    .filter { !isDurationText($0) }
+                artist = parts.first ?? ""
+                if parts.count > 1 { album = parts.dropFirst().joined(separator: " • ") }
             }
+
+            let artworkURL = "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
+            seen.insert(videoId)
+            results.append(Track(videoId: videoId,
+                                 title: title,
+                                 artist: artist,
+                                 album: album,
+                                 artworkUrl: artworkURL,
+                                 duration: durationText(in: renderer),
+                                 isVideo: isVideo))
+            if results.count >= limit { return results }
+        }
+        return results
+    }
+
+    private static let webSearchAPIKey = "AIzaSyAO_FJ2SlqAz8GlBg1fA54p0wDE7Xk80mU"
+    private static let webSearchURL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+
+    /// Normalized dedup key preserving version/language qualifiers so e.g. a Hindi dub or
+    /// acoustic take does not collapse into the original recording.
+    static func songDedupKey(title: String, artist: String) -> String {
+        let lowerTitle = title.lowercased()
+            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerArtist = artist.lowercased()
+            .folding(options: [.diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lowerTitle.isEmpty else { return "" }
+        let tags = ["hindi", "tamil", "telugu", "punjabi", "live", "acoustic", "unplugged", "remix", "slowed", "reverb", "instrumental", "cover"]
+            .filter { lowerTitle.contains($0) }
+            .joined(separator: ",")
+        return "\(lowerTitle)|\(lowerArtist)|\(tags)"
+    }
+
+    /// Plain HTTP JSON fallback to standard YouTube (`WEB` client) when `WEB_REMIX` returns empty.
+    private static func searchWebYouTubeFallback(
+        query: String,
+        limit: Int,
+        completion: @escaping (Result<[Track], Error>) -> Void
+    ) -> RequestToken {
+        let token = RequestToken()
+        guard let url = URL(string: "\(webSearchURL)&key=\(webSearchAPIKey)") else {
+            completion(.failure(YTMError.badResponse))
+            return token
+        }
+        let body: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB",
+                    "clientVersion": "2.20261011.05.00",
+                    "hl": "en",
+                    "gl": "US"
+                ]
+            ],
+            "query": query
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+            completion(.failure(YTMError.badResponse))
+            return token
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = data
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+        request.setValue(YTMWebViewContainer.userAgent, forHTTPHeaderField: "User-Agent")
+
+        let task = cookieSession.dataTask(with: request) { respData, _, error in
+            guard !token.isCancelled else { return }
+            if let error = error {
+                completion(.failure(error))
+                return
+            }
+            guard let respData = respData,
+                  let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
+                completion(.failure(YTMError.badResponse))
+                return
+            }
+            completion(.success(parseWebSearchTracks(from: json, limit: limit)))
+        }
+        token.attach(task)
+        task.resume()
+        return token
+    }
+
+    private static func parseWebSearchTracks(from page: [String: Any], limit: Int) -> [Track] {
+        var dicts: [[String: Any]] = []
+        collectDicts(page, into: &dicts)
+        var results: [Track] = []
+        var seen = Set<String>()
+        for d in dicts {
+            guard let vr = d["videoRenderer"] as? [String: Any],
+                  let videoId = vr["videoId"] as? String,
+                  videoId.count == 11,
+                  seen.insert(videoId).inserted else { continue }
+            let title = textFrom(vr["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let artist = textFrom(vr["ownerText"] ?? vr["shortBylineText"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let duration = textFrom(vr["lengthText"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            results.append(Track(
+                videoId: videoId,
+                title: title,
+                artist: artist,
+                album: "",
+                artworkUrl: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg",
+                duration: duration,
+                isVideo: true
+            ))
+            if results.count >= limit { break }
         }
         return results
     }
