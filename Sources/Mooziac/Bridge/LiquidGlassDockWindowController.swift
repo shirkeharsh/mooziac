@@ -6608,7 +6608,7 @@ public final class LiquidGlassDockWindowController: NSWindowController, NSWindow
             }),
         ]
 
-        // 11. LASTWAVE-PARITY ENHANCEMENTS (Strictly inside Liquid Glass Settings Hub)
+        // 11. EXTENDED ENHANCEMENTS (Strictly inside Liquid Glass Settings Hub)
         entries += [
             SettingEntry(category: .audio, sectionTitle: "AUTOEQ HEADPHONES", title: "AutoEQ Headphone Preset", subtitle: "Reference, AirPods Pro 2, Sony XM4/XM5, Vocal Clarity & Late Night", keywords: "autoeq headphone preset eq harman airpods sony vocal", makeView: { [weak self] in
                 guard let self else { return NSView() }

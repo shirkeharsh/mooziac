@@ -762,7 +762,7 @@ public final class YTMClient {
         let isVideo = (filter == .videos)
         let filterParam = filter.params
 
-        // For video search keep the single filtered request. For songs, mirror LastWave's
+        // For video search keep the single filtered request. For songs, run the Songs filter
         // strategy: run the Songs filter and unfiltered Top Results in parallel so official
         // music-video-only releases and Top Result cards are never missed.
         if isVideo || filter != .songs {

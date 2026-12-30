@@ -6,7 +6,7 @@ using Mooziac.Core.Services.Bridge;
 namespace Mooziac.Services.Audio;
 
 /// <summary>
-/// Native libmpv audio engine ported directly from LastWave-Desktop (playback_service.rs).
+/// Native libmpv audio engine for Windows.
 /// Supports FLAC 24-bit/192kHz, Opus/WebM, AAC/M4A, ALAC, MP3, OGG, HLS, HTTP auto-reconnect,
 /// disk demuxer buffering, live ffmpeg lavfi EQ filters, and clean WASAPI output.
 /// Gracefully reports IsAvailable = false if libmpv-2.dll is not present (NAudio fallback).
@@ -146,7 +146,7 @@ public sealed class MpvAudioEngine : IDisposable
                     return false;
                 }
 
-                // Exact LastWave-Desktop audio deck options (playback_service.rs:523-565)
+                // Tuned native libmpv audio deck options
                 SetPropUnsafe("vid", "no");
                 SetPropUnsafe("vo", "null");
                 SetPropUnsafe("title", "Mooziac");

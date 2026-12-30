@@ -29,7 +29,7 @@ public sealed record AddonRuntimeStatus(
 
 /// <summary>
 /// Manages external audio addon URLs and resolves tracks to direct audio URLs.
-/// Reads JSON over HTTP only; never executes addon code. Mirrors LastWave-Desktop priority & health tracking.
+/// Reads JSON over HTTP only; never executes addon code. Includes priority & health tracking.
 /// </summary>
 public sealed class AddonStreamProvider
 {

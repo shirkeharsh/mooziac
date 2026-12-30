@@ -44,7 +44,7 @@ internal fun groupSearchResults(items: List<YTItem>) = items.groupBy { it.catego
     .map { (kind, rows) -> SearchSection(kind, rows.distinctBy { it.id }) }
 
 internal suspend fun searchSections(query: String): List<SearchSection> = withContext(Dispatchers.IO) {
-    // Mirror LastWave's song search: run unfiltered summary and dedicated FILTER_SONG in parallel
+    // Run unfiltered summary and dedicated FILTER_SONG in parallel so Songs is never incomplete.
     // so Songs is never incomplete when mixed search only returns an Artist card or video-only top hit.
     val summaryDeferred = async { YouTube.searchSummary(query).getOrNull()?.summaries.orEmpty().flatMap { it.items } }
     val songsDeferred = async { YouTube.search(query, YouTube.SearchFilter.FILTER_SONG).getOrNull() }

@@ -61,7 +61,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.sign
 
 /**
- * LastWave-Native GlassRecipe + universal Android compatibility (API 26–36):
+ * Mooziac GlassRecipe + universal Android compatibility (API 26–36):
  * - Clear interactive optics instead of heavy white milky frost:
  *   blur(12dp base), colorControls(brightness=0.05f, saturation=1.1f),
  *   lens(minDim/6f + 2dp*press, minDim/2f, depthEffect=false, chromaticAberration=false),
@@ -128,7 +128,7 @@ fun rememberGlassInteraction(): GlassInteraction {
 }
 
 /**
- * LastWave-Native LiquidBubbleHighlight:
+ * LiquidBubbleHighlight:
  * Localized upper-left specular reflection + subtle lower-right bounce + layered inner depth bevel.
  */
 fun Modifier.liquidBubbleHighlight(
@@ -234,7 +234,7 @@ internal fun Modifier.frostedNavigationGlass(
 }
 
 /**
- * LastWave-Native drawInteractiveGlass:
+ * drawInteractiveGlass:
  * Clean optical refraction around the edges + crisp highlight + interactive finger bloom.
  */
 fun Modifier.drawInteractiveGlass(
@@ -318,7 +318,7 @@ fun Modifier.drawInteractiveGlass(
         )
 
 /**
- * Unified Mooziac glass modifier powered by LastWave-Native's GlassRecipe + universal fallback
+ * Unified Mooziac glass modifier with GlassRecipe + universal fallback
  * for all Android versions (API 26–36) and inline scrolling rows.
  */
 fun Modifier.liquidGlass(

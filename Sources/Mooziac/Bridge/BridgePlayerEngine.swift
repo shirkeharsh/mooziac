@@ -60,11 +60,11 @@ public final class BridgePlayerEngine {
     private var isAdvancingFromQueue = false
     private var lastUpgradedAt: Date = .distantPast
 
-    // LastWave PureRadioQueue rolling history (last 50 played songs — prevents ALL repeats & ATV/OMV dupes!)
+    // PureRadioQueue rolling history (last 50 played songs — prevents ALL repeats & ATV/OMV dupes!)
     private var recentVideoIds: [String] = []
     private var recentSongKeys: [String] = []
 
-    // LastWave Equal-Power AutoMix crossfade state
+    // Equal-Power AutoMix crossfade state
     private var crossfadePlayer: AVPlayer?
     private var crossfadeTimer: Timer?
     private var isCrossfading = false
@@ -515,7 +515,7 @@ public final class BridgePlayerEngine {
         emit()
     }
 
-    // MARK: - LastWave Equal-Power AutoMix Crossfade (5.0s cosine/sine blend)
+    // MARK: - Equal-Power AutoMix Crossfade (5.0s cosine/sine blend)
 
     private func maybeStartAutoMixCrossfade() {
         let fadeLen: Double = 5.0
@@ -559,7 +559,7 @@ public final class BridgePlayerEngine {
                 self.crossfadeTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] t in
                     guard let self else { t.invalidate(); return }
                     let p = min(1.0, Date().timeIntervalSince(startDate) / actualFade)
-                    // Equal-power cosine/sine curve (LastWave-style constant perceived loudness!)
+                    // Equal-power cosine/sine curve (constant perceived loudness!)
                     oldPlayer.volume = Float(cos(p * .pi * 0.5)) * self.outputVolume
                     nextPlayer.volume = Float(sin(p * .pi * 0.5)) * self.outputVolume
                     if p >= 1.0 {
@@ -590,7 +590,7 @@ public final class BridgePlayerEngine {
         play(stream: nextStream, query: nextQuery, startAt: startAt, resetExclusions: true, existingPlayer: nextPlayer)
     }
 
-    // MARK: - LastWave PureRadioQueue (Zero-WebView, Strict Dedup, No Repeats!)
+    // MARK: - PureRadioQueue (Zero-WebView, Strict Dedup, No Repeats!)
 
     public func prefetchRadioIfNeeded(seedVideoId: String) {
         guard isAutoSuggestEnabled, !seedVideoId.isEmpty, !isFetchingQueue else { return }
@@ -630,7 +630,7 @@ public final class BridgePlayerEngine {
                 self.upNextQueue.append(contentsOf: fresh)
                 self.notifyQueueChanged()
                 BridgeIssueLogger.shared.info("QUEUE", "PureRadioQueue added \(fresh.count)/\(tracks.count) unique songs (dropped \(tracks.count - fresh.count) dupes/recent) seed='\(chainSeed)' totalUpNext=\(self.upNextQueue.count)")
-                self.onLogEvent?("[QUEUE] Added \(fresh.count) fresh tracks (LastWave strict dedup)")
+                self.onLogEvent?("[QUEUE] Added \(fresh.count) fresh tracks (strict dedup)")
                 self.preloadNextTrack()
             }
         }

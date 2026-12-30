@@ -103,7 +103,7 @@ fun FloatingGlassNavBar(
     val panelModifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)
 
     if (glassCapable && pageLiquidState != null) {
-        LastWaveSlidingNavPill(
+        SlidingNavPill(
             pageLiquidState = pageLiquidState,
             tabs = mainTabs,
             selectedIndex = mainTabs.indexOf(selectedTab),
@@ -150,7 +150,7 @@ fun FloatingGlassNavBar(
 }
 
 @Composable
-private fun LastWaveSlidingNavPill(
+private fun SlidingNavPill(
     pageLiquidState: io.github.fletchmckee.liquid.LiquidState,
     tabs: List<MooziacTab>,
     selectedIndex: Int,

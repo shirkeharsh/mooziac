@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// Ephemeral two-token BotGuard WebPO minter for macOS (mirrors LastWave-Desktop).
+/// Ephemeral two-token BotGuard WebPO minter for macOS.
 /// - Strictly lazy: never spawns a WKWebView unless unauthenticated InnerTube hits a bot check.
 /// - Mints a session token (bound to visitorData) + content token (bound to videoId) with youtube.com origin.
 /// - Honors GenerateIT TTL and backs off 15 minutes on any failure so playback never stalls.

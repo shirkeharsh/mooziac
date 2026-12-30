@@ -11,7 +11,7 @@ using Mooziac.Services.Web;
 namespace Mooziac.Services.Bridge;
 
 /// <summary>
-/// On-demand BotGuard PoToken generator ported directly from LastWave-Desktop
+/// On-demand BotGuard PoToken generator for Windows
 /// (ephemeral_webview_broker.rs + challenge_parser.rs):
 /// - Uses Google's jnn-pa Waa RPC endpoints (Create + GenerateIT) with X-Goog-Api-Key
 /// - Descrambles outer[1] via (byte + 97) & 0xFF

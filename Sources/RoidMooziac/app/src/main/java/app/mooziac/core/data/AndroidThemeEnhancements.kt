@@ -1,7 +1,7 @@
 package app.mooziac.core.data
 
 /**
- * LastWave-parity Android theming primitives:
+ * Extended Android theming primitives:
  * - Decoupled brightness mode (`SYSTEM` / `LIGHT` / `DARK`) + independent `AMOLED` toggle
  * - Accent engine (`DYNAMIC` Material You, `MONOCHROME`, `MANUAL` hex + curated presets)
  * - Optional Liquid Glass nav style variants

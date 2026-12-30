@@ -45,7 +45,7 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -o publish
 
-      - name: Download Windows x64 libmpv (LastWave audio engine)
+      - name: Download Windows x64 libmpv (native audio engine)
         shell: pwsh
         run: |
           $url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-x86_64-20261111-git-bcde6b93cc.7z"

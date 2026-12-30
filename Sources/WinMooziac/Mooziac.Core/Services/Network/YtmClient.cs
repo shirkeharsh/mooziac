@@ -307,7 +307,7 @@ public sealed class YtmClient
             return YtmJsonParsers.ParseSearchTracks(doc.RootElement, limit);
         }
 
-        // Mirror LastWave's song search: run the Songs filter and unfiltered Top Results in parallel
+        // Run the Songs filter and unfiltered Top Results in parallel
         // so official music-video-only releases and Top Result cards are not omitted.
         var filteredTask = FetchSearchTracksCoreAsync(clean, filter.GetParams(), limit, ct);
         var mixedTask = FetchSearchTracksCoreAsync(clean, null, limit, ct);

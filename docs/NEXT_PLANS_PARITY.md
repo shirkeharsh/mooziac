@@ -1,4 +1,4 @@
-# Mooziac Next Plans — LastWave Parity Roadmap (Codebase-Exact)
+# Mooziac Next Plans — Feature & Polish Roadmap (Codebase-Exact)
 
 > **Hard Architectural Rules:**
 > - **macOS:** **DO NOT** touch the mini-player (`DynamicIslandPlayerView` / `SettingsPanel.swift`) or its 3-dots menu. All new UI/settings live **exclusively** inside **Liquid Glass Settings** (`Sources/Mooziac/Bridge/LiquidGlassDockWindowController.swift` -> `Tab.settings` / `buildSettingsHub()` / `SettingsCategory`).
@@ -130,7 +130,7 @@ Both desktop hubs already expose the exact same **10 `SettingsCategory` tabs**:
 
 ## Phase 7 — Android Theme & Visual Customization Parity (`Sources/RoidMooziac`)
 
-> Keeps Mooziac Android's existing strengths (7 handcrafted Now Playing themes, 7 progress bar styles, 5 button animations, 5 lyrics styles) while closing LastWave-Native's theming gaps.
+> Keeps Mooziac Android's existing strengths (7 handcrafted Now Playing themes, 7 progress bar styles, 5 button animations, 5 lyrics styles) while expanding theming options.
 
 | Theme Feature | How It Works (100% Native Compose) | Target Files |
 | --- | --- | --- |

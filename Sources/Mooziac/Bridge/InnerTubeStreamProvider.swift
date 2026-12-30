@@ -2,7 +2,7 @@ import Foundation
 
 /// Multi-client InnerTube direct stream extractor replicating the exact client
 /// catalog, dedicated API keys, header-matching, visitor rotation, and master-audio
-/// ranking from `LastWave-iOS` (`YouTubeStreamResolver.swift`).
+/// ranking rules.
 public final class InnerTubeStreamProvider {
     public static let shared = InnerTubeStreamProvider()
 
@@ -19,7 +19,7 @@ public final class InnerTubeStreamProvider {
         public let isProgressiveFallback: Bool
     }
 
-    // Dedicated per-client keys verified from LastWave-iOS `YouTubeStreamResolver.swift`
+    // Dedicated per-client keys
     private static let appleKey = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc"
     private static let kidsKey = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
     private static let webKey = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
@@ -182,7 +182,7 @@ public final class InnerTubeStreamProvider {
     ]
 
     private let session: URLSession
-    // LastWave-iOS circuit breaker + spare visitor state
+    // Circuit breaker + spare visitor state
     private let lock = NSLock()
     private var cooling: [String: Date] = [:]     // "videoId|clientId" -> until (10m hard refusal)
     private var unplayableUntil: [String: Date] = [:] // videoId -> until (10m verdict TTL)
@@ -226,7 +226,7 @@ public final class InnerTubeStreamProvider {
         self.session = URLSession(configuration: config)
     }
 
-    // MARK: - Circuit Breaker Helpers (LastWave-iOS)
+    // MARK: - Circuit Breaker Helpers
 
     public func orderedProfiles(for videoId: String) -> [ClientProfile] {
         let now = Date()
@@ -279,7 +279,7 @@ public final class InnerTubeStreamProvider {
         lock.unlock()
     }
 
-    // MARK: - Mint fresh anonymous visitor (LastWave-iOS `newVisitor()`)
+    // MARK: - Mint fresh anonymous visitor (`newVisitor()`)
 
     public func mintVisitorData() async -> String? {
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/visitor_id?key=\(Self.webKey)&prettyPrint=false") else {
@@ -307,7 +307,7 @@ public final class InnerTubeStreamProvider {
         return visitor
     }
 
-    // MARK: - Resolve re-released track replacement ID (LastWave-iOS `replacement(for:)`)
+    // MARK: - Resolve re-released track replacement ID (`replacement(for:)`)
 
     public func resolveReplacementVideoId(for videoId: String) async -> String? {
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/navigation/resolve_url?key=\(Self.webKey)&prettyPrint=false") else {
@@ -1002,7 +1002,7 @@ public final class InnerTubeStreamProvider {
         ]
     }
 
-    /// LastWave-iOS `isGone`: errors that hold for every client (don't waste loops).
+    /// `isGone`: errors that hold for every client (don't waste loops).
     public static func isPermanentRefusal(_ reason: String) -> Bool {
         let lower = reason.lowercased()
         let markers = [
@@ -1013,7 +1013,7 @@ public final class InnerTubeStreamProvider {
         return markers.contains { lower.contains($0) }
     }
 
-    /// LastWave-iOS `detour`: deprioritize auto-dubs and DRC ("stable volume") tracks.
+    /// `detour`: deprioritize auto-dubs and DRC ("stable volume") tracks.
     private static func detourRank(_ format: [String: Any]) -> Int {
         var rank = 0
         if let track = format["audioTrack"] as? [String: Any] {
@@ -1082,7 +1082,7 @@ public final class InnerTubeStreamProvider {
             throw StreamBridgeError.apiError("\(sourceLabel): no direct audio/mp4 format")
         }
 
-        // LastWave-iOS ranking: real master (detour=0) first, then highest bitrate (itag 141 > 140 > 139)
+        // Stream ranking: real master (detour=0) first, then highest bitrate (itag 141 > 140 > 139)
         let ranked = direct.sorted { lhs, rhs in
             let dL = detourRank(lhs)
             let dR = detourRank(rhs)

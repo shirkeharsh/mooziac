@@ -37,7 +37,7 @@ data class SpatialAudioStatus(
 
 /**
  * Inspects real device Dolby Atmos / AC-4 / E-AC-3 decoder support and Android 12L+ Spatializer status.
- * Decoder lookup runs once on a background thread (similar to LastWave's background Atmos lookup).
+ * Decoder lookup runs once on a background thread (off the main thread).
  */
 object SpatialAudioSupport {
     private const val MIME_EAC3_JOC = "audio/eac3-joc"

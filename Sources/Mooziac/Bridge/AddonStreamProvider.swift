@@ -132,7 +132,7 @@ public final class AddonStreamProvider {
         set { defaults.set(newValue, forKey: enabledKey); resetState() }
     }
 
-    /// Optional explicit addon selected by the user (LastWave-style manual priority override).
+    /// Optional explicit addon selected by the user (manual priority override).
     public var preferredAddonId: String? {
         get {
             let raw = defaults.string(forKey: preferredAddonKey)
@@ -355,7 +355,7 @@ public final class AddonStreamProvider {
         return filtered.first ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Strict LastWave-style search matching so alternate YouTube upload IDs find
+    /// Strict search matching so alternate YouTube upload IDs find
     /// lossless matches without ever picking a remix, cover, slowed version, or wrong song.
     private func searchAlternateIds(baseURL: String, query: StreamQuery, token: String, header: String, queryParam: String) async -> [String] {
         let cleanTitle = query.title.trimmingCharacters(in: .whitespacesAndNewlines)

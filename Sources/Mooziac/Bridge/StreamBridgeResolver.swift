@@ -249,7 +249,7 @@ public final class StreamBridgeResolver {
 
     public var lastFallbackReason: String = ""
 
-    /// LastWave-style instant-start resolver:
+    /// Instant-start stream resolver:
     /// Gives enabled addons (especially a user-selected `preferredAddonId`) a fair window to resolve
     /// without letting JioSaavn bypass them, while preserving automatic fallback to keep playback live.
     public func resolveFastWithUpgrade(
@@ -1181,7 +1181,7 @@ public final class StreamBridgeResolver {
                     ))
                 }
             } catch let err as StreamBridgeError {
-                // LastWave-iOS trick: ~1 in 7 VISIONOS visitors get bot-checked. Mint a fresh spare visitor and retry once.
+                // ~1 in 7 VISIONOS visitors get bot-checked. Mint a fresh spare visitor and retry once.
                 if isVisionOS, case .botCheckRequired = err, InnerTubeStreamProvider.shared.canMintNewVisitor() {
                     var recovered: ResolvedStream?
                     for _ in 0..<2 {
@@ -1214,7 +1214,7 @@ public final class StreamBridgeResolver {
                     InnerTubeStreamProvider.shared.backoffNewVisitor()
                 }
 
-                // LastWave-iOS permanent refusal check (don't waste time retrying removed/private videos)
+                // Permanent refusal check (don't waste time retrying removed/private videos)
                 let msg = err.localizedDescription
                 if InnerTubeStreamProvider.isPermanentRefusal(msg) {
                     if !triedReplacement, let replacementId = await InnerTubeStreamProvider.shared.resolveReplacementVideoId(for: activeVideoId) {
@@ -1268,7 +1268,7 @@ public final class StreamBridgeResolver {
         return (nil, needsTokenBridge)
     }
 
-    // MARK: - LastWave-iOS 1 MiB Offset Range Probe (catches streams that 403 after 1 MB)
+    // MARK: - 1 MiB Offset Range Probe (catches streams that 403 after 1 MB)
 
     public func rangeProbe(url: URL, headers: [String: String]) async -> Int {
         let host = url.host?.lowercased() ?? ""

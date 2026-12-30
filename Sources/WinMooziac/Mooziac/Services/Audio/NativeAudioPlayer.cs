@@ -788,7 +788,7 @@ public sealed class NativeAudioPlayer : IDisposable
             || filePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!isHttp && !File.Exists(filePath)) return false;
 
-        // Primary: LastWave-style native libmpv (FLAC 24-bit, Opus/WebM, AAC/M4A, HLS, HTTP reconnect, WASAPI).
+        // Primary: native libmpv (FLAC 24-bit, Opus/WebM, AAC/M4A, HLS, HTTP reconnect, WASAPI).
         // LoadFile dispatches onto libmpv's dedicated background command thread so the UI never freezes on song start.
         if (MpvAudioEngine.Shared.IsAvailable)
         {
