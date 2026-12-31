@@ -92,6 +92,8 @@ import androidx.core.graphics.ColorUtils
 import app.mooziac.R
 import app.mooziac.core.connect.MooziacConnectClient
 import app.mooziac.core.data.ArtworkUrl
+import app.mooziac.core.data.ButtonAnimation
+import app.mooziac.ui.theme.LocalButtonAnimation
 import app.mooziac.core.data.MooziacTrack
 import app.mooziac.core.playback.MooziacPlayerCoordinator
 import app.mooziac.ui.chrome.rememberMooziacHaptics
@@ -582,6 +584,7 @@ internal fun AppleMusicTransportRow(
             size = skipSize,
             touchSize = skipTouch,
             heightScale = 0.85f,
+            forward = false,
             onClick = onPrevious,
         )
         if (isLoading) {
@@ -599,6 +602,7 @@ internal fun AppleMusicTransportRow(
                 size = playSize,
                 touchSize = playTouch,
                 heightScale = 1f,
+                forward = true,
                 onClick = onPlayPause,
             )
         }
@@ -608,6 +612,7 @@ internal fun AppleMusicTransportRow(
             size = skipSize,
             touchSize = skipTouch,
             heightScale = 0.85f,
+            forward = true,
             onClick = onNext,
         )
     }
@@ -620,9 +625,11 @@ private fun AppleTransportIconButton(
     size: Dp,
     touchSize: Dp,
     heightScale: Float,
+    forward: Boolean = true,
     onClick: () -> Unit,
 ) {
     val haptics = rememberMooziacHaptics()
+    val style = LocalButtonAnimation.current
     val interaction = remember { MutableInteractionSource() }
     var tapTick by remember { mutableStateOf(0) }
     val pressed by interaction.collectIsPressedAsState()
@@ -631,15 +638,14 @@ private fun AppleTransportIconButton(
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 560f),
         label = "appleTransportScale",
     )
+    val travel by animateFloatAsState(
+        targetValue = tapTick.toFloat(),
+        animationSpec = tween(250),
+        label = "appleTransportAnim",
+    )
     Box(
         modifier = Modifier
             .size(touchSize)
-            .softPressCircle(
-                interactionSource = interaction,
-                trigger = tapTick,
-                alpha = 0.14f,
-                diameter = if (size > 55.dp) 82.dp else 62.dp,
-            )
             .clickable(interactionSource = interaction, indication = null) {
                 tapTick++
                 haptics.click()
@@ -656,7 +662,8 @@ private fun AppleTransportIconButton(
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale * heightScale
-                },
+                }
+                .buttonMotion(style, forward) { travel % 1f },
         )
     }
 }

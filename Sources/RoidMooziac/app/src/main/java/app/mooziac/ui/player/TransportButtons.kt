@@ -98,7 +98,7 @@ internal fun buttonMotion(style: ButtonAnimation, phase: Float, forward: Boolean
     }
 }
 
-private fun Modifier.buttonMotion(style: ButtonAnimation, forward: Boolean, phase: () -> Float): Modifier {
+internal fun Modifier.buttonMotion(style: ButtonAnimation, forward: Boolean, phase: () -> Float): Modifier {
     if (style == ButtonAnimation.MORPH) return this
     return graphicsLayer {
         val motion = buttonMotion(style, phase(), forward)

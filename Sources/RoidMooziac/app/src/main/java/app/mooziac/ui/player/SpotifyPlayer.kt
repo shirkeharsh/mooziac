@@ -6,6 +6,8 @@ import android.media.AudioManager
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import app.mooziac.ui.theme.LocalButtonAnimation
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -429,12 +431,16 @@ internal fun SpotifyTransportRow(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberMooziacHaptics()
+    val buttonStyle = LocalButtonAnimation.current
     val repeatActive = repeatMode != MooziacRepeatMode.OFF
     val shuffleInteraction = remember { MutableInteractionSource() }
     var shuffleTap by remember { mutableStateOf(0) }
     val prevInteraction = remember { MutableInteractionSource() }
     var prevTap by remember { mutableStateOf(0) }
+    val prevTravel by animateFloatAsState(prevTap.toFloat(), tween(250), label = "spotifyPrevAnim")
     val playInteraction = remember { MutableInteractionSource() }
+    var playTap by remember { mutableStateOf(0) }
+    val playTravel by animateFloatAsState(playTap.toFloat(), tween(240), label = "spotifyPlayAnim")
     val playPressed by playInteraction.collectIsPressedAsState()
     val playScale by animateFloatAsState(
         targetValue = if (playPressed) 0.92f else 1f,
@@ -443,6 +449,7 @@ internal fun SpotifyTransportRow(
     )
     val nextInteraction = remember { MutableInteractionSource() }
     var nextTap by remember { mutableStateOf(0) }
+    val nextTravel by animateFloatAsState(nextTap.toFloat(), tween(250), label = "spotifyNextAnim")
     val repeatInteraction = remember { MutableInteractionSource() }
     var repeatTap by remember { mutableStateOf(0) }
 
@@ -492,7 +499,9 @@ internal fun SpotifyTransportRow(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = "Previous",
                 tint = Color.White,
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier
+                    .size(38.dp)
+                    .buttonMotion(buttonStyle, false) { prevTravel % 1f },
             )
         }
 
@@ -507,6 +516,7 @@ internal fun SpotifyTransportRow(
                 .clip(CircleShape)
                 .background(Color.White)
                 .clickable(interactionSource = playInteraction, indication = null, enabled = !isLoading) {
+                    playTap++
                     haptics.click()
                     onPlayPause()
                 },
@@ -523,7 +533,9 @@ internal fun SpotifyTransportRow(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
                     tint = Color.Black,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .buttonMotion(buttonStyle, true) { playTravel % 1f },
                 )
             }
         }
@@ -544,7 +556,9 @@ internal fun SpotifyTransportRow(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = "Next",
                 tint = Color.White,
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier
+                    .size(38.dp)
+                    .buttonMotion(buttonStyle, true) { nextTravel % 1f },
             )
         }
 

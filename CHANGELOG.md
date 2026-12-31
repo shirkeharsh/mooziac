@@ -4,6 +4,25 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v2.0.1] - 2026-12-31
+
+### macOS (`v2.0.1`, Build `35`)
+- **Android-Style Menu Bar Earbuds Icon**: Connected Bluetooth earphones now render Android's dual-earbud vector silhouette as a crisp macOS template menu bar icon (keeping `airpodsmax` for AirPods Max).
+- **Audio, Lyrics, Backup & Import Modules**: Added AutoEQ DSP enhancements, JSON settings backup/restore, local `.lrc` lyrics loader, lyrics romanization inside the fullscreen lyrics stage, iTunes artwork provider, Apple Music playlist importer, and Liquid Glass dock window controller.
+- **Connect, Ad Shield & Replay '26 Polish**: Synced remote audio specs & addon/JioSaavn/source switching over Mooziac Connect, strengthened the YouTube/YTM ad shield for non-Premium playback, fixed profile picture rendering, added a **Buy a Coffee** button in the update prompt window, and populated Replay '26 Flashback artworks & clips from listening history and bundled `yt-dlp`.
+
+### Windows (`v2.0.1`)
+- **Audio, Lyrics, Backup & Search Parity**: Added AutoEQ DSP enhancements, JSON settings backup/restore, local `.lrc` lyrics loader, lyrics romanization, iTunes artwork provider, Apple Music playlist importer, and expanded `YtmClient`/parser search fallback wiring in `MooziacHubWindow`.
+- **Resilient `libmpv` Bootstrap**: Automatically downloads `libmpv-2.dll` when missing so in-app updates and portable launches never break playback.
+- **Connect, Login & UI Fixes**: Synced remote audio specs & addon/JioSaavn/source switching over Mooziac Connect, strengthened the YouTube/YTM ad shield, fixed WebView2 login instant-close, added hand cursor across clickable controls, and fixed profile picture rendering and the update check dialog.
+
+### Android (`v2.0.1`, `versionCode: 11`)
+- **New Apple-Style OLED Welcome Flow**: Replaced the old onboarding with a 5-step `#050507` OLED welcome flow covering Language (deferred apply on exit to avoid blink/recreate), Theme & Player Style, 9 App Icons, interactive **`Mooziac Gestures`** demo (live draggable Home mini player + For You Lyrics/Video card with clamped spring padding), Data Saver, Sign in navigation fix, **Buy Coffee**, and **Star on GitHub**. Removed the temporary Settings preview option.
+- **9 Selectable Launcher Icons (`Glass` Default)**: Made **Glass** the default launcher icon and For You/Home header logo (`mooziac_header_logo.png`), adding Neon, Ribbon, Blueprint, Paper, Blood Red, Chrome, Midnight, and Gold with `AppIconManager.ensureActive` upgrade safety (removed Vinyl, Cassette, and Equalizer).
+- **Apple Music-Style Swipe & Progressive Crisp Artwork**: Switched Now Playing to an in-place opaque artwork crossfade with frame-0 synchronous `MemoryCache` lookup (zero stale-artwork flash), smooth direction-aware `SlidingTrackTitle` glide always enabled even in Low Power Mode, adjacent artwork prefetch, and progressive `l85-rw`/`l80-rw` WebP artwork with 404 tracking for slow networks.
+- **Controls, Light Theme & Footer Polish**: Removed press-circle background ripples on **Apple Music** and **Spotify** player controls while applying the user's selected `ButtonAnimation`; fixed **Crystal Glass** Light mini player & full-artwork readability; unified all 5 Settings footer pill backgrounds (`tokens.fieldFill`) with brand colors inside the icons only (Coffee `#FFDD00`/`#B47800`, Discord `#5865F2`, YouTube `#FF0033`).
+- **Audio, Backup, Lyrics & Replay**: Wired AutoEQ DSP curves, JSON backup restore, local `.lrc` lyrics, lyrics romanization, Apple Music playlist importer, iTunes artwork provider, smart shuffle, accent/AMOLED engine, Replay ready notification with single-tap gift badge & idle pill, and remote audio specs over Mooziac Connect.
+
 ## [v2.0.0] - 2026-12-30
 
 ### Architecture — Native InnerTube Engine (Zero Persistent WebView Audio Playback)

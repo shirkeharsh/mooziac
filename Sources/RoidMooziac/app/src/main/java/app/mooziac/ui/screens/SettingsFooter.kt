@@ -58,15 +58,11 @@ private fun FooterIconLink(url: String, pathData: String, a11yLabel: String, mod
     val coffee = url == CoffeeUrl
     val discord = url == DiscordUrl
     val youtube = url == SubscribeUrl
-    val bgColor = when {
-        coffee -> Color(0xFFFFDD00)
+    val bgColor = tokens.fieldFill
+    val ink = when {
+        coffee -> if (tokens.isLightSurface) Color(0xFFB47800) else Color(0xFFFFDD00)
         discord -> Color(0xFF5865F2)
         youtube -> Color(0xFFFF0033)
-        else -> tokens.fieldFill
-    }
-    val ink = when {
-        coffee -> Color.Black
-        discord || youtube -> Color.White
         else -> tokens.textPrimary
     }
     val mark = remember(pathData) {

@@ -184,6 +184,9 @@ internal fun SettingsScreen(
     val integrations by graph.prefs.integrationFlagsFlow.collectAsState(initial = IntegrationFlags())
     val isGoogleSignedIn by graph.prefs.googleSignedInFlow.collectAsState()
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(initialPage) }
+    LaunchedEffect(initialPage) {
+        if (initialPage != null) page = initialPage
+    }
     var query by rememberSaveable { mutableStateOf("") }
     val back: () -> Unit = {
         when {

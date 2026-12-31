@@ -88,48 +88,7 @@ internal fun Modifier.softPressCircle(
     alpha: Float = 0.16f,
     diameter: Dp = 56.dp,
     enabled: Boolean = true,
-): Modifier {
-    val lowPower = LocalLowPower.current
-    val pressed by interactionSource.collectIsPressedAsState()
-    val opacity = remember { Animatable(0f) }
-    val hold = remember { Animatable(0f) }
-    var consumedTrigger by remember { mutableIntStateOf(trigger) }
-
-    LaunchedEffect(pressed, trigger, enabled) {
-        val clicked = trigger != consumedTrigger
-        consumedTrigger = trigger
-        if (!enabled) {
-            opacity.snapTo(0f)
-        } else if (pressed || clicked) {
-            opacity.animateTo(1f, tween(PRESS_IN_MS, easing = LinearOutSlowInEasing))
-            if (!pressed) {
-                hold.snapTo(0f)
-                hold.animateTo(1f, tween(PRESS_HOLD_MS))
-                opacity.animateTo(0f, tween(PRESS_OUT_MS, easing = FastOutSlowInEasing))
-            }
-        } else {
-            opacity.animateTo(0f, tween(PRESS_OUT_MS, easing = FastOutSlowInEasing))
-        }
-    }
-
-    return drawWithCache {
-        val radius = (diameter.toPx() / 2f).coerceAtMost(size.maxDimension * 1.1f)
-        val fill = tint.copy(alpha = tint.alpha * alpha)
-        val brush = Brush.radialGradient(
-            0f to fill,
-            PRESS_FEATHER_START to fill,
-            1f to tint.copy(alpha = 0f),
-            center = Offset(size.width / 2f, size.height / 2f),
-            radius = radius.coerceAtLeast(1f),
-        )
-        onDrawBehind {
-            val a = opacity.value
-            if (enabled && a > 0.001f) {
-                drawCircle(brush = brush, radius = radius, alpha = a)
-            }
-        }
-    }
-}
+): Modifier = this
 
 /**
  * Prefetches tiny shared previews for upcoming queue tracks plus full crisp covers for
