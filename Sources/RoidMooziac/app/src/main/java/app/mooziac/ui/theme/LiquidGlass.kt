@@ -338,17 +338,17 @@ fun Modifier.liquidGlass(
 
     if (backdrop != null && capable) {
         val interaction = if (interactive) rememberGlassInteraction() else null
-        val lum = luminance ?: if (tokens.isLightSurface) 0.70f else 0.46f
+        val lum = luminance ?: if (tokens.isLightSurface) 0.80f else 0.46f
         val minScrim = when {
-            tintAlpha != null -> tintAlpha.coerceIn(0.04f, 0.55f)
+            tintAlpha != null -> tintAlpha.coerceIn(0.04f, 0.90f)
             tokens.pureOledBlack -> 0.58f
-            tokens.isLightSurface -> 0.42f
+            tokens.isLightSurface -> 0.78f
             else -> GlassRecipe.MIN_SCRIM
         }
         val maxScrim = when {
-            tintAlpha != null -> (tintAlpha + 0.16f).coerceIn(0.08f, 0.72f)
+            tintAlpha != null -> (tintAlpha + 0.12f).coerceIn(0.08f, 0.94f)
             tokens.pureOledBlack -> 0.74f
-            tokens.isLightSurface -> 0.58f
+            tokens.isLightSurface -> 0.90f
             else -> GlassRecipe.MAX_SCRIM
         }
         return@composed this.drawInteractiveGlass(

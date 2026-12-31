@@ -493,7 +493,7 @@ private fun MusicVideoRow(
         LazyRow(state = row, flingBehavior = fling, contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             itemsIndexed(videos, key = { _, video -> video.id }) { _, video ->
-                Column((if (lowPower) Modifier else Modifier.animateItem()).width(256.dp).clickable(onClickLabel = "Play song") { play(video) }) {
+                Column(Modifier.animateItem().width(256.dp).clickable(onClickLabel = "Play song") { play(video) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape)
                         .background(tokens.glassStrongFill).border(1.dp, tokens.glassBorder, shape)) {
                         AsyncImage(quality.videoUrl(video.id), null,

@@ -407,7 +407,7 @@ internal fun DockedMusicCard(
             // The texture is released immediately on a mode change. Cover it in the same
             // frame, then fade away the lyrics only once the next picture is in sync.
             AnimatedVisibility(!showingVideo, enter = EnterTransition.None,
-                exit = fadeOut(tween(if (lowPower) 0 else 180))) {
+                exit = fadeOut(tween(180))) {
                 DockedLyrics(graph.player, state, cover, active = visible && !showingVideo)
             }
         }

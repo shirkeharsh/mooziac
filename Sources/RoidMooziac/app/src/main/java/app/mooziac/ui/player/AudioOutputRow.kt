@@ -48,10 +48,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mooziac.R
 import app.mooziac.core.connect.MooziacConnectClient
 import app.mooziac.core.playback.MooziacPlayerCoordinator
 import app.mooziac.ui.theme.LocalMooziacTokens
@@ -61,7 +63,7 @@ private fun showOutputSwitcher(context: Context): Boolean =
         MediaRouter2.getInstance(context).showSystemOutputSwitcher()
     }.getOrDefault(false)
 
-private fun AudioDeviceInfo.outputLabel(): String? = when (type) {
+internal fun AudioDeviceInfo.outputLabel(): String? = when (type) {
     AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "This phone"
     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
     AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> productName.toString().ifBlank { "Bluetooth" }
@@ -71,21 +73,21 @@ private fun AudioDeviceInfo.outputLabel(): String? = when (type) {
     else -> null
 }
 
-private fun isLikelySpeaker(name: String, type: Int): Boolean {
+internal fun isLikelySpeaker(name: String, type: Int): Boolean {
     if (type == AudioDeviceInfo.TYPE_BLE_SPEAKER) return true
     val n = name.lowercase()
     return listOf("speaker", "soundbar", "jbl", "boombox", "partybox", "flip", "charge", "srs-", "marshall", "homepod", "echo", "bose soundlink", "ue boom", "megaboom", "roam", "pill")
         .any { n.contains(it) }
 }
 
-private fun isLikelyOverEar(name: String, type: Int): Boolean {
+internal fun isLikelyOverEar(name: String, type: Int): Boolean {
     if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true
     val n = name.lowercase()
     return listOf("headphone", "wh-", "quietcomfort", "airpods max", "momentum", "crusher", "over-ear", "studio", "solo")
         .any { n.contains(it) }
 }
 
-private fun isLikelyEarbuds(name: String, type: Int): Boolean {
+internal fun isLikelyEarbuds(name: String, type: Int): Boolean {
     if (type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
         type != AudioDeviceInfo.TYPE_BLE_HEADSET &&
         type != AudioDeviceInfo.TYPE_HEARING_AID
@@ -268,7 +270,7 @@ private fun OutputSheetRow(
         ) {
             val iconTint = if (active) accent else Color.White.copy(alpha = 0.78f)
             if (useEarbudsIcon) {
-                EarbudsPairIcon(tint = iconTint, modifier = Modifier.size(19.dp))
+                EarbudsPairIcon(tint = iconTint, modifier = Modifier.size(26.dp))
             } else {
                 Icon(
                     imageVector = icon,
@@ -380,7 +382,7 @@ internal fun AudioOutputIconButton(
         contentAlignment = Alignment.Center,
     ) {
         if (isBluetoothEarbuds) {
-            EarbudsPairIcon(tint = iconTint, modifier = Modifier.size(19.dp))
+            EarbudsPairIcon(tint = iconTint, modifier = Modifier.size(27.dp))
         } else {
             Icon(
                 imageVector = icon,
@@ -400,37 +402,11 @@ internal fun AudioOutputIconButton(
 }
 
 @Composable
-private fun EarbudsPairIcon(tint: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-
-        fun drawPod(mirror: Boolean) {
-            fun px(x: Float) = if (mirror) w * (1f - x) else w * x
-            val head = androidx.compose.ui.graphics.Path().apply {
-                moveTo(px(0.32f), h * 0.14f)
-                cubicTo(px(0.45f), h * 0.14f, px(0.48f), h * 0.25f, px(0.45f), h * 0.36f)
-                cubicTo(px(0.42f), h * 0.45f, px(0.33f), h * 0.48f, px(0.24f), h * 0.45f)
-                lineTo(px(0.20f), h * 0.80f)
-                cubicTo(px(0.19f), h * 0.86f, px(0.15f), h * 0.88f, px(0.12f), h * 0.87f)
-                cubicTo(px(0.085f), h * 0.86f, px(0.075f), h * 0.82f, px(0.085f), h * 0.77f)
-                lineTo(px(0.12f), h * 0.40f)
-                cubicTo(px(0.09f), h * 0.30f, px(0.12f), h * 0.14f, px(0.32f), h * 0.14f)
-                close()
-            }
-            drawPath(path = head, color = tint)
-
-            drawOval(
-                color = Color.Black.copy(alpha = 0.28f),
-                topLeft = androidx.compose.ui.geometry.Offset(
-                    x = if (mirror) w * (1f - 0.39f) else w * 0.30f,
-                    y = h * 0.24f,
-                ),
-                size = androidx.compose.ui.geometry.Size(w * 0.09f, h * 0.13f),
-            )
-        }
-
-        drawPod(mirror = false)
-        drawPod(mirror = true)
-    }
+internal fun EarbudsPairIcon(tint: Color, modifier: Modifier = Modifier) {
+    Icon(
+        painter = painterResource(R.drawable.ic_output_buds),
+        contentDescription = null,
+        tint = tint,
+        modifier = modifier,
+    )
 }

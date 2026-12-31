@@ -82,8 +82,8 @@ internal fun rememberMiniPlayerCover(track: MooziacTrack?): Painter? {
     val context = LocalContext.current
     val request = remember(context, track.id, track.artworkUrl) {
         ImageRequest.Builder(context)
-            .data(ArtworkUrl.highRes(track.artworkUrl, track.id, 480))
-            .size(480, 480)
+            .data(ArtworkUrl.preview(track.artworkUrl, track.id))
+            .size(ArtworkUrl.PREVIEW_PX, ArtworkUrl.PREVIEW_PX)
             .crossfade(false)
             .build()
     }
@@ -206,13 +206,31 @@ internal fun MiniPlayerSurface(
     val bubble = sin(fraction * Math.PI).toFloat()
     val shape = RoundedCornerShape(lerp(26.dp, if (square) ExploreCardCorner else WidgetCorner, fraction) + (18f * bubble).dp)
     // Keep sampling the same page while the bar moves. Only the resting square is artwork alone.
+    val isLight = tokens.isLightSurface
     val glass = if (moving || fraction < 1f) Modifier.liquidGlass(
         backdrop = LocalLayerBackdrop.current,
         shape = shape,
         interactive = !moving,
         pressedScale = 1.02f,
         blurScale = if (moving) 1f - 0.35f * bubble else 1f,
+        tintColor = if (isLight) Color.White else null,
+        tintAlpha = if (isLight) 0.86f else null,
+        elevation = if (isLight) 10.dp else 8.dp,
     ) else Modifier
+    val lightBorder = if (isLight && fraction < 1f) {
+        Modifier.drawWithCache {
+            val r = size.minDimension * 0.42f
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
+            onDrawWithContent {
+                drawContent()
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.09f * (1f - fraction)),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r),
+                    style = stroke,
+                )
+            }
+        }
+    } else Modifier
     val reflection = if (moving) Modifier.drawWithCache {
         val x = size.width * (fraction * 1.8f - 0.4f)
         val glint = Brush.linearGradient(
@@ -226,7 +244,7 @@ internal fun MiniPlayerSurface(
         }
     } else Modifier
     BoxWithConstraints(
-        modifier.then(glass).clip(shape).then(reflection)
+        modifier.then(glass).clip(shape).then(lightBorder).then(reflection)
             .then(if (moving || lowPower) Modifier else Modifier.liquidBubbleHighlight(
                 isDark = !tokens.isLightSurface, cornerFraction = 0.42f - 0.31f * fraction,
             ) { 0.38f }),

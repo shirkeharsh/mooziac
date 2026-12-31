@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.alpha
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -121,7 +123,10 @@ import app.mooziac.BuildConfig
 import app.mooziac.core.data.IntegrationFlags
 import app.mooziac.core.data.PlaybackPrefs
 import app.mooziac.core.data.ButtonAnimation
+import app.mooziac.core.data.CdStyle
 import app.mooziac.core.data.LyricsStyle
+import app.mooziac.core.data.NowPlayingTheme
+import app.mooziac.ui.theme.CdStylePicker
 import app.mooziac.ui.player.lyricTypography
 import androidx.compose.material.icons.rounded.Lyrics
 import app.mooziac.core.data.ProgressBarStyle
@@ -203,8 +208,10 @@ internal fun SettingsScreen(
     var showDiscordDialog by remember { mutableStateOf(false) }
     var progressPicker by remember { mutableStateOf<ProgressPicker?>(null) }
     var showFontPicker by rememberSaveable { mutableStateOf(false) }
+    var showAppIconPicker by remember { mutableStateOf(false) }
     var showAppThemePicker by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+    var showCdStylePicker by remember { mutableStateOf(false) }
     var showCrossfadePicker by remember { mutableStateOf(false) }
     var showLaunchTabPicker by remember { mutableStateOf(false) }
 
@@ -222,7 +229,7 @@ internal fun SettingsScreen(
         unfocusedContainerColor = tokens.fieldFill,
     )
 
-    Crossfade(page, animationSpec = tween(if (lowPower) 0 else 175), label = "Settings") { section ->
+    Crossfade(page, animationSpec = tween(175), label = "Settings") { section ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding().padding(horizontal = 16.dp),
             contentPadding = PaddingValues(top = 6.dp, bottom = bottomInsetPadding + 12.dp),
@@ -543,18 +550,29 @@ internal fun SettingsScreen(
                         },
                     )
                     SettingsDivider()
-                    SettingsRow(Icons.Rounded.TextFields, stringResource(R.string.row_app_font), theme.appFont.title,
-                        onClick = { showFontPicker = true }, trailing = { SettingsChevron() })
+                    SettingsRow(
+                        icon = Icons.Rounded.Apps,
+                        title = "App Icon",
+                        subtitle = theme.appIconStyle.title,
+                        onClick = { showAppIconPicker = true },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                AppIconPreviewSwatch(
+                                    style = theme.appIconStyle,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                SettingsChevron()
+                            }
+                        },
+                    )
                     SettingsDivider()
-                    SettingsRow(Icons.Rounded.Videocam, stringResource(R.string.row_show_youtube_icon), "Show the YouTube mode shortcut on For You") {
-                        Switch(headerMedia.showHeaderYouTube, { graph.media.update { copy(showHeaderYouTube = it) } }, colors = switchColors)
-                    }
-                }
-                SettingsSection(title = stringResource(R.string.sec_now_playing)) {
                     SettingsRow(
                         icon = Icons.Rounded.Brush,
                         title = stringResource(R.string.row_player_themes),
-                        subtitle = theme.nowPlayingTheme.title,
+                        subtitle = if (theme.nowPlayingTheme == NowPlayingTheme.CD) "CD · ${theme.cdStyle.title}" else theme.nowPlayingTheme.title,
                         onClick = { showThemePicker = true },
                         trailing = {
                             Row(
@@ -563,11 +581,58 @@ internal fun SettingsScreen(
                             ) {
                                 ThemePreviewSwatch(
                                     theme = theme.nowPlayingTheme,
+                                    cdStyle = theme.cdStyle,
                                     modifier = Modifier.size(24.dp),
                                 )
                                 SettingsChevron()
                             }
                         },
+                    )
+                    if (theme.nowPlayingTheme == NowPlayingTheme.CD) {
+                        SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = "CD Style",
+                            subtitle = theme.cdStyle.title,
+                            onClick = { showCdStylePicker = true },
+                            trailing = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ThemePreviewSwatch(
+                                        theme = NowPlayingTheme.CD,
+                                        cdStyle = theme.cdStyle,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    SettingsChevron()
+                                }
+                            },
+                        )
+                    }
+                    SettingsDivider()
+                    SettingsRow(Icons.Rounded.TextFields, stringResource(R.string.row_app_font), theme.appFont.title,
+                        onClick = { showFontPicker = true }, trailing = { SettingsChevron() })
+                }
+                SettingsSection(title = stringResource(R.string.sec_now_playing)) {
+                    val progressLocked = theme.nowPlayingTheme == NowPlayingTheme.APPLE_MUSIC ||
+                        theme.nowPlayingTheme == NowPlayingTheme.SPOTIFY
+                    SettingsRow(
+                        icon = Icons.Rounded.Tune,
+                        title = stringResource(R.string.row_progress_bar_style),
+                        subtitle = if (progressLocked) "Fixed in ${theme.nowPlayingTheme.title} theme" else theme.progressStyle.title,
+                        enabled = !progressLocked,
+                        onClick = if (progressLocked) null else ({ progressPicker = ProgressPicker.STYLE }),
+                        trailing = { if (!progressLocked) SettingsChevron() },
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Visibility,
+                        title = stringResource(R.string.row_progress_bar_visibility),
+                        subtitle = if (progressLocked) "Always shown in ${theme.nowPlayingTheme.title} theme" else theme.progressVisibility.title,
+                        enabled = !progressLocked,
+                        onClick = if (progressLocked) null else ({ progressPicker = ProgressPicker.VISIBILITY }),
+                        trailing = { if (!progressLocked) SettingsChevron() },
                     )
                     SettingsDivider()
                     LyricsStyleRow(theme.lyricsStyle) { style ->
@@ -577,22 +642,11 @@ internal fun SettingsScreen(
                     ButtonAnimationRow(theme.buttonAnimation) { animation ->
                         scope.launch { graph.prefs.setButtonAnimation(animation) }
                     }
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Rounded.Tune,
-                        title = stringResource(R.string.row_progress_bar_style),
-                        subtitle = theme.progressStyle.title,
-                        onClick = { progressPicker = ProgressPicker.STYLE },
-                        trailing = { SettingsChevron() },
-                    )
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Rounded.Visibility,
-                        title = stringResource(R.string.row_progress_bar_visibility),
-                        subtitle = theme.progressVisibility.title,
-                        onClick = { progressPicker = ProgressPicker.VISIBILITY },
-                        trailing = { SettingsChevron() },
-                    )
+                }
+                SettingsSection(title = "Home Shortcut") {
+                    SettingsRow(Icons.Rounded.Videocam, stringResource(R.string.row_show_youtube_icon), "Show the YouTube mode shortcut on For You") {
+                        Switch(headerMedia.showHeaderYouTube, { graph.media.update { copy(showHeaderYouTube = it) } }, colors = switchColors)
+                    }
                 }
             }
 
@@ -1788,6 +1842,16 @@ internal fun SettingsScreen(
             showFontPicker = false
         }, close = { showFontPicker = false })
     }
+    if (showAppIconPicker) {
+        AppIconPicker(
+            activeStyle = theme.appIconStyle,
+            onSelectStyle = { chosen ->
+                app.mooziac.core.data.AppIconManager.apply(context, chosen)
+                scope.launch { graph.prefs.setAppIconStyle(chosen) }
+            },
+            onDismiss = { showAppIconPicker = false },
+        )
+    }
     if (showAppThemePicker) {
         val playerState by graph.player.displayState.collectAsState()
         AppThemePicker(
@@ -1801,10 +1865,21 @@ internal fun SettingsScreen(
         val playerState by graph.player.displayState.collectAsState()
         PlayerThemePicker(
             activeTheme = theme.nowPlayingTheme,
+            cdStyle = theme.cdStyle,
             artworkUrl = playerState.currentTrack?.let { ArtworkUrl.highRes(it.artworkUrl, it.id, 480) },
             meshColors = playerState.meshColors,
             onSelectTheme = { chosen -> scope.launch { graph.prefs.setNowPlayingTheme(chosen) } },
             onDismiss = { showThemePicker = false },
+        )
+    }
+    if (showCdStylePicker) {
+        val playerState by graph.player.displayState.collectAsState()
+        CdStylePicker(
+            activeStyle = theme.cdStyle,
+            artworkUrl = playerState.currentTrack?.let { ArtworkUrl.highRes(it.artworkUrl, it.id, 480) },
+            meshColors = playerState.meshColors,
+            onSelectStyle = { chosen -> scope.launch { graph.prefs.setCdStyle(chosen) } },
+            onDismiss = { showCdStylePicker = false },
         )
     }
 
@@ -2007,7 +2082,7 @@ internal fun SettingsScreen(
 private fun LyricsStyleRow(current: LyricsStyle, choose: (LyricsStyle) -> Unit) {
     val tokens = LocalMooziacTokens.current
     var visible by rememberSaveable { mutableStateOf(false) }
-    SettingsRow(Icons.Rounded.Lyrics, "Lyrics style", current.title, { visible = true }) { SettingsChevron() }
+    SettingsRow(Icons.Rounded.Lyrics, "Lyrics style", current.title, onClick = { visible = true }) { SettingsChevron() }
     if (!visible) return
     ModalBottomSheet(
         onDismissRequest = { visible = false },
@@ -2049,7 +2124,7 @@ private fun LyricsStyleRow(current: LyricsStyle, choose: (LyricsStyle) -> Unit) 
 private fun ButtonAnimationRow(current: ButtonAnimation, choose: (ButtonAnimation) -> Unit) {
     val tokens = LocalMooziacTokens.current
     var visible by rememberSaveable { mutableStateOf(false) }
-    SettingsRow(Icons.Rounded.PlayCircle, "Button animation", current.title, { visible = true }) {
+    SettingsRow(Icons.Rounded.PlayCircle, "Button animation", current.title, onClick = { visible = true }) {
         SettingsChevron()
     }
     if (!visible) return
@@ -2102,7 +2177,7 @@ private fun ProgressPickerSheet(
 ) {
     val tokens = LocalMooziacTokens.current
     val colors = remember(theme, meshColors) {
-        nowPlayingThemeStyle(theme.nowPlayingTheme, meshColors, theme.pureOledBlack)
+        nowPlayingThemeStyle(theme.nowPlayingTheme, meshColors, theme.pureOledBlack, cdStyle = theme.cdStyle)
     }
     val styles = picker == ProgressPicker.STYLE
     ModalBottomSheet(
@@ -2206,6 +2281,7 @@ internal fun SettingsRow(
     title: String,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
     trailing: @Composable () -> Unit,
 ) {
     val tokens = LocalMooziacTokens.current
@@ -2213,7 +2289,8 @@ internal fun SettingsRow(
     val base = Modifier
         .fillMaxWidth()
         .heightIn(min = 50.dp)
-    val mod = (if (onClick != null) base.clickable { haptics.click(); onClick() } else base)
+        .alpha(if (enabled) 1f else 0.42f)
+    val mod = (if (enabled && onClick != null) base.clickable { haptics.click(); onClick() } else base)
         .padding(horizontal = 14.dp, vertical = 3.dp)
     Row(
         modifier = mod,
@@ -2303,10 +2380,28 @@ private fun SettingsIndex(query: String, open: (SettingsPage) -> Unit) {
         Text(stringResource(R.string.no_matching_settings), color = tokens.textSecondary, modifier = Modifier.padding(16.dp))
         return
     }
-    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)) {
-        matches.forEachIndexed { index, (page, detail) ->
-            if (index > 0) SettingsDivider()
-            SettingsRow(page.icon, stringResource(page.titleRes), detail, onClick = { open(page) }) { SettingsChevron() }
+    if (query.isNotBlank()) {
+        Column(Modifier.clip(RoundedCornerShape(18.dp)).background(tokens.glassFill)) {
+            matches.forEachIndexed { index, (page, detail) ->
+                if (index > 0) SettingsDivider()
+                SettingsRow(page.icon, stringResource(page.titleRes), detail, onClick = { open(page) }) { SettingsChevron() }
+            }
+        }
+        return
+    }
+    val groups = listOf(
+        "Core" to listOf(SettingsPage.ACCOUNT, SettingsPage.APPEARANCE, SettingsPage.AUDIO, SettingsPage.SPACES),
+        "Experience & Library" to listOf(SettingsPage.LANGUAGE, SettingsPage.STORAGE, SettingsPage.CONTROLS, SettingsPage.SOCIAL),
+        "System" to listOf(SettingsPage.PRIVACY, SettingsPage.PERFORMANCE, SettingsPage.UPDATES),
+    )
+    Column {
+        groups.forEach { (title, pages) ->
+            SettingsSection(title = title) {
+                pages.forEachIndexed { index, page ->
+                    if (index > 0) SettingsDivider()
+                    SettingsRow(page.icon, stringResource(page.titleRes), onClick = { open(page) }) { SettingsChevron() }
+                }
+            }
         }
     }
 }

@@ -118,11 +118,15 @@ class StreamResolver(
     /** Resolved stream URLs stay valid for hours; re-resolving the same video was the main cause of repeat slow starts. */
     private val resolveCache = ConcurrentHashMap<CacheKey, CacheEntry>()
     private val clientExcludedUntil = ConcurrentHashMap<String, Long>()
+    private val globalClientFailures = ConcurrentHashMap<String, Int>()
+    private val globalClientCooldownUntil = ConcurrentHashMap<String, Long>()
     private val unplayableUntil = ConcurrentHashMap<String, Long>()
     private val inFlight = HashMap<CacheKey, Deferred<ResolvedStream?>>()
 
     fun clearClientExclusions() {
         clientExcludedUntil.clear()
+        globalClientFailures.clear()
+        globalClientCooldownUntil.clear()
         unplayableUntil.clear()
     }
 
@@ -132,6 +136,29 @@ class StreamResolver(
         if (until > nowMs) return true
         clientExcludedUntil.remove(key)
         return false
+    }
+
+    private fun isClientCoolingDown(clientName: String, nowMs: Long): Boolean {
+        val until = globalClientCooldownUntil[clientName] ?: return false
+        if (until > nowMs) return true
+        globalClientCooldownUntil.remove(clientName)
+        return false
+    }
+
+    private fun recordClientSuccess(clientName: String) {
+        globalClientFailures.remove(clientName)
+        globalClientCooldownUntil.remove(clientName)
+    }
+
+    private fun recordClientFailure(clientName: String) {
+        val fails = (globalClientFailures[clientName] ?: 0) + 1
+        if (fails >= GLOBAL_CLIENT_FAIL_LIMIT) {
+            globalClientFailures.remove(clientName)
+            globalClientCooldownUntil[clientName] = System.currentTimeMillis() + GLOBAL_CLIENT_COOLDOWN_MS
+            Timber.tag(TAG).d("Client %s cooled down after %d consecutive failures", clientName, fails)
+        } else {
+            globalClientFailures[clientName] = fails
+        }
     }
 
     private fun excludeClient(videoId: String, clientName: String) {
@@ -161,6 +188,21 @@ class StreamResolver(
         YouTubeClient.ANDROID_VR_1_43_32,
         YouTubeClient.ANDROID_VR_1_61_48,
         YouTubeClient.IOS,
+        YouTubeClient.ANDROID_CREATOR,
+        YouTubeClient.ANDROID_NO_SDK,
+        YouTubeClient.WEB,
+    )
+
+    // When signed out, prefer PoToken-free native clients ahead of WEB_REMIX / TVHTML5
+    // so playback does not stall waiting on BotGuard or web ciphers.
+    private val signedOutAudioClients = listOf(
+        YouTubeClient.VISIONOS,
+        YouTubeClient.ANDROID_VR_1_43_32,
+        YouTubeClient.IOS,
+        YouTubeClient.ANDROID_VR_1_61_48,
+        YouTubeClient.WEB_REMIX,
+        YouTubeClient.TVHTML5,
+        YouTubeClient.TVHTML5_SIMPLY_EMBEDDED_PLAYER,
         YouTubeClient.ANDROID_CREATOR,
         YouTubeClient.ANDROID_NO_SDK,
         YouTubeClient.WEB,
@@ -385,10 +427,13 @@ class StreamResolver(
             directShortPlayback -> shortPlaybackClients
             safe -> videoSafeClients
             preferVideo -> videoFallbackClients
+            YouTube.cookie.isNullOrBlank() -> signedOutAudioClients
             else -> fallbackClients
         }
-        val clients = baseClients.filterNot { isClientExcluded(videoId, it.clientName, nowMs) }
+        val filtered = baseClients.filterNot { isClientExcluded(videoId, it.clientName, nowMs) }
             .ifEmpty { baseClients }
+        val (readyClients, cooledClients) = filtered.partition { !isClientCoolingDown(it.clientName, nowMs) }
+        val clients = readyClients + cooledClients
         val stagger = if (preferVideo) VIDEO_CLIENT_STAGGER_MS else AUDIO_CLIENT_STAGGER_MS
 
         // The BotGuard PoToken (WebView) is slow, so it is only minted if a client that needs it actually starts.
@@ -417,7 +462,12 @@ class StreamResolver(
                         quality = quality,
                         pictureOnly = pictureOnly,
                     )
-                    if (res == null) excludeClient(videoId, client.clientName)
+                    if (res == null) {
+                        excludeClient(videoId, client.clientName)
+                        recordClientFailure(client.clientName)
+                    } else {
+                        recordClientSuccess(client.clientName)
+                    }
                     res
                 }
             }
@@ -1043,6 +1093,8 @@ class StreamResolver(
         const val TOTAL_RESOLVE_TIMEOUT_MS = 45_000L
         const val VIDEO_CLIENT_STAGGER_MS = 1_800L
         const val AUDIO_CLIENT_STAGGER_MS = 1_200L
+        const val GLOBAL_CLIENT_FAIL_LIMIT = 3
+        const val GLOBAL_CLIENT_COOLDOWN_MS = 5L * 60_000L
         const val DEFAULT_CACHE_TTL_MS = 20L * 60_000L
         const val MAX_CACHE_TTL_MS = 4L * 60L * 60_000L
         const val WIDE_RANGE_BYTES = 4L * 1024L * 1024L

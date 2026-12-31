@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import app.mooziac.R
 import app.mooziac.core.data.AppFont
 import app.mooziac.core.data.ButtonAnimation
+import app.mooziac.core.data.CdStyle
 import app.mooziac.core.data.LyricsStyle
 import app.mooziac.core.data.NowPlayingTheme
 import app.mooziac.core.data.ProgressBarStyle
@@ -24,6 +25,7 @@ internal enum class SettingsPage(@StringRes val titleRes: Int, val title: String
         "Button animation", "Play", "Pause", "Next", "Previous", *ButtonAnimation.entries.map { it.title }.toTypedArray(),
         "App Font", "Fonts", *AppFont.entries.map { it.title }.toTypedArray(),
         *NowPlayingTheme.entries.map { it.title }.toTypedArray(),
+        "CD Style", *CdStyle.entries.map { it.title }.toTypedArray(),
         *ProgressBarStyle.entries.map { it.title }.toTypedArray(),
         *ProgressBarVisibility.entries.map { it.title }.toTypedArray()),
     LANGUAGE(R.string.settings_page_language, "App Language & Lyrics",

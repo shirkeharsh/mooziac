@@ -92,6 +92,7 @@ enum class AppFont(val id: String, val title: String) {
 data class ThemeSettings(
     val themeMode: MooziacThemeMode = MooziacThemeMode.ADAPTIVE,
     val nowPlayingTheme: NowPlayingTheme = NowPlayingTheme.FULL_ARTWORK,
+    val cdStyle: CdStyle = CdStyle.ADAPTIVE,
     val progressStyle: ProgressBarStyle = ProgressBarStyle.CLASSIC,
     val progressVisibility: ProgressBarVisibility = ProgressBarVisibility.ALWAYS,
     val appFont: AppFont = AppFont.INTER,
@@ -100,6 +101,7 @@ data class ThemeSettings(
     val accentMode: AccentMode = AccentMode.DYNAMIC,
     val customAccentHex: String = "#FA4059",
     val amoledOverride: Boolean = false,
+    val appIconStyle: AppIconStyle = AppIconStyle.GLASS,
 ) {
     val pureOledBlack: Boolean get() = themeMode == MooziacThemeMode.OLED_DARK || amoledOverride
 }
@@ -128,9 +130,11 @@ class MooziacPreferences(private val context: Context) {
 
     private object Keys {
         val APP_FONT = stringPreferencesKey("app_font")
+        val APP_ICON_STYLE = stringPreferencesKey("app_icon_style")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PURE_OLED = booleanPreferencesKey("pure_oled")
         val NOW_PLAYING_THEME = stringPreferencesKey("now_playing_theme")
+        val CD_STYLE = stringPreferencesKey("cd_style")
         val PROGRESS_STYLE = stringPreferencesKey("progress_bar_style")
         val PROGRESS_VISIBILITY = stringPreferencesKey("progress_bar_visibility")
         val LYRICS_STYLE = stringPreferencesKey("lyrics_style")
@@ -219,11 +223,15 @@ class MooziacPreferences(private val context: Context) {
 
     val themeFlow: Flow<ThemeSettings> = context.mooziacDataStore.data.map { p ->
         val mode = MooziacThemeMode.fromId(p[Keys.THEME_MODE])
-        val npTheme = NowPlayingTheme.fromId(p[Keys.NOW_PLAYING_THEME])
+        val rawThemeId = p[Keys.NOW_PLAYING_THEME]
+        val npTheme = NowPlayingTheme.fromId(rawThemeId)
+        val cdStyle = CdStyle.fromId(p[Keys.CD_STYLE] ?: rawThemeId)
         ThemeSettings(
             themeMode = mode,
             appFont = AppFont.fromId(p[Keys.APP_FONT]),
+            appIconStyle = AppIconStyle.fromId(p[Keys.APP_ICON_STYLE]),
             nowPlayingTheme = npTheme,
+            cdStyle = cdStyle,
             buttonAnimation = ButtonAnimation.fromId(p[Keys.BUTTON_ANIMATION]),
             lyricsStyle = LyricsStyle.fromId(p[Keys.LYRICS_STYLE]),
             progressStyle = ProgressBarStyle.entries.firstOrNull { it.id == p[Keys.PROGRESS_STYLE] }
@@ -283,6 +291,10 @@ class MooziacPreferences(private val context: Context) {
         context.mooziacDataStore.edit { it[Keys.APP_FONT] = font.id }
     }
 
+    suspend fun setAppIconStyle(style: AppIconStyle) {
+        context.mooziacDataStore.edit { it[Keys.APP_ICON_STYLE] = style.id }
+    }
+
     suspend fun setThemeMode(mode: MooziacThemeMode) {
         context.mooziacDataStore.edit {
             it[Keys.THEME_MODE] = mode.id
@@ -293,6 +305,12 @@ class MooziacPreferences(private val context: Context) {
     suspend fun setNowPlayingTheme(theme: NowPlayingTheme) {
         context.mooziacDataStore.edit {
             it[Keys.NOW_PLAYING_THEME] = theme.id
+        }
+    }
+
+    suspend fun setCdStyle(style: CdStyle) {
+        context.mooziacDataStore.edit {
+            it[Keys.CD_STYLE] = style.id
         }
     }
 

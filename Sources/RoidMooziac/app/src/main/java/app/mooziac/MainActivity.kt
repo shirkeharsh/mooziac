@@ -780,6 +780,12 @@ class MainActivity : ComponentActivity() {
                                     Toast.makeText(this@MainActivity, status, Toast.LENGTH_SHORT).show()
                                 }
                             },
+                            onOpenJam = {
+                                app.mooziac.ui.screens.openDetail = null
+                                nowPlayingExpanded = false
+                                showSettings = false
+                                selectedTab = MooziacTab.JAM
+                            },
                         )
                     }
                 }

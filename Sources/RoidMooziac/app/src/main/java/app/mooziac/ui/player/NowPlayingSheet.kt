@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animate
 import kotlinx.coroutines.Job
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +30,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -175,6 +176,7 @@ import app.mooziac.core.data.ArtworkUrl
 import app.mooziac.core.data.MooziacPlaylist
 import app.mooziac.core.data.PlaybackPrefs
 import app.mooziac.core.download.DownloadJob
+import app.mooziac.core.data.CdStyle
 import app.mooziac.core.data.NowPlayingTheme
 import app.mooziac.core.data.ProgressBarStyle
 import app.mooziac.core.data.ProgressBarVisibility
@@ -311,7 +313,7 @@ fun NowPlayingSheet(
 
     val lowPower = app.mooziac.ui.theme.LocalLowPower.current
     val animateDisc = shown && state.isPlaying && !showLyrics && !isCdSeeking &&
-        tokens.nowPlayingTheme != NowPlayingTheme.FULL_ARTWORK && !lowPower
+        tokens.nowPlayingTheme == NowPlayingTheme.CD && !lowPower
     LaunchedEffect(state.positionMs, track.id, animateDisc, cdDurationMs) {
         val now = System.nanoTime()
         val graceTarget = seekGraceTargetMs
@@ -372,14 +374,17 @@ fun NowPlayingSheet(
             }
         }
     }
-    val progressVisible = when (progressVisibility) {
+    val isAppleMusic = tokens.nowPlayingTheme == NowPlayingTheme.APPLE_MUSIC
+    val isSpotify = tokens.nowPlayingTheme == NowPlayingTheme.SPOTIFY
+    val progressLocked = isAppleMusic || isSpotify
+    val progressVisible = progressLocked || when (progressVisibility) {
         ProgressBarVisibility.ALWAYS -> true
         ProgressBarVisibility.INTERACTING -> recentlyTouched || seeking
         ProgressBarVisibility.HIDDEN -> false
     }
-    val vinyl = progressStyle == ProgressBarStyle.VINYL
+    val vinyl = !progressLocked && progressStyle == ProgressBarStyle.VINYL
     // INTERACTING reveals the rail on touch, so it owns seeking for that entire gesture.
-    val artworkSeeking = progressVisibility == ProgressBarVisibility.HIDDEN
+    val artworkSeeking = !progressLocked && progressVisibility == ProgressBarVisibility.HIDDEN
     val latestNext by rememberUpdatedState(onNext)
     val vinylRingVisible by rememberUpdatedState(vinyl && progressVisible)
 
@@ -397,17 +402,33 @@ fun NowPlayingSheet(
         if (cdDurationMs > 1L) commitCdSeek((fraction * cdDurationMs).toLong())
     }
     val npTheme = tokens.nowPlayingTheme
-    val themeStyle = remember(npTheme, state.meshColors, tokens.pureOledBlack) {
-        nowPlayingThemeStyle(npTheme, state.meshColors, tokens.pureOledBlack)
+    val cdStyle = tokens.cdStyle
+    val themeStyle = remember(npTheme, cdStyle, state.meshColors, tokens.pureOledBlack) {
+        nowPlayingThemeStyle(npTheme, state.meshColors, tokens.pureOledBlack, cdStyle = cdStyle)
     }
     val artPrimary = themeStyle.primaryAccent
     val artSecondary = themeStyle.secondaryAccent
-    val jamAccent = if (npTheme == NowPlayingTheme.VINTAGE_BW) Color.White else Color(0xFF34C759)
+    val jamAccent = if (npTheme == NowPlayingTheme.CD && cdStyle == CdStyle.VINTAGE_BW) Color.White else Color(0xFF34C759)
 
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.screenWidthDp > config.screenHeightDp
 
+    val prevTrack = state.queue.getOrNull(state.queueIndex - 1)
+    val nextTrack = state.queue.getOrNull(state.queueIndex + 1)
+    val upcomingTracks = remember(state.queue, state.queueIndex) {
+        val start = (state.queueIndex + 1).coerceAtLeast(0)
+        if (start >= state.queue.size) emptyList() else state.queue.subList(start, minOf(state.queue.size, start + 5)).toList()
+    }
     var screenHeightPx by remember { mutableFloatStateOf(1000f) }
+    val swipeDragX = remember { Animatable(0f) }
+    var swipeDirection by remember { mutableIntStateOf(1) }
+    var lastQueueIndex by remember { mutableIntStateOf(state.queueIndex) }
+    LaunchedEffect(state.queueIndex) {
+        if (state.queueIndex != lastQueueIndex) {
+            swipeDirection = if (state.queueIndex > lastQueueIndex) 1 else -1
+            lastQueueIndex = state.queueIndex
+        }
+    }
     fun setLyricsVisible(visible: Boolean) {
         if (closing || showLyrics == visible) return
         settle?.cancel()
@@ -426,7 +447,7 @@ fun NowPlayingSheet(
             try {
                 animate(
                     initialValue = lyricsOffset.floatValue, targetValue = screenHeightPx, initialVelocity = speed,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = if (lowPower) 480f else 235f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 235f,
                         visibilityThreshold = 0.6f),
                 ) { value, _ -> lyricsOffset.floatValue = value.coerceIn(0f, screenHeightPx) }
             } finally {
@@ -448,7 +469,7 @@ fun NowPlayingSheet(
         settle = scope.launch {
             animate(
                 initialValue = dragOffsetY, targetValue = target, initialVelocity = speed,
-                animationSpec = spring(dampingRatio = 1f, stiffness = if (lowPower) 480f else 235f,
+                animationSpec = spring(dampingRatio = 1f, stiffness = 235f,
                     visibilityThreshold = 0.6f),
             ) { value, _ -> dragOffsetY = value.coerceIn(0f, screenHeightPx) }
             if (action == PlayerDismissal.COLLAPSE) collapse()
@@ -510,32 +531,65 @@ fun NowPlayingSheet(
                         }
                     }
                 }
+                .onSizeChanged {
+                    screenHeightPx = it.height.toFloat().coerceAtLeast(1f)
+                }
                 .pointerInput(track.id, showLyrics, shown) {
                     if (showLyrics || !shown) return@pointerInput
-                    // The rail and disc consume their own drags before the sheet sees them.
+                    // Outer-sheet swipe (for title/controls area): commits cleanly without snapping/glitching the artwork carousel.
                     var distance = 0f
+                    var lastDelta = 0f
+                    var thresholdTicked = false
                     detectHorizontalDragGestures(
-                        onDragStart = { distance = 0f },
+                        onDragStart = {
+                            distance = 0f
+                            lastDelta = 0f
+                            thresholdTicked = false
+                        },
                         onDragEnd = {
-                            val threshold = (size.width * 0.18f).coerceIn(48.dp.toPx(), 88.dp.toPx())
+                            val threshold = (size.width * 0.16f).coerceIn(48.dp.toPx(), 96.dp.toPx())
+                            val flickNext = lastDelta < -12f
+                            val flickPrev = lastDelta > 12f
                             when {
-                                distance <= -threshold -> latestNext()
-                                distance >= threshold -> graph.player.skipToPreviousTrack()
+                                distance <= -threshold || flickNext -> {
+                                    swipeDirection = 1
+                                    haptics.tab()
+                                    latestNext()
+                                }
+                                distance >= threshold || flickPrev -> {
+                                    swipeDirection = -1
+                                    haptics.tab()
+                                    graph.player.skipToPreviousTrack()
+                                }
                             }
                         },
                     ) { change, amount ->
                         change.consume()
                         distance += amount
+                        lastDelta = amount
+                        val threshold = (size.width * 0.16f).coerceIn(48.dp.toPx(), 96.dp.toPx())
+                        if (!thresholdTicked && kotlin.math.abs(distance) >= threshold) {
+                            thresholdTicked = true
+                            haptics.tab()
+                        }
                     }
                 }
         ) {
             val isFullArtworkTheme = npTheme == NowPlayingTheme.FULL_ARTWORK
+            val isAppleMusicTheme = npTheme == NowPlayingTheme.APPLE_MUSIC
+            val isSpotifyTheme = npTheme == NowPlayingTheme.SPOTIFY
             val hasArtwork = track.artworkUrl.isNotBlank() || !track.isLocal
-            val coverRequest = remember(context, track.id, track.artworkUrl, isFullArtworkTheme, lowPower) {
-                val pixels = if (lowPower) 1080 else if (isFullArtworkTheme) 1440 else 1200
+            val artPixels = if (lowPower) 900 else 1080
+            PrefetchAdjacentArtwork(
+                prevTrack = prevTrack,
+                nextTrack = nextTrack,
+                sizePx = artPixels,
+                upcomingTracks = upcomingTracks,
+            )
+            val coverRequest = remember(context, track.id, track.artworkUrl, artPixels) {
                 ImageRequest.Builder(context)
-                    .data(ArtworkUrl.highRes(track.artworkUrl, track.id, pixels))
-                    .size(pixels, pixels)
+                    .data(ArtworkUrl.highRes(track.artworkUrl, track.id, artPixels))
+                    .size(artPixels, artPixels)
                     .precision(coil3.size.Precision.INEXACT)
                     .crossfade(false)
                     .build()
@@ -543,22 +597,54 @@ fun NowPlayingSheet(
             val fullCover = key(track.id, track.artworkUrl) { rememberAsyncImagePainter(coverRequest) }
             val coverState by fullCover.state.collectAsState()
             val coverPainter = if (coverState is AsyncImagePainter.State.Success) fullCover else previewCover ?: fullCover
-            Box(Modifier.fillMaxSize().then(if (liveGlass) Modifier.layerBackdrop(sheetBackdrop) else Modifier)) {
-                if (isFullArtworkTheme) {
-                    FullArtworkBackdrop(
-                        painter = coverPainter,
-                        base = if (tokens.pureOledBlack) Color.Black else lerp(themeStyle.bgTop, Color.Black, 0.72f),
-                        landscape = isLandscape,
-                    )
-                } else {
-                    NowPlayingThemeBackdrop(
-                        theme = npTheme,
-                        style = themeStyle,
-                        meshColors = state.meshColors,
-                        pureOledBlack = tokens.pureOledBlack,
-                    )
-                    if (npTheme == NowPlayingTheme.DEFAULT && hasArtwork) {
-                        ArtworkGlass(coverPainter, opacity = 0.25f)
+            val solidBackdropBase = if (tokens.pureOledBlack) Color.Black else Color(0xFF0A0A0E)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(solidBackdropBase)
+                    .then(if (liveGlass && !isSpotifyTheme) Modifier.layerBackdrop(sheetBackdrop) else Modifier),
+            ) {
+                when {
+                    isAppleMusicTheme -> {
+                        AppleMusicArtworkMeshBackdrop(
+                            artworkUrl = track.artworkUrl,
+                            trackId = track.id,
+                            pureOledBlack = tokens.pureOledBlack,
+                        )
+                    }
+                    isSpotifyTheme -> {
+                        SpotifyBackdrop(
+                            topColor = themeStyle.bgTop,
+                            pureOledBlack = tokens.pureOledBlack,
+                        )
+                    }
+                    isFullArtworkTheme -> {
+                        val bgBase = if (tokens.pureOledBlack) Color.Black else lerp(themeStyle.bgTop, Color.Black, 0.72f)
+                        ArtworkCrossfadeStage(
+                            trackKey = track.id,
+                            artworkUrl = track.artworkUrl,
+                            title = track.title,
+                            sizePx = artPixels,
+                            content = { bgPainter, _, _ ->
+                                FullArtworkBackdrop(
+                                    painter = bgPainter,
+                                    base = bgBase,
+                                    landscape = isLandscape,
+                                )
+                            },
+                        )
+                    }
+                    else -> {
+                        NowPlayingThemeBackdrop(
+                            theme = npTheme,
+                            style = themeStyle,
+                            meshColors = state.meshColors,
+                            pureOledBlack = tokens.pureOledBlack,
+                            cdStyle = cdStyle,
+                        )
+                        if (npTheme == NowPlayingTheme.CD && cdStyle == CdStyle.ADAPTIVE && hasArtwork) {
+                            ArtworkGlass(coverPainter, opacity = 0.25f)
+                        }
                     }
                 }
             }
@@ -627,7 +713,7 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    val cdDiscContent: @Composable (Modifier) -> Unit = { discBoxModifier ->
+                    val cdDiscContent: @Composable (Modifier, Painter, Boolean, String) -> Unit = { discBoxModifier, artPainter, showArt, artTitle ->
                         fun touchAngleDeg(x: Float, y: Float, w: Float, h: Float): Float {
                             val rad = kotlin.math.atan2((y - h / 2f).toDouble(), (x - w / 2f).toDouble())
                             return Math.toDegrees(rad).toFloat()
@@ -642,7 +728,7 @@ fun NowPlayingSheet(
                             ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            NowPlayingThemeCdBayOverlay(theme = npTheme)
+                            NowPlayingThemeCdBayOverlay(theme = npTheme, cdStyle = cdStyle)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -708,7 +794,7 @@ fun NowPlayingSheet(
                                     .border(
                                         width = when {
                                             isCdSeeking -> 3.dp
-                                            npTheme == NowPlayingTheme.DEFAULT -> 1.5.dp
+                                            cdStyle == CdStyle.ADAPTIVE -> 1.5.dp
                                             else -> 2.2.dp
                                         },
                                         color = if (isCdSeeking) artPrimary.copy(alpha = 0.92f) else themeStyle.cdRimColor,
@@ -732,11 +818,11 @@ fun NowPlayingSheet(
                                         .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (hasArtwork) {
+                                    if (showArt) {
                                         Image(
-                                            painter = coverPainter,
-                                            colorFilter = if (npTheme == NowPlayingTheme.VINTAGE_BW) VintageCoverFilter else null,
-                                            contentDescription = track.title,
+                                            painter = artPainter,
+                                            colorFilter = if (cdStyle == CdStyle.VINTAGE_BW) VintageCoverFilter else null,
+                                            contentDescription = artTitle,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -758,8 +844,8 @@ fun NowPlayingSheet(
                                     }
                                     Canvas(modifier = Modifier.fillMaxSize()) {
                                         val r = size.minDimension / 2f
-                                        if (npTheme != NowPlayingTheme.VINTAGE_BW) drawCircle(brush = cdSheenBrush)
-                                        drawThemeDiscTreatment(theme = npTheme)
+                                        if (cdStyle != CdStyle.VINTAGE_BW) drawCircle(brush = cdSheenBrush)
+                                        drawThemeDiscTreatment(theme = npTheme, cdStyle = cdStyle)
                                         drawCircle(
                                             color = Color.White.copy(alpha = 0.14f),
                                             radius = r * 0.985f,
@@ -871,6 +957,40 @@ fun NowPlayingSheet(
                         }
                     }
 
+                    val appleSquareArtwork: @Composable (Modifier, Painter, Boolean, String) -> Unit = { artMod, artPainter, showArt, artTitle ->
+                        val sleeveShape = RoundedCornerShape(14.dp)
+                        Box(
+                            modifier = artMod
+                                .graphicsLayer {
+                                    scaleX = artworkScale
+                                    scaleY = artworkScale
+                                    shadowElevation = if (state.isPlaying) 28.dp.toPx() else 14.dp.toPx()
+                                    shape = sleeveShape
+                                    clip = true
+                                    ambientShadowColor = Color.Black.copy(alpha = 0.45f)
+                                    spotShadowColor = Color.Black.copy(alpha = 0.55f)
+                                }
+                                .background(Color.White.copy(alpha = 0.08f), sleeveShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (showArt) {
+                                Image(
+                                    painter = artPainter,
+                                    contentDescription = artTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(64.dp),
+                                )
+                            }
+                        }
+                    }
+
                     val playerControlsContent: @Composable (Boolean) -> Unit = { compact ->
                         // Title + Artist on left | Favorite & Apple Music '...' Drop-up Pill on right
                         Row(
@@ -878,42 +998,47 @@ fun NowPlayingSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    color = themeStyle.textPrimary,
-                                    fontFamily = AppDisplayFontFamily,
-                                    fontSize = if (compact) 20.sp else 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.4).sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (lowPower) Modifier else Modifier.basicMarquee(),
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = track.artist.ifBlank { "Mooziac" },
-                                    color = themeStyle.textSecondary,
-                                    fontSize = if (compact) 14.5.sp else 15.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            SlidingTrackTitle(
+                                trackId = track.id,
+                                title = track.title,
+                                artist = track.artist,
+                                titleColor = themeStyle.textPrimary,
+                                artistColor = themeStyle.textSecondary,
+                                titleSize = if (compact) 20.sp else 22.sp,
+                                artistSize = if (compact) 14.5.sp else 15.5.sp,
+                                letterSpacing = (-0.4).sp,
+                                direction = swipeDirection,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        val dx = swipeDragX.value
+                                        translationX = dx * 0.28f
+                                        alpha = (1f - kotlin.math.abs(dx) / 900f).coerceIn(0.45f, 1f)
+                                    },
+                            )
 
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                AudioOutputIconButton(
-                                    tint = themeStyle.controlTint.copy(alpha = 0.84f),
-                                    onFallback = { onOpenMenu(PlayerMenu.SOUND) },
-                                )
+                                if (!isAppleMusicTheme) {
+                                    AudioOutputIconButton(
+                                        tint = themeStyle.controlTint.copy(alpha = 0.84f),
+                                        onFallback = { onOpenMenu(PlayerMenu.SOUND) },
+                                    )
+                                }
+                                val likeInteraction = remember { MutableInteractionSource() }
+                                var likeTap by remember { mutableStateOf(0) }
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
+                                        .then(
+                                            if (isAppleMusicTheme) Modifier.background(Color.White.copy(alpha = 0.14f), CircleShape)
+                                            else Modifier,
+                                        )
+                                        .softPressCircle(likeInteraction, likeTap, alpha = 0.16f, diameter = 38.dp)
+                                        .clickable(interactionSource = likeInteraction, indication = null) {
+                                            likeTap++
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onToggleLike()
                                         },
@@ -922,15 +1047,24 @@ fun NowPlayingSheet(
                                     Icon(
                                         imageVector = if (track.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                         contentDescription = if (track.isLiked) "Remove favorite" else "Favorite",
-                                        tint = if (track.isLiked) artPrimary else themeStyle.controlTint.copy(alpha = 0.88f),
+                                        tint = if (track.isLiked && !isAppleMusicTheme) artPrimary else themeStyle.controlTint.copy(alpha = 0.90f),
                                         modifier = Modifier.size(19.dp),
                                     )
                                 }
+                                val moreInteraction = remember { MutableInteractionSource() }
+                                var moreTap by remember { mutableStateOf(0) }
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onOpenMenu(PlayerMenu.OPTIONS) },
+                                        .then(
+                                            if (isAppleMusicTheme) Modifier.background(Color.White.copy(alpha = 0.14f), CircleShape)
+                                            else Modifier,
+                                        )
+                                        .softPressCircle(moreInteraction, moreTap, alpha = 0.16f, diameter = 38.dp)
+                                        .clickable(interactionSource = moreInteraction, indication = null) {
+                                            moreTap++
+                                            onOpenMenu(PlayerMenu.OPTIONS)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -943,44 +1077,39 @@ fun NowPlayingSheet(
                             }
                         }
 
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = progressVisible && !vinyl,
-                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                            exit = fadeOut(tween(240)) + shrinkVertically(tween(240)),
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                                ProgressTrack(
-                                    style = progressStyle,
-                                    fraction = displayedFraction,
-                                    playing = state.isPlaying,
-                                    scrubbing = scrubFraction != null,
-                                    upgrading = state.isUpgradingQuality,
-                                    primary = artPrimary,
-                                    secondary = artSecondary,
-                                    ink = themeStyle.textPrimary,
-                                    modifier = Modifier.fillMaxWidth().height(40.dp).seekGestures(
-                                        trackId = track.id,
-                                        fraction = displayedFraction,
-                                        onScrub = { scrubFraction = it },
-                                        onSeek = seekFraction,
-                                        railStyle = progressStyle,
-                                    ),
-                                )
-                                val fmtUpper = (playingFormat ?: "").uppercase()
-                                val isLosslessActive = fmtUpper.contains("LOSSLESS") ||
-                                    fmtUpper.contains("FLAC") ||
-                                    fmtUpper.contains("ALAC") ||
-                                    fmtUpper.contains("WAV")
-                                val timeInk = if (isLosslessActive) {
-                                    themeStyle.textPrimary.copy(alpha = 0.88f)
-                                } else {
-                                    themeStyle.textSecondary
-                                }
-                                val liveBitrateKbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(cdDurationMs)
-                                    .takeIf { it > 0 }
-                                    ?: Regex("(\\d+)\\s*kbps", RegexOption.IGNORE_CASE).find(playingFormat.orEmpty())
-                                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        if (isAppleMusicTheme) {
+                            val liveBitrateKbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(cdDurationMs)
+                                .takeIf { it > 0 }
+                                ?: Regex("(\\d+)\\s*kbps", RegexOption.IGNORE_CASE).find(playingFormat.orEmpty())
+                                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                            val showQualityLabel = remember(
+                                shown,
+                                track.id,
+                                state.isUpgradingQuality,
+                                state.activeQualitySource,
+                                playingFormat,
+                            ) {
+                                app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context) ||
+                                    state.isUpgradingQuality ||
+                                    state.activeQualitySource != null
+                            }
+
+                            Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+                            ThinCapsuleSlider(
+                                value = displayedFraction,
+                                onValueChange = { scrubFraction = it },
+                                onValueChangeFinished = {
+                                    scrubFraction?.let(seekFraction)
+                                    scrubFraction = null
+                                },
+                                upgrading = state.isUpgradingQuality,
+                                modifier = Modifier.fillMaxWidth().seekSemantics(displayedFraction, seekFraction),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset(y = (-6).dp),
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -989,86 +1118,289 @@ fun NowPlayingSheet(
                                     Text(
                                         text = formatTime(displayedPositionMs),
                                         style = MooziacTimecodeStyle,
-                                        color = timeInk,
-                                        fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.58f),
                                     )
-                                    Row(
-                                        modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (state.speed != 1f) {
-                                            Text(
-                                                text = "${"%.2f".format(state.speed)}×",
-                                                style = MooziacTimecodeStyle,
-                                                color = themeStyle.textPrimary.copy(alpha = 0.85f),
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                        val showQualityBadge = remember(
-                                            shown,
-                                            track.id,
-                                            state.isUpgradingQuality,
-                                            state.activeQualitySource,
-                                            playingFormat,
-                                        ) {
-                                            app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context) ||
-                                                state.isUpgradingQuality ||
-                                                state.activeQualitySource != null
-                                        }
-                                        if (showQualityBadge) {
-                                            AudioFormatBadge(
-                                                track = track,
-                                                format = playingFormat,
-                                                bitrateKbps = liveBitrateKbps,
-                                                isUpgrading = state.isUpgradingQuality,
-                                                textPrimary = themeStyle.textPrimary,
-                                                onClick = { showAudioPipeline = true },
-                                                onLongClick = { showQualityGlassMenu = true },
-                                            )
-                                        }
-                                    }
                                     Text(
                                         text = "-${formatTime((cdDurationMs - displayedPositionMs).coerceAtLeast(0L))}",
                                         style = MooziacTimecodeStyle,
-                                        color = timeInk,
-                                        fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.58f),
                                     )
                                 }
+                                Row(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (state.speed != 1f) {
+                                        Text(
+                                            text = "${"%.2f".format(state.speed)}×",
+                                            style = MooziacTimecodeStyle,
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    if (showQualityLabel) {
+                                        AppleMusicLosslessLabel(
+                                            track = track,
+                                            format = playingFormat,
+                                            bitrateKbps = liveBitrateKbps,
+                                            isUpgrading = state.isUpgradingQuality,
+                                            onClick = { showAudioPipeline = true },
+                                            onLongClick = { showQualityGlassMenu = true },
+                                        )
+                                    }
+                                }
                             }
+
+                            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                            AppleMusicTransportRow(
+                                isPlaying = state.showsPause,
+                                isLoading = state.showsLoadingRing,
+                                onPrevious = onPrev,
+                                onPlayPause = onTogglePlay,
+                                onNext = onNext,
+                                compact = compact,
+                            )
+
+                            Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
+                            AppleMusicVolumeRow()
+
+                            Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                            AppleMusicBottomRow(
+                                player = graph.player,
+                                lyricsOpen = showLyrics,
+                                onLyrics = { setLyricsVisible(true) },
+                                onQueue = { onOpenMenu(PlayerMenu.QUEUE) },
+                            )
+                        } else {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = progressVisible && !vinyl,
+                                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                                exit = fadeOut(tween(240)) + shrinkVertically(tween(240)),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                                    ProgressTrack(
+                                        style = progressStyle,
+                                        fraction = displayedFraction,
+                                        playing = state.isPlaying,
+                                        scrubbing = scrubFraction != null,
+                                        upgrading = state.isUpgradingQuality,
+                                        primary = artPrimary,
+                                        secondary = artSecondary,
+                                        ink = themeStyle.textPrimary,
+                                        modifier = Modifier.fillMaxWidth().height(40.dp).seekGestures(
+                                            trackId = track.id,
+                                            fraction = displayedFraction,
+                                            onScrub = { scrubFraction = it },
+                                            onSeek = seekFraction,
+                                            railStyle = progressStyle,
+                                        ),
+                                    )
+                                    val fmtUpper = (playingFormat ?: "").uppercase()
+                                    val isLosslessActive = fmtUpper.contains("LOSSLESS") ||
+                                        fmtUpper.contains("FLAC") ||
+                                        fmtUpper.contains("ALAC") ||
+                                        fmtUpper.contains("WAV")
+                                    val timeInk = if (isLosslessActive) {
+                                        themeStyle.textPrimary.copy(alpha = 0.88f)
+                                    } else {
+                                        themeStyle.textSecondary
+                                    }
+                                    val liveBitrateKbps = app.mooziac.core.playback.AudioPipelineState.computedBitrateKbps(cdDurationMs)
+                                        .takeIf { it > 0 }
+                                        ?: Regex("(\\d+)\\s*kbps", RegexOption.IGNORE_CASE).find(playingFormat.orEmpty())
+                                            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = formatTime(displayedPositionMs),
+                                            style = MooziacTimecodeStyle,
+                                            color = timeInk,
+                                            fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
+                                        )
+                                        Row(
+                                            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (state.speed != 1f) {
+                                                Text(
+                                                    text = "${"%.2f".format(state.speed)}×",
+                                                    style = MooziacTimecodeStyle,
+                                                    color = themeStyle.textPrimary.copy(alpha = 0.85f),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                            val showQualityBadge = remember(
+                                                shown,
+                                                track.id,
+                                                state.isUpgradingQuality,
+                                                state.activeQualitySource,
+                                                playingFormat,
+                                            ) {
+                                                app.mooziac.core.stream.ExternalAudioProvider.isEnabled(context) ||
+                                                    state.isUpgradingQuality ||
+                                                    state.activeQualitySource != null
+                                            }
+                                            if (showQualityBadge) {
+                                                AudioFormatBadge(
+                                                    track = track,
+                                                    format = playingFormat,
+                                                    bitrateKbps = liveBitrateKbps,
+                                                    isUpgrading = state.isUpgradingQuality,
+                                                    textPrimary = themeStyle.textPrimary,
+                                                    onClick = { showAudioPipeline = true },
+                                                    onLongClick = { showQualityGlassMenu = true },
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "-${formatTime((cdDurationMs - displayedPositionMs).coerceAtLeast(0L))}",
+                                            style = MooziacTimecodeStyle,
+                                            color = timeInk,
+                                            fontWeight = if (isLosslessActive) FontWeight.Medium else FontWeight.Normal,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val skipSize = if (compact) 36.dp else 42.dp
+                                val skipTarget = Modifier.size(if (compact) 48.dp else 56.dp)
+                                SkipTrackButton(forward = false, themeStyle.controlTint, onPrev, skipTarget, skipSize)
+                                PlayPauseButton(state.showsPause, themeStyle.controlTint, onTogglePlay,
+                                    modifier = Modifier.size(if (compact) 64.dp else 76.dp),
+                                    iconSize = if (compact) 38.dp else 44.dp,
+                                    enabled = !state.isLoading, loading = state.showsLoadingRing)
+                                SkipTrackButton(forward = true, themeStyle.controlTint, onNext, skipTarget, skipSize)
+                            }
+
+                            Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+
+                            // Apple-style sliding bubbly Liquid Glass bottom capsule: Lyrics | Listen Together | Playing Next
+                            BottomLiquidDockCapsule(
+                                backdrop = if (!lowPower && liveGlass) sheetBackdrop else null,
+                                isLight = themeStyle.isLightSurface,
+                                tint = themeStyle.controlTint.copy(alpha = 0.92f),
+                                jamConnected = jamSnap.isConnected,
+                                jamTint = jamAccent,
+                                lowPower = lowPower,
+                                compact = compact,
+                                onLyrics = { setLyricsVisible(true) },
+                                onJam = { showJamSheet = true },
+                                onQueue = { onOpenMenu(PlayerMenu.QUEUE) },
+                            )
                         }
+                    }
 
-                        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+                    val shareCurrentTrack: () -> Unit = {
+                        if (track.isLocal) {
+                            app.mooziac.ui.screens.shareAudio(context, track)
+                        } else {
+                            val link = "${track.title} — ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, link)
+                            }
+                            context.startActivity(Intent.createChooser(share, "Share Song"))
+                        }
+                    }
 
+                    val spotifyControlsContent: @Composable (Boolean) -> Unit = { compact ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val skipSize = if (compact) 36.dp else 42.dp
-                            val skipTarget = Modifier.size(if (compact) 48.dp else 56.dp)
-                            SkipTrackButton(forward = false, themeStyle.controlTint, onPrev, skipTarget, skipSize)
-                            PlayPauseButton(state.showsPause, themeStyle.controlTint, onTogglePlay,
-                                modifier = Modifier.size(if (compact) 64.dp else 76.dp),
-                                iconSize = if (compact) 38.dp else 44.dp,
-                                enabled = !state.isLoading, loading = state.showsLoadingRing)
-                            SkipTrackButton(forward = true, themeStyle.controlTint, onNext, skipTarget, skipSize)
+                            SlidingTrackTitle(
+                                trackId = track.id,
+                                title = track.title,
+                                artist = track.artist,
+                                titleColor = Color.White,
+                                artistColor = SpotifyMuted,
+                                titleSize = if (compact) 20.sp else 22.sp,
+                                artistSize = if (compact) 14.sp else 15.sp,
+                                artistWeight = FontWeight.Normal,
+                                letterSpacing = (-0.4).sp,
+                                direction = swipeDirection,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        val dx = swipeDragX.value
+                                        translationX = dx * 0.28f
+                                        alpha = (1f - kotlin.math.abs(dx) / 900f).coerceIn(0.45f, 1f)
+                                    },
+                            )
+                            SpotifySaveButton(
+                                isLiked = track.isLiked,
+                                onToggle = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleLike()
+                                },
+                            )
                         }
 
-                        Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+                        val spotifyFmtUpper = (playingFormat ?: "").uppercase()
+                        val spotifyQualityLabel = when {
+                            state.isUpgradingQuality -> "Upgrading…"
+                            spotifyFmtUpper.contains("LOSSLESS") && (spotifyFmtUpper.contains("24-BIT") || spotifyFmtUpper.contains("96 KHZ")) -> "Hi-Res Lossless"
+                            spotifyFmtUpper.contains("LOSSLESS") || spotifyFmtUpper.contains("FLAC") || spotifyFmtUpper.contains("ALAC") -> "Lossless"
+                            else -> null
+                        }
 
-                        // Apple-style sliding bubbly Liquid Glass bottom capsule: Lyrics | Listen Together | Playing Next
-                        BottomLiquidDockCapsule(
-                            backdrop = if (!lowPower && liveGlass) sheetBackdrop else null,
-                            isLight = themeStyle.isLightSurface,
-                            tint = themeStyle.controlTint.copy(alpha = 0.92f),
-                            jamConnected = jamSnap.isConnected,
-                            jamTint = jamAccent,
-                            lowPower = lowPower,
-                            compact = compact,
+                        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                        SpotifyProgressBar(
+                            fraction = displayedFraction,
+                            positionMs = displayedPositionMs,
+                            durationMs = cdDurationMs,
+                            qualityLabel = spotifyQualityLabel,
+                            onQualityClick = { showAudioPipeline = true },
+                            onQualityLongClick = { if (!track.isLocal) showQualityGlassMenu = true },
+                            onScrub = { scrubFraction = it },
+                            onScrubFinished = {
+                                scrubFraction?.let(seekFraction)
+                                scrubFraction = null
+                            },
+                            modifier = Modifier.seekSemantics(displayedFraction, seekFraction),
+                        )
+
+                        Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
+                        SpotifyTransportRow(
+                            isPlaying = state.showsPause,
+                            isLoading = state.showsLoadingRing,
+                            isShuffle = state.isShuffleEnabled,
+                            repeatMode = state.repeatMode,
+                            onShuffle = { graph.player.toggleShuffle() },
+                            onPrevious = onPrev,
+                            onPlayPause = onTogglePlay,
+                            onNext = onNext,
+                            onRepeat = { graph.player.cycleRepeatMode() },
+                        )
+
+                        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+                        SpotifyBottomRow(
+                            player = graph.player,
                             onLyrics = { setLyricsVisible(true) },
-                            onJam = { showJamSheet = true },
+                            onShare = shareCurrentTrack,
                             onQueue = { onOpenMenu(PlayerMenu.QUEUE) },
+                        )
+                    }
+
+                    if (isSpotifyTheme) {
+                        SpotifyHeaderBar(
+                            subtitle = track.album.ifBlank { track.artist.ifBlank { "Now Playing" } },
+                            onCollapse = { settleSheet(true, 0f) },
+                            onOpenMenu = { onOpenMenu(PlayerMenu.OPTIONS) },
                         )
                     }
 
@@ -1088,13 +1420,34 @@ fun NowPlayingSheet(
                                     .fillMaxHeight(),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val landArtMod = Modifier.padding(10.dp).aspectRatio(1f, matchHeightConstraintsFirst = true)
                                 if (isFullArtworkTheme) {
                                     coverControls()
                                 } else {
-                                    cdDiscContent(
-                                        Modifier
-                                            .padding(8.dp)
-                                            .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                                    ArtworkCrossfadeStage(
+                                        trackKey = track.id,
+                                        artworkUrl = track.artworkUrl,
+                                        title = track.title,
+                                        sizePx = artPixels,
+                                        content = { shownPainter, shownHasArt, shownTitle ->
+                                            when {
+                                                isSpotifyTheme -> SpotifySquareArtwork(
+                                                    painter = shownPainter,
+                                                    hasArtwork = shownHasArt,
+                                                    title = shownTitle,
+                                                    modifier = landArtMod,
+                                                )
+                                                isAppleMusicTheme -> appleSquareArtwork(landArtMod, shownPainter, shownHasArt, shownTitle)
+                                                else -> cdDiscContent(
+                                                    Modifier
+                                                        .padding(8.dp)
+                                                        .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                                                    shownPainter,
+                                                    shownHasArt,
+                                                    shownTitle,
+                                                )
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -1106,7 +1459,7 @@ fun NowPlayingSheet(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                playerControlsContent(true)
+                                if (isSpotifyTheme) spotifyControlsContent(true) else playerControlsContent(true)
                             }
                         }
                     } else {
@@ -1117,13 +1470,34 @@ fun NowPlayingSheet(
                             if (isFullArtworkTheme) {
                                 coverControls()
                             } else {
-                                Box(Modifier.fillMaxWidth(0.94f), contentAlignment = Alignment.Center) {
-                                    cdDiscContent(Modifier.aspectRatio(1f))
-                                }
+                                ArtworkCrossfadeStage(
+                                    trackKey = track.id,
+                                    artworkUrl = track.artworkUrl,
+                                    title = track.title,
+                                    sizePx = artPixels,
+                                    content = { shownPainter, shownHasArt, shownTitle ->
+                                        when {
+                                            isSpotifyTheme -> Box(Modifier.fillMaxWidth(0.95f), contentAlignment = Alignment.Center) {
+                                                SpotifySquareArtwork(
+                                                    painter = shownPainter,
+                                                    hasArtwork = shownHasArt,
+                                                    title = shownTitle,
+                                                    modifier = Modifier.aspectRatio(1f),
+                                                )
+                                            }
+                                            isAppleMusicTheme -> Box(Modifier.fillMaxWidth(0.88f), contentAlignment = Alignment.Center) {
+                                                appleSquareArtwork(Modifier.aspectRatio(1f), shownPainter, shownHasArt, shownTitle)
+                                            }
+                                            else -> Box(Modifier.fillMaxWidth(0.94f), contentAlignment = Alignment.Center) {
+                                                cdDiscContent(Modifier.aspectRatio(1f), shownPainter, shownHasArt, shownTitle)
+                                            }
+                                        }
+                                    },
+                                )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        playerControlsContent(false)
+                        Spacer(Modifier.height(if (isAppleMusicTheme) 18.dp else if (isSpotifyTheme) 22.dp else 12.dp))
+                        if (isSpotifyTheme) spotifyControlsContent(false) else playerControlsContent(false)
                     }
                 }
 
@@ -1158,7 +1532,7 @@ fun NowPlayingSheet(
                             LyricsGlassBackdrop(
                                 painter = coverPainter.takeIf { hasArtwork },
                                 pureBlack = tokens.pureOledBlack,
-                                grayscale = npTheme == NowPlayingTheme.VINTAGE_BW,
+                                grayscale = npTheme == NowPlayingTheme.CD && cdStyle == CdStyle.VINTAGE_BW,
                             )
                             Column(page, horizontalAlignment = Alignment.CenterHorizontally) {
                                 val lyricCtx = LocalContext.current
@@ -1317,21 +1691,21 @@ fun NowPlayingSheet(
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     val menuShape = RoundedCornerShape(28.dp)
-                    val menuGlassMod = if (!lowPower && liveGlass) {
+                    val menuGlassMod = if (!lowPower && liveGlass && !isSpotifyTheme) {
                         Modifier
                             .liquidGlass(
                                 backdrop = sheetBackdrop,
                                 shape = menuShape,
                                 tintColor = if (isLightMenu) Color.White else Color.Black,
-                                tintAlpha = if (isLightMenu) 0.72f else 0.50f,
+                                tintAlpha = if (isLightMenu) 0.78f else 0.68f,
                                 elevation = 24.dp,
                             )
                             .border(0.6.dp, Color.White.copy(alpha = if (isLightMenu) 0.74f else 0.20f), menuShape)
                     } else {
                         Modifier
                             .clip(menuShape)
-                            .background(if (isLightMenu) Color(0xF6FAFAFC) else Color(0xF215151A))
-                            .border(0.6.dp, if (isLightMenu) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f), menuShape)
+                            .background(if (isLightMenu) Color(0xF8FAFAFC) else if (isSpotifyTheme) Color(0xF8181818) else Color(0xF415151A))
+                            .border(0.6.dp, if (isLightMenu) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f), menuShape)
                     }
                     Column(
                         modifier = Modifier
@@ -1507,21 +1881,21 @@ fun NowPlayingSheet(
                 val preferredOutput by graph.player.preferredOutput.collectAsState()
                 val isLightSheet = themeStyle.isLightSurface
                 val sheetShape = RoundedCornerShape(30.dp)
-                val glassCardMod = if (!lowPower && liveGlass) {
+                val glassCardMod = if (!lowPower && liveGlass && !isSpotifyTheme) {
                     Modifier
                         .liquidGlass(
                             backdrop = sheetBackdrop,
                             shape = sheetShape,
                             tintColor = if (isLightSheet) Color.White else Color.Black,
-                            tintAlpha = if (isLightSheet) 0.68f else 0.44f,
+                            tintAlpha = if (isLightSheet) 0.76f else 0.66f,
                             elevation = 24.dp,
                         )
                         .border(0.6.dp, Color.White.copy(alpha = if (isLightSheet) 0.72f else 0.20f), sheetShape)
                 } else {
                     Modifier
                         .clip(sheetShape)
-                        .background(if (isLightSheet) Color(0xF6FAFAFC) else Color(0xF2141418))
-                        .border(0.6.dp, if (isLightSheet) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f), sheetShape)
+                        .background(if (isLightSheet) Color(0xF8FAFAFC) else if (isSpotifyTheme) Color(0xF8181818) else Color(0xF4141418))
+                        .border(0.6.dp, if (isLightSheet) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f), sheetShape)
                 }
                 val pipeScope = rememberCoroutineScope()
                 val pipeDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -2157,6 +2531,7 @@ fun PlayerOptionsSheet(
     playbackPrefs: PlaybackPrefs,
     activeDownload: DownloadJob?,
     onDownloadTrack: () -> Unit,
+    onOpenJam: (() -> Unit)? = null,
 ) {
     val track = state.currentTrack ?: return
     val context = LocalContext.current
@@ -2354,6 +2729,13 @@ fun PlayerOptionsSheet(
                         PlayerGroupRow(PlayerMenu.SMART, Icons.Rounded.FastForward, "Skip silence and SponsorBlock", onOpenMenu)
                         SettingsDivider()
                         PlayerOptionRow(Icons.Rounded.Bedtime, PlayerMenu.SLEEP.title, onClick = { onOpenMenu(PlayerMenu.SLEEP) })
+                        if (onOpenJam != null) {
+                            SettingsDivider()
+                            PlayerOptionRow(Icons.Rounded.Group, "Listen Together", onClick = {
+                                onDismiss()
+                                onOpenJam()
+                            })
+                        }
                     }
                     PlayerMenu.TRACK -> {
                         PlayerOptionRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to Playlist",
@@ -3438,26 +3820,12 @@ private fun BottomLiquidDockCapsule(
     val slotWidth = (dockWidth - inset * 2) / count
     val slotPx = with(density) { slotWidth.toPx() }
 
-    var activeTouch by remember { mutableStateOf(false) }
-    var isDragging by remember { mutableStateOf(false) }
-    var snappedSlot by remember { mutableIntStateOf(0) }
-    var rawDragPos by remember { mutableFloatStateOf(0f) }
+    // Single continuous drag position & critically damped alpha (zero overshoot/flash glitches on tap).
+    val lensPos = remember { androidx.compose.animation.core.Animatable(0f) }
+    val lensAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
+    val dockScope = rememberCoroutineScope()
+    var activeSlot by remember { mutableIntStateOf(-1) }
     var lastHapticSlot by remember { mutableIntStateOf(-1) }
-
-    // On a quick tap, snap straight to the tapped slot so the bubble never flashes over the wrong button.
-    // While sliding left/right, glide smoothly under the finger with spring physics.
-    val smoothDragPos by animateFloatAsState(
-        targetValue = rawDragPos,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 900f),
-        label = "dockSmoothDrag",
-    )
-    val lensPos = if (isDragging) smoothDragPos else snappedSlot.toFloat()
-    val lift by animateFloatAsState(
-        targetValue = if (activeTouch) 1f else 0f,
-        animationSpec = if (activeTouch) spring(dampingRatio = 0.58f, stiffness = 620f) else tween(180),
-        label = "dockLensLift",
-    )
-    val bubbleAlpha = (if (isLight) 0.58f else 0.26f) * lift
 
     val railMod = if (!lowPower && backdrop != null) {
         Modifier
@@ -3485,18 +3853,19 @@ private fun BottomLiquidDockCapsule(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     val w = size.width.toFloat().coerceAtLeast(1f)
-                    fun slotAt(x: Float): Float = ((x / w) * count - 0.5f).coerceIn(-0.10f, count - 0.90f)
+                    fun slotAt(x: Float): Float = ((x / w) * count - 0.5f).coerceIn(0f, (count - 1).toFloat())
                     fun snapIdx(pos: Float): Int = kotlin.math.round(pos).toInt().coerceIn(0, count - 1)
-                    val startPos = slotAt(down.position.x)
-                    val startSlot = snapIdx(startPos)
-                    snappedSlot = startSlot
-                    rawDragPos = startSlot.toFloat()
-                    lastHapticSlot = startSlot
-                    isDragging = false
-                    activeTouch = true
-                    haptics.navigationTab(sliding = false)
+                    val startSlot = snapIdx(slotAt(down.position.x))
+                    var dragging = false
                     var finalSlot = startSlot
                     var cancelled = false
+                    activeSlot = startSlot
+                    lastHapticSlot = startSlot
+                    dockScope.launch {
+                        lensPos.snapTo(startSlot.toFloat())
+                        lensAlpha.animateTo(1f, tween(45, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                    }
+                    haptics.navigationTab(sliding = false)
                     try {
                         while (true) {
                             val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -3506,15 +3875,16 @@ private fun BottomLiquidDockCapsule(
                                 break
                             }
                             val dx = kotlin.math.abs(change.position.x - down.position.x)
-                            if (!isDragging && dx > viewConfiguration.touchSlop) {
-                                isDragging = true
+                            if (!dragging && dx > viewConfiguration.touchSlop) {
+                                dragging = true
                             }
-                            if (isDragging) {
-                                rawDragPos = slotAt(change.position.x)
-                                val curSlot = snapIdx(rawDragPos)
+                            if (dragging) {
+                                val nextPos = slotAt(change.position.x)
+                                dockScope.launch { lensPos.snapTo(nextPos) }
+                                val curSlot = snapIdx(nextPos)
                                 if (curSlot != lastHapticSlot) {
                                     lastHapticSlot = curSlot
-                                    snappedSlot = curSlot
+                                    activeSlot = curSlot
                                     haptics.navigationTab(sliding = true)
                                 }
                                 finalSlot = curSlot
@@ -3523,8 +3893,11 @@ private fun BottomLiquidDockCapsule(
                             if (!change.pressed) break
                         }
                     } finally {
-                        isDragging = false
-                        activeTouch = false
+                        dockScope.launch {
+                            lensPos.animateTo(finalSlot.toFloat(), spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 680f))
+                            lensAlpha.animateTo(0f, tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                            activeSlot = -1
+                        }
                     }
                     if (!cancelled) {
                         when (finalSlot) {
@@ -3536,40 +3909,29 @@ private fun BottomLiquidDockCapsule(
                 }
             },
     ) {
-        // Bubbly sliding optical Liquid Glass lens (appears cleanly under tapped slot or glides left <-> right)
+        // Silky translucent feathered highlight capsule (zero shadow bounce or overshoot flash)
         Box(
             modifier = Modifier
                 .align(AbsoluteAlignment.TopLeft)
                 .width(slotWidth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    val scale = 1f + lift * 0.09f
-                    translationX = lensPos * slotPx
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = -1.dp.toPx() * lift
-                    shape = CircleShape
-                    clip = false
-                    alpha = lift.coerceIn(0f, 1f)
-                    shadowElevation = 6.dp.toPx() * lift
-                    ambientShadowColor = Color.Black.copy(alpha = 0.14f)
-                    spotShadowColor = Color.Black.copy(alpha = 0.24f)
+                    translationX = lensPos.value * slotPx
+                    alpha = lensAlpha.value.coerceIn(0f, 1f)
                 }
-                .background(Color.White.copy(alpha = bubbleAlpha), CircleShape)
-                .then(
-                    if (!lowPower) {
-                        Modifier.liquidBubbleHighlight(isDark = !isLight, cornerFraction = 0.5f) { 0.35f + 0.65f * lift }
-                    } else Modifier,
+                .background(
+                    if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
+                    CircleShape,
                 ),
         )
 
-        // Thin Apple-style glyphs floating crisp above the lens
+        // Thin Apple-style glyphs floating crisp above the highlight
         Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             listOf(0, 1, 2).forEach { idx ->
-                val isLit = activeTouch && snappedSlot == idx
+                val isLit = activeSlot == idx
                 val glyphScale by animateFloatAsState(
-                    targetValue = if (isLit) 1.12f else 1f,
-                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 500f),
+                    targetValue = if (isLit) 0.92f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
                     label = "dockGlyphScale",
                 )
                 Box(

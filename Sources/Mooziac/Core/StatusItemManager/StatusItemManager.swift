@@ -185,6 +185,10 @@ class StatusItemManager: NSObject {
             return
         }
         if let symbolName = AudioRouteMonitor.shared.currentEarphoneSymbolName {
+            if symbolName != "airpodsmax" {
+                button.image = Self.makeAndroidBudsMenuBarImage()
+                return
+            }
             let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
             if let icon = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "Mooziac")
                 ?? NSImage(systemSymbolName: "airpods", accessibilityDescription: "Mooziac")
@@ -236,6 +240,84 @@ class StatusItemManager: NSObject {
         }
         composite.isTemplate = true
         button.image = composite
+    }
+
+    /// Renders the exact Android `ic_output_buds.xml` vector as a crisp macOS template menu bar icon.
+    private static func makeAndroidBudsMenuBarImage() -> NSImage {
+        let size = NSSize(width: 22, height: 18)
+        let paths = [
+            "M12.6367 22.0122C12.6367 22.7154 12.1875 23.0962 11.4453 23.0962L10.459 23.0962C9.7168 23.0962 9.25781 22.7154 9.25781 22.0122L9.25781 14.3491C10.6901 14.2393 11.749 13.9978 12.6367 13.6655ZM26.8359 14.3491L26.8359 22.0122C26.8359 22.7154 26.377 23.0962 25.6348 23.0962L24.6484 23.0962C23.9062 23.0962 23.457 22.7154 23.457 22.0122L23.457 13.6655C24.3448 13.9978 25.4036 14.2393 26.8359 14.3491Z",
+            "M17.168 6.12355C17.168 8.85793 15.5273 10.8111 13.4082 11.9829C12.5075 12.4801 11.527 12.855 9.98236 13.0443C10.2255 12.4658 10.3613 11.7979 10.3613 11.0454C10.3613 8.54269 8.31913 6.03995 5.50116 5.597C5.73334 5.13479 5.97932 4.7512 6.15234 4.53176C7.68555 2.26613 10.0977 1.18215 12.2656 1.21144C15.0098 1.24074 17.168 3.05715 17.168 6.12355ZM29.9414 4.53176C30.1144 4.7512 30.3604 5.13479 30.5926 5.597C27.7746 6.03996 25.7324 8.54269 25.7324 11.0454C25.7324 11.7979 25.8682 12.4658 26.1114 13.0443C24.5667 12.855 23.5863 12.4801 22.6855 11.9829C20.5664 10.8111 18.9258 8.85793 18.9258 6.12355C18.9258 3.05715 21.084 1.24074 23.8281 1.21144C25.9961 1.18215 28.4082 2.26613 29.9414 4.53176ZM13.8477 4.00441L12.0605 5.50832C11.8164 5.7134 11.7871 6.06496 11.9824 6.29934C12.1875 6.55324 12.5488 6.57277 12.7734 6.37746L14.5898 4.87355C14.834 4.66848 14.8438 4.31691 14.6387 4.08254C14.4531 3.82863 14.0918 3.79934 13.8477 4.00441ZM21.4551 4.08254C21.25 4.31691 21.2598 4.66848 21.5039 4.87355L23.3203 6.37746C23.5449 6.57277 23.9062 6.55324 24.1113 6.29934C24.3066 6.06496 24.2773 5.7134 24.0332 5.50832L22.2461 4.00441C22.002 3.79934 21.6406 3.82863 21.4551 4.08254Z",
+            "M5.63477 14.5904C7.57812 14.5904 9.19922 13.3794 9.19922 11.0454C9.19922 8.89699 7.20703 6.68996 4.59961 6.68996C2.45117 6.68996 1.16211 8.36965 1.16211 10.1861C1.16211 12.8032 3.38867 14.5904 5.63477 14.5904ZM5.03906 12.7837C4.6875 13.0864 4.0918 12.7739 3.36914 11.895C2.65625 11.0357 2.46094 10.4204 2.80273 10.1177C3.16406 9.81496 3.75 10.1177 4.47266 10.9966C5.17578 11.8853 5.38086 12.4907 5.03906 12.7837ZM30.459 14.5904C32.7051 14.5904 34.9316 12.8032 34.9316 10.1861C34.9316 8.36965 33.6426 6.68996 31.4941 6.68996C28.8867 6.68996 26.8945 8.89699 26.8945 11.0454C26.8945 13.3794 28.5156 14.5904 30.459 14.5904ZM31.0547 12.7837C30.7129 12.4907 30.918 11.8853 31.6211 10.9966C32.3438 10.1177 32.9297 9.81496 33.291 10.1177C33.6328 10.4204 33.4375 11.0357 32.7246 11.895C32.0117 12.7739 31.4062 13.0864 31.0547 12.7837Z",
+        ]
+        let bounds = NSRect(x: 1.16211, y: 1.18215, width: 33.7695, height: 21.9141)
+        let image = NSImage(size: size, flipped: true) { _ in
+            let padX: CGFloat = 1.5
+            let padY: CGFloat = 1.8
+            let scale = min((size.width - padX * 2) / bounds.width, (size.height - padY * 2) / bounds.height)
+            let tx = (size.width - bounds.width * scale) * 0.5 - bounds.minX * scale
+            let ty = (size.height - bounds.height * scale) * 0.5 - bounds.minY * scale
+            let transform = NSAffineTransform()
+            transform.translateX(by: tx, yBy: ty)
+            transform.scale(by: scale)
+            transform.concat()
+            NSColor.black.setFill()
+            for d in paths {
+                Self.bezierPath(fromSvgPath: d).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private static func bezierPath(fromSvgPath d: String) -> NSBezierPath {
+        let path = NSBezierPath()
+        let chars = Array(d)
+        var i = 0
+        var cmd: Character = " "
+        func skipSep() {
+            while i < chars.count && (chars[i].isWhitespace || chars[i] == ",") { i += 1 }
+        }
+        func readFloat() -> CGFloat {
+            skipSep()
+            let start = i
+            if i < chars.count && (chars[i] == "-" || chars[i] == "+") { i += 1 }
+            while i < chars.count && (chars[i].isNumber || chars[i] == ".") { i += 1 }
+            let s = String(chars[start..<i])
+            return CGFloat(Double(s) ?? 0)
+        }
+        while i < chars.count {
+            skipSep()
+            guard i < chars.count else { break }
+            if chars[i].isLetter {
+                cmd = chars[i]
+                i += 1
+            }
+            switch cmd {
+            case "M":
+                let x = readFloat(), y = readFloat()
+                path.move(to: NSPoint(x: x, y: y))
+                cmd = "L"
+            case "L":
+                let x = readFloat(), y = readFloat()
+                path.line(to: NSPoint(x: x, y: y))
+            case "C":
+                let x1 = readFloat(), y1 = readFloat()
+                let x2 = readFloat(), y2 = readFloat()
+                let x3 = readFloat(), y3 = readFloat()
+                path.curve(
+                    to: NSPoint(x: x3, y: y3),
+                    controlPoint1: NSPoint(x: x1, y: y1),
+                    controlPoint2: NSPoint(x: x2, y: y2)
+                )
+            case "Z", "z":
+                path.close()
+            default:
+                i += 1
+            }
+        }
+        return path
     }
 
     func presentDynamicIslandForListenTogether() {

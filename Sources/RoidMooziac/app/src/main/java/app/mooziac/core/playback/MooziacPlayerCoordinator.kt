@@ -1952,7 +1952,7 @@ class MooziacPlayerCoordinator(
         extrasJob = scope.launch {
             supervisorScope {
                 launch {
-                    val colors = extractArtworkMesh(ArtworkUrl.highRes(track.artworkUrl, track.id, 544))
+                    val colors = extractArtworkMesh(ArtworkUrl.preview(track.artworkUrl, track.id))
                     if (isActive && colors != null) _state.value = _state.value.copy(meshColors = colors)
                 }
                 if (!fromYouTube) launch {

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#22283A</color>
+    <color name="ic_launcher_background">#050507</color>
+    <color name="ic_launcher_bg_neon">#050507</color>
+    <color name="ic_launcher_bg_ribbon">#22283A</color>
+    <color name="ic_launcher_bg_blueprint">#092666</color>
+    <color name="ic_launcher_bg_paper">#F2F4F7</color>
+    <color name="ic_launcher_bg_blood">#0C0102</color>
+    <color name="ic_launcher_bg_chrome">#000000</color>
+    <color name="ic_launcher_bg_midnight">#060714</color>
+    <color name="ic_launcher_bg_gold">#0B0803</color>
 </resources>

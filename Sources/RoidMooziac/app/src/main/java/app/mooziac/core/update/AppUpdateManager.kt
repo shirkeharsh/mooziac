@@ -112,9 +112,12 @@ class AppUpdateManager(
                     }
                     if (cachedApk != null) {
                         _state.value = UpdateState.ReadyToInstall(release, cachedApk, showDialog = true)
+                        notifications.showReady(release.versionName)
                     } else if (auto) {
+                        notifications.showAvailable(release.versionName, release.versionCode)
                         startDownload(release, showDialog = true)
                     } else {
+                        notifications.showAvailable(release.versionName, release.versionCode)
                         _state.value = UpdateState.Available(release, showDialog = true)
                     }
                 },
@@ -142,16 +145,21 @@ class AppUpdateManager(
         notifications.clear()
         activeJob = scope.launch {
             _state.value = UpdateState.Downloading(release, progress = null, showDialog = showDialog)
+            if (!showDialog || !promptHostResumed) {
+                notifications.showDownloading(release.versionName, null)
+            }
             val result = withContext(Dispatchers.IO) { downloadApk(release, apkUrl) }
             val download = _state.value as? UpdateState.Downloading ?: return@launch
             result.fold(
                 onSuccess = { file ->
+                    notifications.clearDownload()
                     _state.value = UpdateState.ReadyToInstall(release, file, showDialog = download.showDialog)
                     if (download.shouldNotifyOnCompletion(promptHostResumed)) {
                         notifications.showReady(release.versionName)
                     }
                 },
                 onFailure = { err ->
+                    notifications.clearDownload()
                     Timber.w(err, "Update download failed")
                     _state.value = UpdateState.Error(err.message ?: "Failed to download update", showDialog = download.showDialog)
                 },
@@ -162,7 +170,7 @@ class AppUpdateManager(
     internal fun reviewDownloadedUpdate() {
         if (!enabled) return
         when (_state.value) {
-            is UpdateState.ReadyToInstall, is UpdateState.Downloading -> return showPromptIfAvailable()
+            is UpdateState.ReadyToInstall, is UpdateState.Downloading, is UpdateState.Available -> return showPromptIfAvailable()
             UpdateState.Checking -> return
             else -> Unit
         }
@@ -206,7 +214,10 @@ class AppUpdateManager(
                 if (s.release.versionCode > 0) prefs.dismissedUpdateVersionCode = s.release.versionCode
                 _state.value = s.copy(showDialog = false)
             }
-            is UpdateState.Downloading -> _state.value = s.copy(showDialog = false)
+            is UpdateState.Downloading -> {
+                _state.value = s.copy(showDialog = false)
+                notifications.showDownloading(s.release.versionName, s.progress)
+            }
             is UpdateState.Error -> _state.value = UpdateState.Idle
             else -> Unit
         }
@@ -427,6 +438,7 @@ class AppUpdateManager(
             val totalBytes = body.contentLength()
             var downloaded = 0L
             var lastEmitTime = 0L
+            var lastNotifTime = 0L
 
             body.byteStream().use { input ->
                 FileOutputStream(tmp).use { output ->
@@ -440,8 +452,17 @@ class AppUpdateManager(
                         if (now - lastEmitTime >= 120L) {
                             lastEmitTime = now
                             val progress = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else null
+                            val shouldNotify = (now - lastNotifTime >= 1_000L)
+                            if (shouldNotify) lastNotifTime = now
                             // A progress tick must not undo "Continue in background" on the UI thread.
-                            _state.update { if (it is UpdateState.Downloading) it.copy(progress = progress) else it }
+                            _state.update {
+                                if (it is UpdateState.Downloading) {
+                                    if (shouldNotify && (!it.showDialog || !promptHostResumed)) {
+                                        notifications.showDownloading(it.release.versionName, progress)
+                                    }
+                                    it.copy(progress = progress)
+                                } else it
+                            }
                         }
                     }
                     output.flush()

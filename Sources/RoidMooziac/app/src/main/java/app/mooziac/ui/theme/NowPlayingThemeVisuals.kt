@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -48,10 +49,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mooziac.core.data.CdStyle
 import app.mooziac.core.data.NowPlayingTheme
 import coil3.compose.AsyncImage
 import kotlin.math.cos
@@ -78,112 +80,143 @@ fun nowPlayingThemeStyle(
     theme: NowPlayingTheme,
     meshColors: List<Color> = emptyList(),
     pureOledBlack: Boolean = false,
+    cdStyle: CdStyle = CdStyle.ADAPTIVE,
 ): NowPlayingThemeStyle = when (theme) {
-    NowPlayingTheme.DEFAULT, NowPlayingTheme.FULL_ARTWORK -> {
-        val c0 = meshColors.getOrElse(0) { Color(0xFFFF4D73) }
-        val c1 = meshColors.getOrElse(1) { androidx.compose.ui.graphics.lerp(c0, Color.White, 0.25f) }
-        val bgRef = if (pureOledBlack) Color.Black else clampBackdropSwatch(c0, maxLuminance = 0.24f)
-        val p0 = if (pureOledBlack && meshColors.isEmpty()) Color.White else ensureContrast(c0, bgRef, minRatio = 4.6f)
-        val p1 = if (pureOledBlack && meshColors.isEmpty()) Color(0xFFE5E5EA) else ensureContrast(androidx.compose.ui.graphics.lerp(c1, Color.White, 0.22f), bgRef, minRatio = 4.6f)
+    NowPlayingTheme.FULL_ARTWORK, NowPlayingTheme.APPLE_MUSIC -> adaptiveStyle(theme, meshColors, pureOledBlack)
+
+    NowPlayingTheme.SPOTIFY -> {
+        val dom = meshColors.getOrElse(0) { Color(0xFF2B3A42) }
+        val topTint = clampBackdropSwatch(dom, maxLuminance = 0.22f)
+        val base = if (pureOledBlack) Color.Black else Color(0xFF121212)
         NowPlayingThemeStyle(
             theme = theme,
             isLightSurface = false,
-            bgTop = bgRef,
-            bgMid = Color(0xFF141118),
-            bgBottom = Color(0xFF09090D),
-            primaryAccent = p0,
-            secondaryAccent = p1,
-            cdRimColor = Color.White.copy(alpha = 0.22f),
+            bgTop = topTint,
+            bgMid = base,
+            bgBottom = base,
+            primaryAccent = Color(0xFF1DB954),
+            secondaryAccent = Color(0xFF1ED760),
+            cdRimColor = Color.White.copy(alpha = 0.14f),
             textPrimary = Color.White,
-            textSecondary = Color.White.copy(alpha = 0.72f),
+            textSecondary = Color(0xFFB3B3B3),
             controlTint = Color.White,
-            hubInnerColor = Color(0xFF0A0A0E).copy(alpha = 0.88f),
-            previewDiscColor = Color(0xFF1A1820),
+            hubInnerColor = base,
+            previewDiscColor = Color(0xFF282828),
         )
     }
 
-    NowPlayingTheme.FILM_GRAIN -> NowPlayingThemeStyle(
+    NowPlayingTheme.CD -> when (cdStyle) {
+        CdStyle.ADAPTIVE -> adaptiveStyle(theme, meshColors, pureOledBlack)
+
+        CdStyle.FILM_GRAIN -> NowPlayingThemeStyle(
+            theme = theme,
+            isLightSurface = false,
+            bgTop = Color(0xFF281B12),
+            bgMid = Color(0xFF17100B),
+            bgBottom = Color(0xFF0B0705),
+            primaryAccent = Color(0xFFFF9345),
+            secondaryAccent = Color(0xFFFFC178),
+            cdRimColor = Color(0xFFFF8A3D).copy(alpha = 0.78f),
+            textPrimary = Color(0xFFFDF5EC),
+            textSecondary = Color(0xFFE7D3C0).copy(alpha = 0.74f),
+            controlTint = Color(0xFFFDF5EC),
+            hubInnerColor = Color(0xFF120C08).copy(alpha = 0.90f),
+            previewDiscColor = Color(0xFF2E1E14),
+        )
+
+        CdStyle.JOURNAL_DOODLE -> NowPlayingThemeStyle(
+            theme = theme,
+            isLightSurface = true,
+            bgTop = Color(0xFFF8F1E3),
+            bgMid = Color(0xFFF3E9D6),
+            bgBottom = Color(0xFFECE0C8),
+            primaryAccent = Color(0xFFD63B70),
+            secondaryAccent = Color(0xFFF06292),
+            cdRimColor = Color(0xFFEC407A).copy(alpha = 0.65f),
+            textPrimary = Color(0xFF231E20),
+            textSecondary = Color(0xFF5A4F53),
+            controlTint = Color(0xFF231E20),
+            hubInnerColor = Color(0xFF231E20).copy(alpha = 0.88f),
+            previewDiscColor = Color(0xFFE7DCE4),
+        )
+
+        CdStyle.COLLAGE_CUTOUT -> NowPlayingThemeStyle(
+            theme = theme,
+            isLightSurface = false,
+            bgTop = Color(0xFF212025),
+            bgMid = Color(0xFF17161B),
+            bgBottom = Color(0xFF0E0E11),
+            primaryAccent = Color(0xFFF28AA8),
+            secondaryAccent = Color(0xFFFFB5C9),
+            cdRimColor = Color(0xFFF28AA8).copy(alpha = 0.68f),
+            textPrimary = Color(0xFFF7F4EE),
+            textSecondary = Color(0xFFD6D0C8).copy(alpha = 0.76f),
+            controlTint = Color(0xFFF7F4EE),
+            hubInnerColor = Color(0xFF101013).copy(alpha = 0.90f),
+            previewDiscColor = Color(0xFF2A2930),
+        )
+
+        CdStyle.CLOUDY_SKY -> NowPlayingThemeStyle(
+            theme = theme,
+            isLightSurface = true,
+            bgTop = Color(0xFFAEDBF8),
+            bgMid = Color(0xFF83C2EE),
+            bgBottom = Color(0xFF63A8DF),
+            primaryAccent = Color(0xFF0A5EB8),
+            secondaryAccent = Color(0xFF0284C7),
+            cdRimColor = Color(0xFFE1F5FE).copy(alpha = 0.88f),
+            textPrimary = Color(0xFF0E2338),
+            textSecondary = Color(0xFF1F4264),
+            controlTint = Color(0xFF0E2338),
+            hubInnerColor = Color(0xFF102A43).copy(alpha = 0.86f),
+            previewDiscColor = Color(0xFF79BCEB),
+        )
+
+        CdStyle.VINTAGE_BW -> NowPlayingThemeStyle(
+            theme = theme,
+            isLightSurface = false,
+            bgTop = Color(0xFF383838),
+            bgMid = Color(0xFF222222),
+            bgBottom = Color(0xFF101010),
+            primaryAccent = Color(0xFFF1F1F1),
+            secondaryAccent = Color(0xFFABABAB),
+            cdRimColor = Color(0xFF989898),
+            textPrimary = Color(0xFFF5F5F5),
+            textSecondary = Color(0xFFC0C0C0),
+            controlTint = Color(0xFFEAEAEA),
+            hubInnerColor = Color(0xFF171717),
+            previewDiscColor = Color(0xFF535353),
+        )
+    }
+}
+
+private fun adaptiveStyle(
+    theme: NowPlayingTheme,
+    meshColors: List<Color>,
+    pureOledBlack: Boolean,
+): NowPlayingThemeStyle {
+    val c0 = meshColors.getOrElse(0) { Color(0xFFFF4D73) }
+    val c1 = meshColors.getOrElse(1) { androidx.compose.ui.graphics.lerp(c0, Color.White, 0.25f) }
+    val bgRef = if (pureOledBlack) Color.Black else clampBackdropSwatch(c0, maxLuminance = 0.24f)
+    val p0 = if (pureOledBlack && meshColors.isEmpty()) Color.White else ensureContrast(c0, bgRef, minRatio = 4.6f)
+    val p1 = if (pureOledBlack && meshColors.isEmpty()) Color(0xFFE5E5EA) else ensureContrast(androidx.compose.ui.graphics.lerp(c1, Color.White, 0.22f), bgRef, minRatio = 4.6f)
+    return NowPlayingThemeStyle(
         theme = theme,
         isLightSurface = false,
-        bgTop = Color(0xFF281B12),
-        bgMid = Color(0xFF17100B),
-        bgBottom = Color(0xFF0B0705),
-        primaryAccent = Color(0xFFFF9345),
-        secondaryAccent = Color(0xFFFFC178),
-        cdRimColor = Color(0xFFFF8A3D).copy(alpha = 0.78f),
-        textPrimary = Color(0xFFFDF5EC),
-        textSecondary = Color(0xFFE7D3C0).copy(alpha = 0.74f),
-        controlTint = Color(0xFFFDF5EC),
-        hubInnerColor = Color(0xFF120C08).copy(alpha = 0.90f),
-        previewDiscColor = Color(0xFF2E1E14),
-    )
-
-    NowPlayingTheme.JOURNAL_DOODLE -> NowPlayingThemeStyle(
-        theme = theme,
-        isLightSurface = true,
-        bgTop = Color(0xFFF8F1E3),
-        bgMid = Color(0xFFF3E9D6),
-        bgBottom = Color(0xFFECE0C8),
-        primaryAccent = Color(0xFFD63B70),
-        secondaryAccent = Color(0xFFF06292),
-        cdRimColor = Color(0xFFEC407A).copy(alpha = 0.65f),
-        textPrimary = Color(0xFF231E20),
-        textSecondary = Color(0xFF5A4F53),
-        controlTint = Color(0xFF231E20),
-        hubInnerColor = Color(0xFF231E20).copy(alpha = 0.88f),
-        previewDiscColor = Color(0xFFE7DCE4),
-    )
-
-    NowPlayingTheme.COLLAGE_CUTOUT -> NowPlayingThemeStyle(
-        theme = theme,
-        isLightSurface = false,
-        bgTop = Color(0xFF212025),
-        bgMid = Color(0xFF17161B),
-        bgBottom = Color(0xFF0E0E11),
-        primaryAccent = Color(0xFFF28AA8),
-        secondaryAccent = Color(0xFFFFB5C9),
-        cdRimColor = Color(0xFFF28AA8).copy(alpha = 0.68f),
-        textPrimary = Color(0xFFF7F4EE),
-        textSecondary = Color(0xFFD6D0C8).copy(alpha = 0.76f),
-        controlTint = Color(0xFFF7F4EE),
-        hubInnerColor = Color(0xFF101013).copy(alpha = 0.90f),
-        previewDiscColor = Color(0xFF2A2930),
-    )
-
-    NowPlayingTheme.CLOUDY_SKY -> NowPlayingThemeStyle(
-        theme = theme,
-        isLightSurface = true,
-        bgTop = Color(0xFFAEDBF8),
-        bgMid = Color(0xFF83C2EE),
-        bgBottom = Color(0xFF63A8DF),
-        primaryAccent = Color(0xFF0A5EB8),
-        secondaryAccent = Color(0xFF0284C7),
-        cdRimColor = Color(0xFFE1F5FE).copy(alpha = 0.88f),
-        textPrimary = Color(0xFF0E2338),
-        textSecondary = Color(0xFF1F4264),
-        controlTint = Color(0xFF0E2338),
-        hubInnerColor = Color(0xFF102A43).copy(alpha = 0.86f),
-        previewDiscColor = Color(0xFF79BCEB),
-    )
-
-    NowPlayingTheme.VINTAGE_BW -> NowPlayingThemeStyle(
-        theme = theme,
-        isLightSurface = false,
-        bgTop = Color(0xFF383838),
-        bgMid = Color(0xFF222222),
-        bgBottom = Color(0xFF101010),
-        primaryAccent = Color(0xFFF1F1F1),
-        secondaryAccent = Color(0xFFABABAB),
-        cdRimColor = Color(0xFF989898),
-        textPrimary = Color(0xFFF5F5F5),
-        textSecondary = Color(0xFFC0C0C0),
-        controlTint = Color(0xFFEAEAEA),
-        hubInnerColor = Color(0xFF171717),
-        previewDiscColor = Color(0xFF535353),
+        bgTop = bgRef,
+        bgMid = Color(0xFF141118),
+        bgBottom = Color(0xFF09090D),
+        primaryAccent = p0,
+        secondaryAccent = p1,
+        cdRimColor = Color.White.copy(alpha = 0.22f),
+        textPrimary = Color.White,
+        textSecondary = Color.White.copy(alpha = 0.72f),
+        controlTint = Color.White,
+        hubInnerColor = Color(0xFF0A0A0E).copy(alpha = 0.88f),
+        previewDiscColor = Color(0xFF1A1820),
     )
 }
 
-// Neutral luminance, slightly raised blacks and soft highlights like a matte print.
 internal val VintageCoverFilter = ColorFilter.colorMatrix(
     ColorMatrix(floatArrayOf(
         0.19f, 0.62f, 0.065f, 0f, 16f,
@@ -200,8 +233,17 @@ fun NowPlayingThemeBackdrop(
     meshColors: List<Color>,
     pureOledBlack: Boolean,
     modifier: Modifier = Modifier,
+    cdStyle: CdStyle = CdStyle.ADAPTIVE,
 ) {
-    if (theme == NowPlayingTheme.DEFAULT || theme == NowPlayingTheme.FULL_ARTWORK) {
+    if (theme == NowPlayingTheme.SPOTIFY) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(style.bgTop, style.bgMid, style.bgBottom))),
+        )
+        return
+    }
+    if (theme != NowPlayingTheme.CD || cdStyle == CdStyle.ADAPTIVE) {
         ArtworkMeshBackdrop(
             colors = meshColors,
             pureOledBlack = pureOledBlack,
@@ -210,16 +252,16 @@ fun NowPlayingThemeBackdrop(
         return
     }
 
-    val bgBrush = remember(theme, style) {
+    val bgBrush = remember(cdStyle, style) {
         Brush.verticalGradient(listOf(style.bgTop, style.bgMid, style.bgBottom))
     }
-    val grainOffsets = remember(theme) {
-        if (theme == NowPlayingTheme.FILM_GRAIN ||
-            theme == NowPlayingTheme.COLLAGE_CUTOUT ||
-            theme == NowPlayingTheme.VINTAGE_BW
+    val grainOffsets = remember(cdStyle) {
+        if (cdStyle == CdStyle.FILM_GRAIN ||
+            cdStyle == CdStyle.COLLAGE_CUTOUT ||
+            cdStyle == CdStyle.VINTAGE_BW
         ) {
             val random = kotlin.random.Random(31)
-            List(if (theme == NowPlayingTheme.VINTAGE_BW) 1100 else 110) {
+            List(if (cdStyle == CdStyle.VINTAGE_BW) 1100 else 110) {
                 val x = random.nextFloat()
                 val y = random.nextFloat()
                 val a = 0.025f + random.nextFloat() * 0.075f
@@ -238,7 +280,6 @@ fun NowPlayingThemeBackdrop(
         val w = size.width
         val h = size.height
 
-        // Ambient glow behind the CD area
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(style.primaryAccent.copy(alpha = 0.16f), Color.Transparent),
@@ -249,17 +290,16 @@ fun NowPlayingThemeBackdrop(
             center = Offset(w * 0.5f, h * 0.36f),
         )
 
-        // Subtle grain / dust texture for analogue & paper themes
         for ((gx, gy, ga) in grainOffsets) {
             drawCircle(
                 color = Color.White.copy(alpha = ga),
-                radius = if (theme == NowPlayingTheme.VINTAGE_BW) 0.45.dp.toPx() else 1.dp.toPx(),
+                radius = if (cdStyle == CdStyle.VINTAGE_BW) 0.45.dp.toPx() else 1.dp.toPx(),
                 center = Offset(w * gx, h * gy),
             )
         }
 
-        when (theme) {
-            NowPlayingTheme.JOURNAL_DOODLE -> {
+        when (cdStyle) {
+            CdStyle.JOURNAL_DOODLE -> {
                 val gridColor = Color(0xFF7B8FA1).copy(alpha = 0.15f)
                 val step = 22.dp.toPx()
                 var x = step
@@ -272,7 +312,6 @@ fun NowPlayingThemeBackdrop(
                     drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 0.8.dp.toPx())
                     y += step
                 }
-                // Torn pink paper accent near top-right & small pink corner near bottom-left
                 val topTape = Path().apply {
                     moveTo(w * 0.62f, 0f)
                     lineTo(w, 0f)
@@ -289,15 +328,13 @@ fun NowPlayingThemeBackdrop(
                     close()
                 }
                 drawPath(bottomCorner, Color(0xFFF6A8C1).copy(alpha = 0.58f))
-                // Hand-drawn stars, heart & loose pen marks in outer margins
                 drawDoodleStar(Offset(w * 0.13f, h * 0.15f), 8.dp.toPx(), Color(0xFF423A3E).copy(alpha = 0.55f))
                 drawDoodleStar(Offset(w * 0.88f, h * 0.21f), 6.dp.toPx(), Color(0xFFD63B70).copy(alpha = 0.65f))
                 drawDoodleHeart(Offset(w * 0.11f, h * 0.52f), 9.dp.toPx(), Color(0xFFD63B70).copy(alpha = 0.60f))
                 drawDoodleHeadphones(Offset(w * 0.88f, h * 0.50f), 13.dp.toPx(), Color(0xFF3E3639).copy(alpha = 0.55f))
             }
 
-            NowPlayingTheme.COLLAGE_CUTOUT -> {
-                // Orange tape strip top-left & barcode-like paper label top-right
+            CdStyle.COLLAGE_CUTOUT -> {
                 drawRoundRect(
                     color = Color(0xFFFF8338).copy(alpha = 0.78f),
                     topLeft = Offset(w * 0.06f, h * 0.11f),
@@ -322,13 +359,13 @@ fun NowPlayingThemeBackdrop(
                 drawDoodleStar(Offset(w * 0.12f, h * 0.53f), 6.dp.toPx(), Color(0xFFF28AA8).copy(alpha = 0.55f))
             }
 
-            NowPlayingTheme.CLOUDY_SKY -> {
+            CdStyle.CLOUDY_SKY -> {
                 drawCloudPuff(Offset(w * 0.18f, h * 0.15f), 46.dp.toPx(), Color.White.copy(alpha = 0.45f))
                 drawCloudPuff(Offset(w * 0.82f, h * 0.22f), 54.dp.toPx(), Color.White.copy(alpha = 0.40f))
                 drawCloudPuff(Offset(w * 0.24f, h * 0.88f), 64.dp.toPx(), Color.White.copy(alpha = 0.28f))
             }
 
-            NowPlayingTheme.VINTAGE_BW -> {
+            CdStyle.VINTAGE_BW -> {
                 drawRect(Brush.radialGradient(
                     0f to Color.Transparent,
                     0.64f to Color.Transparent,
@@ -343,8 +380,8 @@ fun NowPlayingThemeBackdrop(
 }
 
 @Composable
-fun NowPlayingThemeCdBayOverlay(theme: NowPlayingTheme) {
-    if (theme != NowPlayingTheme.COLLAGE_CUTOUT) return
+fun NowPlayingThemeCdBayOverlay(theme: NowPlayingTheme, cdStyle: CdStyle = CdStyle.ADAPTIVE) {
+    if (theme != NowPlayingTheme.CD || cdStyle != CdStyle.COLLAGE_CUTOUT) return
     val paperColor = Color(0xFFF2ECE2)
     Canvas(modifier = Modifier.fillMaxSize()) {
         val r = size.minDimension / 2f
@@ -362,10 +399,11 @@ fun NowPlayingThemeCdBayOverlay(theme: NowPlayingTheme) {
     }
 }
 
-fun DrawScope.drawThemeDiscTreatment(theme: NowPlayingTheme) {
+fun DrawScope.drawThemeDiscTreatment(theme: NowPlayingTheme, cdStyle: CdStyle = CdStyle.ADAPTIVE) {
+    if (theme != NowPlayingTheme.CD) return
     val r = size.minDimension / 2f
-    when (theme) {
-        NowPlayingTheme.VINTAGE_BW -> {
+    when (cdStyle) {
+        CdStyle.VINTAGE_BW -> {
             drawCircle(Brush.radialGradient(
                 0f to Color.Transparent,
                 0.78f to Color.Transparent,
@@ -376,7 +414,7 @@ fun DrawScope.drawThemeDiscTreatment(theme: NowPlayingTheme) {
                     style = Stroke(width = 0.5.dp.toPx()))
             }
         }
-        NowPlayingTheme.FILM_GRAIN, NowPlayingTheme.CLOUDY_SKY -> {
+        CdStyle.FILM_GRAIN, CdStyle.CLOUDY_SKY -> {
             for (frac in listOf(0.95f, 0.87f, 0.79f)) {
                 drawCircle(
                     color = Color.White.copy(alpha = 0.11f),
@@ -385,7 +423,6 @@ fun DrawScope.drawThemeDiscTreatment(theme: NowPlayingTheme) {
                 )
             }
         }
-
         else -> Unit
     }
 }
@@ -438,23 +475,32 @@ fun ThemePreviewSwatch(
     modifier: Modifier = Modifier,
     artworkUrl: String? = null,
     meshColors: List<Color> = emptyList(),
+    cdStyle: CdStyle = CdStyle.ADAPTIVE,
 ) {
-    val style = remember(theme, meshColors) { nowPlayingThemeStyle(theme, meshColors) }
+    val style = remember(theme, cdStyle, meshColors) { nowPlayingThemeStyle(theme, meshColors, cdStyle = cdStyle) }
     val full = theme == NowPlayingTheme.FULL_ARTWORK
+    val apple = theme == NowPlayingTheme.APPLE_MUSIC
+    val spotify = theme == NowPlayingTheme.SPOTIFY
+    val isCd = theme == NowPlayingTheme.CD
+
     Box(
         modifier = modifier.clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(style.bgTop, style.bgMid, style.bgBottom))),
+            .background(Brush.verticalGradient(listOf(style.bgTop, style.bgMid, style.bgBottom))),
         contentAlignment = Alignment.Center,
     ) {
-        if (theme != NowPlayingTheme.DEFAULT && !full) {
-            // Scale the paper details and cloud shapes down with the preview.
+        if (isCd && cdStyle != CdStyle.ADAPTIVE) {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density * 0.4f)) {
-                NowPlayingThemeBackdrop(theme, style, meshColors, pureOledBlack = false)
+                NowPlayingThemeBackdrop(theme, style, meshColors, pureOledBlack = false, cdStyle = cdStyle)
             }
         }
-        val cover = if (full) Modifier.fillMaxSize() else {
-            Modifier.fillMaxHeight(0.78f).aspectRatio(1f).clip(CircleShape)
+        val cover = when {
+            full -> Modifier.fillMaxSize()
+            apple -> Modifier.fillMaxHeight(0.70f).aspectRatio(1f).clip(RoundedCornerShape(6.dp))
+                .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+            spotify -> Modifier.align(Alignment.TopCenter).padding(top = 7.dp)
+                .fillMaxHeight(0.56f).aspectRatio(1f).clip(RoundedCornerShape(4.dp))
+            else -> Modifier.fillMaxHeight(0.78f).aspectRatio(1f).clip(CircleShape)
                 .border(1.dp, style.cdRimColor, CircleShape)
         }
         Box(
@@ -466,7 +512,7 @@ fun ThemePreviewSwatch(
                     model = artworkUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    colorFilter = if (theme == NowPlayingTheme.VINTAGE_BW) VintageCoverFilter else null,
+                    colorFilter = if (isCd && cdStyle == CdStyle.VINTAGE_BW) VintageCoverFilter else null,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -477,11 +523,35 @@ fun ThemePreviewSwatch(
             }
             if (full) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, style.bgBottom))))
-            } else {
-                Canvas(Modifier.fillMaxSize()) { drawThemeDiscTreatment(theme) }
+            } else if (isCd) {
+                Canvas(Modifier.fillMaxSize()) { drawThemeDiscTreatment(theme, cdStyle) }
                 Box(Modifier.fillMaxHeight(0.28f).aspectRatio(1f).clip(CircleShape)
                     .background(style.hubInnerColor).border(1.dp, Color.White.copy(0.55f), CircleShape))
             }
+        }
+        if (spotify) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 5.dp)
+                    .size(16.dp)
+                    .background(Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 10.dp)
+                    .size(5.dp)
+                    .background(Color(0xFF1DB954), CircleShape),
+            )
         }
     }
 }
@@ -490,6 +560,7 @@ fun ThemePreviewSwatch(
 @Composable
 fun PlayerThemePicker(
     activeTheme: NowPlayingTheme,
+    cdStyle: CdStyle,
     artworkUrl: String?,
     meshColors: List<Color>,
     onSelectTheme: (NowPlayingTheme) -> Unit,
@@ -511,8 +582,8 @@ fun PlayerThemePicker(
             modifier = Modifier.padding(start = 20.dp, bottom = 16.dp),
         )
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(136.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -532,9 +603,10 @@ fun PlayerThemePicker(
                     Box {
                         ThemePreviewSwatch(
                             theme = theme,
+                            cdStyle = cdStyle,
                             artworkUrl = artworkUrl,
                             meshColors = meshColors,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1.42f),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1.32f),
                         )
                         if (selected) {
                             Icon(
@@ -545,7 +617,80 @@ fun PlayerThemePicker(
                         }
                     }
                     Text(
-                        text = theme.title,
+                        text = if (theme == NowPlayingTheme.CD) "CD · ${cdStyle.title}" else theme.title,
+                        color = tokens.textPrimary,
+                        fontFamily = AppDisplayFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CdStylePicker(
+    activeStyle: CdStyle,
+    artworkUrl: String?,
+    meshColors: List<Color>,
+    onSelectStyle: (CdStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalMooziacTokens.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tokens.dialogSurface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Text(
+            "CD Style",
+            color = tokens.textPrimary,
+            fontFamily = AppDisplayFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 24.sp,
+            modifier = Modifier.padding(start = 20.dp, bottom = 16.dp),
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(CdStyle.entries, key = { it.id }) { style ->
+                val selected = style == activeStyle
+                val shape = RoundedCornerShape(18.dp)
+                Column(
+                    Modifier.clip(shape)
+                        .background(if (selected) tokens.accent.copy(alpha = 0.10f) else tokens.fieldFill)
+                        .border(if (selected) 1.5.dp else 0.5.dp, if (selected) tokens.accent else tokens.divider, shape)
+                        .selectable(selected, role = Role.RadioButton, onClick = {
+                            onSelectStyle(style)
+                            onDismiss()
+                        })
+                        .padding(5.dp),
+                ) {
+                    Box {
+                        ThemePreviewSwatch(
+                            theme = NowPlayingTheme.CD,
+                            cdStyle = style,
+                            artworkUrl = artworkUrl,
+                            meshColors = meshColors,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1.32f),
+                        )
+                        if (selected) {
+                            Icon(
+                                Icons.Rounded.Check, contentDescription = null, tint = tokens.onAccent,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                    .size(22.dp).background(tokens.accent, CircleShape).padding(3.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = style.title,
                         color = tokens.textPrimary,
                         fontFamily = AppDisplayFontFamily,
                         fontWeight = FontWeight.SemiBold,

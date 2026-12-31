@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import app.mooziac.R
 import app.mooziac.core.data.AccentMode
 import app.mooziac.core.data.MooziacThemeMode
+import app.mooziac.core.data.CdStyle
 import app.mooziac.core.data.NowPlayingTheme
 import app.mooziac.core.data.ButtonAnimation
 import app.mooziac.core.data.LyricsStyle
@@ -152,6 +153,7 @@ val MooziacTimecodeStyle: TextStyle
 data class MooziacUiTokens(
     val themeMode: MooziacThemeMode,
     val nowPlayingTheme: NowPlayingTheme = NowPlayingTheme.FULL_ARTWORK,
+    val cdStyle: CdStyle = CdStyle.ADAPTIVE,
     val isLightSurface: Boolean,
     val accent: Color,
     val onAccent: Color,
@@ -295,6 +297,7 @@ private fun buildTokens(settings: ThemeSettings, ambientColors: List<Color>): Mo
             MooziacUiTokens(
                 themeMode = MooziacThemeMode.ADAPTIVE,
                 nowPlayingTheme = settings.nowPlayingTheme,
+                cdStyle = settings.cdStyle,
                 isLightSurface = false,
                 accent = accent,
                 onAccent = onAccent,
@@ -318,6 +321,7 @@ private fun buildTokens(settings: ThemeSettings, ambientColors: List<Color>): Mo
         MooziacThemeMode.OLED_DARK -> MooziacUiTokens(
             themeMode = MooziacThemeMode.OLED_DARK,
             nowPlayingTheme = settings.nowPlayingTheme,
+            cdStyle = settings.cdStyle,
             isLightSurface = false,
             accent = Color.White,
             onAccent = Color.Black,
@@ -340,6 +344,7 @@ private fun buildTokens(settings: ThemeSettings, ambientColors: List<Color>): Mo
         MooziacThemeMode.CRYSTAL_GLASS -> MooziacUiTokens(
             themeMode = MooziacThemeMode.CRYSTAL_GLASS,
             nowPlayingTheme = settings.nowPlayingTheme,
+            cdStyle = settings.cdStyle,
             isLightSurface = true,
             accent = Color(0xFF111115),
             onAccent = Color.White,

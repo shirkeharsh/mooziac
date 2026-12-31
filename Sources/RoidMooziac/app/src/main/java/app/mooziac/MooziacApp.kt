@@ -23,6 +23,7 @@ class MooziacApp : Application(), SingletonImageLoader.Factory {
             Timber.plant(Timber.DebugTree())
         }
         graph = AppGraph(this)
+        app.mooziac.core.data.AppIconManager.ensureActive(this)
         app.mooziac.core.touch.MooziTouch.restore(this)
     }
 
@@ -33,7 +34,9 @@ class MooziacApp : Application(), SingletonImageLoader.Factory {
                 var req = chain.request()
                 var res = chain.proceed(req)
                 while (!res.isSuccessful && res.code == 404) {
-                    val nextUrl = ArtworkUrl.ytImgFallback(req.url.toString()) ?: break
+                    val missingUrl = req.url.toString()
+                    ArtworkUrl.markMissing(missingUrl)
+                    val nextUrl = ArtworkUrl.ytImgFallback(missingUrl) ?: break
                     res.close()
                     req = req.newBuilder().url(nextUrl).build()
                     res = chain.proceed(req)
