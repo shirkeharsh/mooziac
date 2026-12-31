@@ -443,7 +443,7 @@ internal fun ArtworkCrossfadeStage(
 }
 
 /**
- * True 3-card side-by-side artwork carousel (BitChord / Apple Music feel):
+ * True 3-card side-by-side artwork carousel (Apple Music feel):
  * - Keeps `prev`, `current`, and `next` covers composed in GPU memory (`beyondViewportPageCount = 1`).
  * - Each page owns its own progressive loader (`preview` instant -> crisp `1080px` WebP) so swiping
  *   NEVER flashes or teleports the previous song's artwork for even 1 frame.
