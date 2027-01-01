@@ -269,6 +269,7 @@ class MooziacPlayerCoordinator(
     private var lastObservedDurMs: Long = 0L
     private var lastObservedSourceName: String? = null
     private var lastObservedIsExternal: Boolean = false
+    private var lastSkippedSponsorKey: String? = null
 
     private fun resetObservedStream() {
         lastObservedTrackId = null
@@ -276,6 +277,7 @@ class MooziacPlayerCoordinator(
         lastObservedDurMs = 0L
         lastObservedSourceName = null
         lastObservedIsExternal = false
+        lastSkippedSponsorKey = null
     }
 
     init {
@@ -624,9 +626,16 @@ class MooziacPlayerCoordinator(
             val target = (if (normalizeLoudness) loudnessGain else 1f) * edge
             if (kotlin.math.abs(player.volume - target) > 0.004f) player.volume = target
         }
-        if (sponsorEnabled) {
-            state.sponsorSegments.firstOrNull { pos >= it.startMs && pos < it.endMs - 250L }
-                ?.let { player.seekTo(it.endMs) }
+        if (sponsorEnabled && dur > 0L) {
+            state.sponsorSegments.firstOrNull { pos >= it.startMs && pos < minOf(it.endMs, dur) - 250L }
+                ?.let { seg ->
+                    val segKey = "${track.id}:${seg.startMs}:${seg.endMs}"
+                    if (lastSkippedSponsorKey != segKey) {
+                        lastSkippedSponsorKey = segKey
+                        val targetMs = seg.endMs.coerceAtMost((dur - 250L).coerceAtLeast(0L))
+                        if (targetMs > pos) player.seekTo(targetMs)
+                    }
+                }
         }
         if (state.isVideoMode && !track.isLocal && tracker.takeEngagement(pos, dur)) {
             ytTaste?.markEngaged(track.id)

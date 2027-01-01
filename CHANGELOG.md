@@ -4,6 +4,21 @@ All notable changes to Mooziac are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [v2.0.2] - 2027-01-02
+
+### macOS (`v2.0.2`, Build `36`)
+- **Fixed Lock Screen Playback Cutoff (#13):** Locking the screen (`Control + Command + Q`) no longer pauses active playback; only actual system sleep (`willSleepNotification`) pauses playback, and unlocking only enforces paused state if playback was already paused. Also synced `BridgePlayerEngine` into `pauseForSleep()`, `enforcePausedStateOnWake()`, and `BackgroundMediaController` sleep assertions.
+- **Updated uBlock Origin Lite (`2027.101.1756`):** Upgraded bundled extension from `2026.1012.1545` to the latest upstream release.
+- **Ad Shield, Mute & Skip Fixes:** Added proactive `adPlacements`/`playerAds`/`adSlots` JSON pruning across YouTube, Shorts, and HoverPreview (not just YTM), guarded bootstrap against double-wrapping, removed `video.currentTime = video.duration` jumps that caused black frames/skipped tracks (using safe `playbackRate = 16` on buffered short ads and restoring prior mute/rate on exit or navigation), coordinated `ObserverBridge` with `YouTubeAdBlocker` so user mute is never overridden, and removed the overbroad `button[aria-label*="Skip" i]` selector.
+
+### Windows (`v2.0.2`)
+- **Hub Mode Add to Playlist:** Added visible `⋯` menu buttons on Hub online track rows, Search Top Result card, and Offline/Downloads rows (opening the same menu as right-click without affecting mini-players), plus a **`+ New Playlist…`** option inside the `Add to Playlist` submenu that creates and adds the track immediately.
+- **Updated uBlock Origin Lite (`2027.101.1756`):** Upgraded bundled `uBlockOriginLite.zip` from `2026.1012.1545` to the latest upstream release.
+- **Ad Shield, Mute & Skip Fixes:** Added proactive `BuildAdShieldScript` JSON ad-key pruning to `YouTubeMainWindow`, fixed permanently muted videos after YouTube ads (now saves/restores `mutedBeforeAd` & `playbackRate`), removed `v.currentTime = v.duration` jumps causing black screens/track skips, guarded `YtmInjectedScripts` against double-wrapping and mute conflicts, and removed the overbroad `button[aria-label*="Skip" i]` selector.
+
+### Android (`v2.0.2`, `versionCode: 12`)
+- **SponsorBlock Skip-Loop Fix:** Deduplicated SponsorBlock skips per segment (`lastSkippedSponsorKey`, reset on track change) and clamped seeks within `duration - 250ms` so slow networks or manual seeks never trigger repeated skips, mute dips, or black/buffering stalls. (Android continues using pure native InnerTube + ExoPlayer with zero YouTube WebView ads.)
+
 ## [v2.0.1] - 2026-12-31
 
 ### macOS (`v2.0.1`, Build `35`)

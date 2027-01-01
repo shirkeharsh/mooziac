@@ -103,6 +103,11 @@
         "path": "/rulesets/main/annoyances-notifications.json"
       },
       {
+        "id": "stevoisiak-ai",
+        "enabled": false,
+        "path": "/rulesets/main/stevoisiak-ai.json"
+      },
+      {
         "id": "ublock-experimental",
         "enabled": false,
         "path": "/rulesets/main/ublock-experimental.json"
@@ -317,7 +322,7 @@
     "128": "img/icon_128.png"
   },
   "manifest_version": 3,
-  "minimum_chrome_version": "122.0",
+  "minimum_chrome_version": "128.0",
   "name": "__MSG_extName__",
   "options_page": "dashboard.html",
   "permissions": [
@@ -334,7 +339,7 @@
   "storage": {
     "managed_schema": "managed_storage.json"
   },
-  "version": "2026.1012.1545",
+  "version": "2027.101.1756",
   "web_accessible_resources": [
     {
       "resources": [
@@ -386,6 +391,7 @@
         "web_accessible_resources/noop.css",
         "web_accessible_resources/32x32.png",
         "web_accessible_resources/2x2.png",
+        "web_accessible_resources/3x2.png",
         "web_accessible_resources/noop.html",
         "web_accessible_resources/amazon_ads.js",
         "web_accessible_resources/googletagservices_gpt.js",
@@ -410,6 +416,7 @@
         "web_accessible_resources/nitropay_ads.js",
         "web_accessible_resources/chartbeat.js",
         "web_accessible_resources/noop.json",
+        "web_accessible_resources/freestar_pubfig.js",
         "web_accessible_resources/noeval-silent.js"
       ],
       "matches": [

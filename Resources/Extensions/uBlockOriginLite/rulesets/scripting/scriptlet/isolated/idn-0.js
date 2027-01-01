@@ -46,7 +46,7 @@ const $hasRegexes$ = false;
 const todo = new Set();
 
 if ( $hasHostnames$ ) {
-    const scriptletHostnames = /* 20 */ ["inews.id","niadi.net","sukasex.tv","okezone.com","sukasex.net","gramedia.com","layarwibu.com","sindonews.com","tipskerja.com","3gpterbaru.com","carisinyal.com","duniaseksi.com","katadata.co.id","pemersatu.link","shinigami.asia","wisatalova.com","almaftuchin.com","indokontraktor.com","kisahterlarang.site","video.pemersatu.org"];
+    const scriptletHostnames = /* 22 */ ["inews.id","niadi.net","sukasex.tv","okezone.com","sukasex.net","gramedia.com","shinigami.mx","layarwibu.com","sindonews.com","tipskerja.com","3gpterbaru.com","carisinyal.com","duniaseksi.com","katadata.co.id","pemersatu.link","shinigami.asia","wisatalova.com","almaftuchin.com","pemersatufun.site","indokontraktor.com","kisahterlarang.site","video.pemersatu.org"];
     const collectArglistRefIndices = (out, hn, r) => {
         let l = 0, i = 0, d = 0;
         let candidate = '';
@@ -91,7 +91,7 @@ if ( $hasHostnames$ ) {
     }
     // Collect arglist references
     if ( todoIndices.size ) {
-        const arglistRefs = /* 20 */ ["3","8","11","2","11","12","11","4","5","6","13","6","10","7","14","9","8","8","11","1"];
+        const arglistRefs = /* 22 */ ["3","9","12","2","12","13","15","12","5","6","7","14","7","11","8","15","10","9","4","9","12","1"];
         for ( const i of todoIndices ) {
             for ( const ref of JSON.parse(`[${arglistRefs[i]}]`) ) {
                 todo.add(ref);
@@ -102,17 +102,20 @@ if ( $hasHostnames$ ) {
 
 if ( $hasRegexes$ ) {
     const scriptletFromRegexes = /* 0 */ [];
-    const { hns } = scriptletGlobals.origins[0];
-    for ( let i = 0, n = scriptletFromRegexes.length; i < n; i += 3 ) {
-        const needle = scriptletFromRegexes[i+0];
-        let regex;
-        for ( const hn of hns ) {
-            if ( hn.includes(needle) === false ) { continue; }
-            if ( regex === undefined ) {
-                regex = new RegExp(scriptletFromRegexes[i+1]);
+    const { hns, path } = scriptletGlobals.origins[0];
+    for ( let i = 0, n = scriptletFromRegexes.length; i < n; i += 2 ) {
+        const { needle, hn, pn } = scriptletFromRegexes[i+0];
+        let rehn, repn;
+        for ( const target of hns ) {
+            if ( target.includes(needle) === false ) { continue; }
+            if ( rehn === undefined ) { rehn = new RegExp(hn); }
+            if ( rehn.test(target) === false ) { continue; }
+            if ( pn ) {
+                if ( path === undefined ) { continue; }
+                if ( repn === undefined ) { repn = new RegExp(pn); }
+                if ( repn.test(path) === false ) { continue; }
             }
-            if ( regex.test(hn) === false ) { continue; }
-            for ( const ref of JSON.parse(`[${scriptletFromRegexes[i+2]}]`) ) {
+            for ( const ref of JSON.parse(`[${scriptletFromRegexes[i+1]}]`) ) {
                 todo.add(ref);
             }
         }
@@ -121,8 +124,8 @@ if ( $hasRegexes$ ) {
 
 // Execute scriptlets
 if ( todo.size && todo.has(0) === false ) {
-    const arglists = /* 15 */ ["","13,0,1,2","13,3","13,4","13,5","7","1,6,7","1,6,8","1,6,9","1,6,10","1,6,11","1,6,12","1,6,13,14,15","1,6,16","15,17,18"];
-    const args = /* 19 */ ["ad","div","stay","content-wrap","content-wrap|wrap-all","t480","script","/decodeURIComponent\\(escape|fairAdblock/","__PEX__","adblock","hargamenu","modalAdsPopup","popupUrl","replaceState","condition","shope.ee","showModal","showAds","-32767"];
+    const arglists = /* 16 */ ["","13,0,1,2","13,3","13,4","13,5,1,2","13,6","7","1,7,8","1,7,9","1,7,10","1,7,11","1,7,12","1,7,13","1,7,14,15,16","1,7,17","15,18,19"];
+    const args = /* 20 */ ["ad","div","stay","content-wrap","content-wrap|wrap-all","kamucurang|kamucurang-fader","t480","script","/decodeURIComponent\\(escape|fairAdblock/","__PEX__","adblock","hargamenu","modalAdsPopup","popupUrl","replaceState","condition","shope.ee","showModal","showAds","-32767"];
     const { functionRefs } = scriptletGlobals;
     for ( const ref of todo ) {
         if ( ref < 0 ) { continue; }
@@ -137,6 +140,6 @@ if ( todo.size && todo.has(0) === false ) {
 /******************************************************************************/
 
 // End of local scope
-})("eb67c4fa-700a-4c20-bf4f-852ab9b7ca91");
+})("9e1abcc2-cafc-42f5-be3a-2cf1081a9702");
 
 void 0;

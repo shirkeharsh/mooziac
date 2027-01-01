@@ -59,8 +59,99 @@ public enum YouTubeAdBlocker {
         forMainFrameOnly: true
     )
 
-    /// Lets YouTube ads play at their normal speed and clicks only visible native skip controls.
-    /// Interruption messages are dismissed without forcing playback to resume.
+    /// Proactive playerResponse / JSON ad-key pruner shared across YouTube, Shorts, and HoverPreview.
+    public static let adShieldBootstrapScript = WKUserScript(
+        source: """
+        (function() {
+            'use strict';
+            if (window.__mooziacAdShieldBootstrapped) return;
+            window.__mooziacAdShieldBootstrapped = true;
+            window.__mooziacAdShieldEnabled = true;
+            try {
+                var _toString = Function.prototype.toString;
+                var _masks = new WeakMap();
+                function mask(hooked, original) { try { _masks.set(hooked, original); } catch(e) {} return hooked; }
+                var patchedToString = function toString() {
+                    var orig = _masks.get(this);
+                    return _toString.call(orig !== undefined ? orig : this);
+                };
+                mask(patchedToString, _toString);
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: patchedToString, writable: true, configurable: true
+                    });
+                } catch(e) { Function.prototype.toString = patchedToString; }
+
+                var AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adPlacementConfig'];
+                function pruneObject(o) {
+                    if (window.__mooziacAdShieldEnabled === false) return o;
+                    if (!o || typeof o !== 'object') return o;
+                    if (Array.isArray(o)) {
+                        if (o.length <= 10) {
+                            for (var j = 0; j < o.length; j++) {
+                                if (o[j] && typeof o[j] === 'object' && o[j].playerResponse) {
+                                    pruneObject(o[j].playerResponse);
+                                }
+                            }
+                        }
+                        return o;
+                    }
+                    for (var i = 0; i < AD_KEYS.length; i++) {
+                        if (AD_KEYS[i] in o) { try { delete o[AD_KEYS[i]]; } catch(e) { o[AD_KEYS[i]] = undefined; } }
+                    }
+                    if (o.playerResponse && typeof o.playerResponse === 'object') { pruneObject(o.playerResponse); }
+                    return o;
+                }
+
+                var _ipr;
+                try {
+                    Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                        get: function() { return _ipr; },
+                        set: function(v) { _ipr = pruneObject(v); },
+                        configurable: true
+                    });
+                } catch(e) {}
+
+                if (window.Response && Response.prototype && Response.prototype.json) {
+                    var _origJson = Response.prototype.json;
+                    var patchedJson = function json() {
+                        return _origJson.apply(this, arguments).then(function(data) {
+                            return pruneObject(data);
+                        });
+                    };
+                    mask(patchedJson, _origJson);
+                    try {
+                        Object.defineProperty(Response.prototype, 'json', {
+                            value: patchedJson, writable: true, configurable: true
+                        });
+                    } catch(e) { Response.prototype.json = patchedJson; }
+                }
+
+                if (typeof JSON !== 'undefined' && JSON.parse) {
+                    var _origParse = JSON.parse;
+                    var patchedParse = function parse() {
+                        var res = _origParse.apply(this, arguments);
+                        if (res && typeof res === 'object') {
+                            pruneObject(res);
+                        }
+                        return res;
+                    };
+                    mask(patchedParse, _origParse);
+                    try {
+                        Object.defineProperty(JSON, 'parse', {
+                            value: patchedParse, writable: true, configurable: true
+                        });
+                    } catch(e) { JSON.parse = patchedParse; }
+                }
+            } catch(e) {}
+        })();
+        """,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+    )
+
+    /// Handles ad overlays safely without jumping currentTime to duration (which causes
+    /// black screens or skips real content when the player swaps streams mid-transition).
     public static let instantSkipperScript = WKUserScript(
         source: """
         (function() {
@@ -78,10 +169,21 @@ public enum YouTubeAdBlocker {
 
             var wasAdPlaying = false;
             var mutedBeforeAd = false;
+            var rateBeforeAd = 1;
+
+            function restoreAfterAd(video) {
+                if (!wasAdPlaying) return;
+                wasAdPlaying = false;
+                window.__mooziacAdActive = false;
+                if (video) {
+                    video.muted = mutedBeforeAd;
+                    try { video.playbackRate = (isFinite(rateBeforeAd) && rateBeforeAd > 0 && rateBeforeAd <= 2) ? rateBeforeAd : 1; } catch(e) {}
+                }
+            }
 
             function handleAds() {
                 var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-                var video = document.querySelector('video');
+                var video = document.querySelector('#movie_player video') || document.querySelector('video');
                 if (!player || !video) return;
 
                 var isAd = false;
@@ -99,18 +201,22 @@ public enum YouTubeAdBlocker {
                 }
 
                 if (isAd) {
-                    if (window.__mooziacAdShieldEnabled === false) return;
-                    if (!wasAdPlaying) { mutedBeforeAd = video.muted; }
+                    if (window.__mooziacAdShieldEnabled === false) {
+                        restoreAfterAd(video);
+                        return;
+                    }
+                    if (!wasAdPlaying) {
+                        mutedBeforeAd = video.muted;
+                        rateBeforeAd = video.playbackRate || 1;
+                    }
                     wasAdPlaying = true;
-                    // Mute, fast-forward to end, and click any skip control immediately.
+                    window.__mooziacAdActive = true;
                     video.muted = true;
+                    // Avoid currentTime = duration jumps (causes black frames / skipped real tracks).
+                    // Safely speed up short, buffered ad videos and immediately click native skip buttons.
                     try {
-                        if (isFinite(video.duration) && video.duration > 0) {
-                            if (video.currentTime < video.duration - 0.1) {
-                                video.currentTime = video.duration;
-                            }
-                        } else if (video.playbackRate < 16) {
-                            video.playbackRate = 16;
+                        if (video.readyState >= 2 && isFinite(video.duration) && video.duration > 0 && video.duration <= 240) {
+                            if (video.playbackRate < 16) video.playbackRate = 16;
                         }
                     } catch(e) {}
 
@@ -137,10 +243,7 @@ public enum YouTubeAdBlocker {
                         }
                     }
                 } else if (wasAdPlaying) {
-                    // Ad ended: restore prior mute state and normal playback rate.
-                    wasAdPlaying = false;
-                    video.muted = mutedBeforeAd;
-                    try { if (video.playbackRate > 2) video.playbackRate = 1; } catch(e) {}
+                    restoreAfterAd(video);
                 }
             }
 
@@ -177,6 +280,8 @@ public enum YouTubeAdBlocker {
             var navGeneration = 0;
             window.addEventListener('yt-navigate-start', function() {
                 navGeneration++;
+                var video = document.querySelector('#movie_player video') || document.querySelector('video');
+                restoreAfterAd(video);
             });
             window.addEventListener('yt-navigate-finish', function() {
                 var gen = ++navGeneration;
@@ -365,6 +470,7 @@ public enum YouTubeAdBlocker {
             return
         }
 
+        userContentController.addUserScript(adShieldBootstrapScript)
         userContentController.addUserScript(adHidingCssScript)
         userContentController.addUserScript(instantSkipperScript)
     }

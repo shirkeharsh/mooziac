@@ -77,6 +77,11 @@ export default new Map([
     [ 'fingerprint3.js', {
         data: 'text',
     } ],
+    [ 'freestar_pubfig.js', {
+        data: 'text',
+    } ],
+    [ 'fundingchoices-reject.js', {
+    } ],
     [ 'google-analytics_analytics.js', {
         alias: [
             'google-analytics.com/analytics.js',
@@ -152,6 +157,7 @@ export default new Map([
     } ],
     [ 'noop.html', {
         alias: 'noopframe',
+        data: 'text',
     } ],
     [ 'noop.js', {
         alias: [ 'noopjs', 'abp-resource:blank-js' ],
@@ -181,6 +187,8 @@ export default new Map([
         alias: [ 'noop-vmap1.0.xml', 'noopvmap-1.0' ],
         data: 'text',
     } ],
+    [ 'optimizely.js', {
+    } ],
     [ 'outbrain-widget.js', {
         alias: 'widgets.outbrain.com/outbrain.js',
     } ],
@@ -201,5 +209,7 @@ export default new Map([
     } ],
     [ 'sensors-analytics.js', {
         data: 'text',
+    } ],
+    [ 'transcend-reject.js', {
     } ],
 ]);

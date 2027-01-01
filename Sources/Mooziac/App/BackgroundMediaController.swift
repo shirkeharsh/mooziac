@@ -54,6 +54,8 @@ final class BackgroundMediaController {
     /// Evaluates whether audio or YouTube video is actively playing.
     func evaluatePlaybackState() {
         let isAudioPlaying = NowPlayingManager.shared.currentState.isPlaying
+            || NativeAudioPlayer.shared.isPlaying
+            || BridgePlayerEngine.shared.isPlaying
         let isVideoPlaying = VideoPlayerCoordinator.shared.currentState.isPlaying
         let isAnyPlaying = isAudioPlaying || isVideoPlaying
 

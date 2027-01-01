@@ -333,6 +333,7 @@ public sealed partial class YouTubeMainWindow : WindowEx
 
         var ytCfg = SettingsService.Shared.Read(d => d.YouTube);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(YtmInjectedScripts.BeforeUnloadShieldScript);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(YtmInjectedScripts.BuildAdShieldScript(ytCfg.AdBlockEnabled));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildMiniEmbedCssScript());
         await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildBridgeShimAndObserver(ytCfg.HideShorts));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(YouTubeInjectedScripts.BuildAdBlockerAndWhitelistScript(ytCfg.AdBlockEnabled, ytCfg.WhitelistedChannels));

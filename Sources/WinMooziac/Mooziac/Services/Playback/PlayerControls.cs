@@ -147,7 +147,7 @@ public sealed class PlayerControls
                 try {
                     var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
                     if (mp && mp.classList && (mp.classList.contains('ad-showing') || mp.classList.contains('ad-interrupting'))) {
-                        var skips = document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, button[aria-label*="Skip" i]');
+                        var skips = document.querySelectorAll('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button');
                         for (var s = 0; s < skips.length; s++) { try { skips[s].click(); } catch(e) {} }
                         ensurePlayingSoon();
                         return;

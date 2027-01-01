@@ -78,7 +78,7 @@ public final class WebExtensionManager: NSObject {
                 let managed = ManagedExtension(
                     id: "ublock-origin-lite",
                     name: "uBlock Origin Lite",
-                    version: Self.manifestVersion(at: destURL) ?? "2026.1012.1545",
+                    version: Self.manifestVersion(at: destURL) ?? "2027.101.1756",
                     isEnabled: true,
                     relativePath: relativePath,
                     optionsPath: "dashboard.html",

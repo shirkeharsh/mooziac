@@ -1560,14 +1560,18 @@ public sealed class MooziacHubWindow : WindowEx
 
         var playBtn = new Button { Content = "Play", Padding = new Thickness(18, 8, 18, 8), CornerRadius = new CornerRadius(18), Background = new SolidColorBrush(_tokens.Accent), Foreground = new SolidColorBrush(_tokens.OnAccent), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         playBtn.Click += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
+        Action playTop = () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
+        var moreBtn = MakeHubMoreButton(() => BuildOnlineTrackMenu(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration, playTop));
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(playBtn);
+        actions.Children.Add(moreBtn);
 
-        Grid.SetColumn(art, 0); Grid.SetColumn(info, 1); Grid.SetColumn(playBtn, 2);
-        grid.Children.Add(art); grid.Children.Add(info); grid.Children.Add(playBtn);
+        Grid.SetColumn(art, 0); Grid.SetColumn(info, 1); Grid.SetColumn(actions, 2);
+        grid.Children.Add(art); grid.Children.Add(info); grid.Children.Add(actions);
         card.Child = grid;
-        card.Tapped += (_, _) => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true);
+        card.Tapped += (_, _) => playTop();
         UiCursorHelper.SetHandCursor(card);
-        AttachOnlineTrackMenu(card, t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration,
-            () => _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(t.VideoId, t.Title, t.Artist, t.ArtworkUrl, true));
+        AttachOnlineTrackMenu(card, t.VideoId, t.Title, t.Artist, t.ArtworkUrl, t.Duration, playTop);
         return card;
     }
 
@@ -1749,11 +1753,12 @@ public sealed class MooziacHubWindow : WindowEx
 
     private Border CreateCompactTrackRow(int index, string videoId, string title, string artist, string artworkUrl, string duration, bool compact = false, string? removeFromPlaylistItemId = null, string? removeFromPlaylistId = null)
     {
-        var card = MakeCard(compact ? new Thickness(8, 6, 10, 6) : new Thickness(10, 8, 12, 8));
+        var card = MakeCard(compact ? new Thickness(8, 6, 8, 6) : new Thickness(10, 8, 8, 8));
         var grid = new Grid { ColumnSpacing = 10 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 18 : 22) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compact ? 38 : 44) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         double sz = compact ? 38 : 44;
@@ -1763,17 +1768,46 @@ public sealed class MooziacHubWindow : WindowEx
         text.Children.Add(new TextBlock { Text = title, FontSize = compact ? 12.2 : 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
         text.Children.Add(new TextBlock { Text = artist, FontSize = compact ? 10.5 : 11, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
         var durTb = new TextBlock { Text = duration, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(_tokens.TextTertiary) };
-
-        Grid.SetColumn(num, 0); Grid.SetColumn(art, 1); Grid.SetColumn(text, 2); Grid.SetColumn(durTb, 3);
-        grid.Children.Add(num); grid.Children.Add(art); grid.Children.Add(text); grid.Children.Add(durTb);
-        card.Child = grid;
         Action playNow = () => { if (!string.IsNullOrEmpty(videoId)) _ = NowPlayingManager.Shared.PlayOnlineVideoIdAsync(videoId, title, artist, artworkUrl, true); };
+        var moreBtn = MakeHubMoreButton(() => BuildOnlineTrackMenu(
+            videoId, title, artist, artworkUrl, duration, playNow,
+            removeFromPlaylistItemId: removeFromPlaylistItemId,
+            removeFromPlaylistId: removeFromPlaylistId));
+
+        Grid.SetColumn(num, 0); Grid.SetColumn(art, 1); Grid.SetColumn(text, 2); Grid.SetColumn(durTb, 3); Grid.SetColumn(moreBtn, 4);
+        grid.Children.Add(num); grid.Children.Add(art); grid.Children.Add(text); grid.Children.Add(durTb); grid.Children.Add(moreBtn);
+        card.Child = grid;
         card.Tapped += (_, _) => playNow();
         UiCursorHelper.SetHandCursor(card);
         AttachOnlineTrackMenu(card, videoId, title, artist, artworkUrl, duration, playNow,
             removeFromPlaylistItemId: removeFromPlaylistItemId,
             removeFromPlaylistId: removeFromPlaylistId);
         return card;
+    }
+
+    private Button MakeHubMoreButton(Func<MenuFlyout> buildMenu)
+    {
+        var btn = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(15),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon
+            {
+                Glyph = "\uE712",
+                FontSize = 13,
+                Foreground = new SolidColorBrush(_tokens.TextSecondary)
+            }
+        };
+        ToolTipService.SetToolTip(btn, "More options · Add to Playlist");
+        UiCursorHelper.SetHandCursor(btn);
+        btn.Tapped += (_, e) => e.Handled = true;
+        btn.Click += (_, _) => buildMenu().ShowAt(btn);
+        return btn;
     }
 
     // ─── Right-Click Context Menus (Exact macOS LiquidGlassDockWindowController) ───
@@ -1792,131 +1826,154 @@ public sealed class MooziacHubWindow : WindowEx
         target.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            string cleanVid = (videoId ?? "").Trim();
-            var menu = new MenuFlyout();
-
-            menu.Items.Add(new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(artist) ? title : $"{title} — {artist}", IsEnabled = false });
-            menu.Items.Add(new MenuFlyoutSeparator());
-
-            var playItem = new MenuFlyoutItem { Text = "Play Now", Icon = new FontIcon { Glyph = "\uE768" } };
-            playItem.Click += (_, _) => onPlayNow();
-            menu.Items.Add(playItem);
-
-            if (!string.IsNullOrEmpty(cleanVid))
-            {
-                if (isVideo)
-                {
-                    var ytItem = new MenuFlyoutItem { Text = "Open in YouTube", Icon = new FontIcon { Glyph = "\uE714" } };
-                    ytItem.Click += (_, _) => EnterYouTubeMode($"https://www.youtube.com/watch?v={cleanVid}");
-                    menu.Items.Add(ytItem);
-                }
-
-                var playNext = new MenuFlyoutItem { Text = "Play Next", Icon = new FontIcon { Glyph = "\uE893" } };
-                playNext.Click += (_, _) =>
-                {
-                    BridgePlayerEngine.Shared.EnqueueUserNext(cleanVid, title, artist, artworkUrl);
-                    FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⏭ Play Next: {title}");
-                };
-                menu.Items.Add(playNext);
-
-                var addQueue = new MenuFlyoutItem { Text = "Add to Queue", Icon = new FontIcon { Glyph = "\uE710" } };
-                addQueue.Click += (_, _) =>
-                {
-                    BridgePlayerEngine.Shared.AppendToQueue(cleanVid, title, artist, artworkUrl);
-                    FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"➕ Added to Queue: {title}");
-                };
-                menu.Items.Add(addQueue);
-
-                menu.Items.Add(new MenuFlyoutSeparator());
-            }
-
-            var addSub = new MenuFlyoutSubItem { Text = "Add to Playlist", Icon = new FontIcon { Glyph = "\uE8FD" } };
-            var pls = PlaylistManager.Shared.FetchPlaylists().Where(p => !p.IsSmart).ToList();
-            if (pls.Count == 0)
-            {
-                addSub.Items.Add(new MenuFlyoutItem { Text = "No playlists yet", IsEnabled = false });
-            }
-            else
-            {
-                foreach (var pl in pls)
-                {
-                    var plCopy = pl;
-                    var pi = new MenuFlyoutItem { Text = pl.Name };
-                    pi.Click += (_, _) =>
-                    {
-                        PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
-                            Id: Guid.NewGuid().ToString(), PlaylistId: plCopy.Id, SortOrder: plCopy.ItemCount,
-                            RefType: "yt", RefId: cleanVid, YtVideoId: string.IsNullOrEmpty(cleanVid) ? null : cleanVid, YtSetVideoId: null,
-                            Title: title, Artist: artist, ArtworkUrl: artworkUrl, Duration: durationText,
-                            DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-                        _playlistCollageCache.Remove(plCopy.Id);
-                        if (_cachedDetailPlaylistId == plCopy.Id) _cachedDetailItems = [];
-                        FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"✓ Added to {plCopy.Name}");
-                    };
-                    addSub.Items.Add(pi);
-                }
-            }
-            menu.Items.Add(addSub);
-
-            if (!string.IsNullOrEmpty(cleanVid))
-            {
-                var dlItem = new MenuFlyoutItem { Text = "Download Track", Icon = new FontIcon { Glyph = "\uE896" } };
-                dlItem.Click += (_, _) =>
-                {
-                    DownloadManager.Shared.DownloadTrack(cleanVid, title, artist, artworkUrl);
-                    FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⬇ Downloading: {title}");
-                };
-                menu.Items.Add(dlItem);
-
-                menu.Items.Add(new MenuFlyoutSeparator());
-                bool liked = LikedSongsManager.Shared.IsLiked(cleanVid);
-                var likeItem = new MenuFlyoutItem { Text = liked ? "Remove from Liked Songs" : "Like", Icon = new FontIcon { Glyph = liked ? "\uEB52" : "\uEB51" } };
-                likeItem.Click += (_, _) => LikedSongsManager.Shared.RecordOnlineLikeToggle(!liked, cleanVid, title, artist, "", artworkUrl, 0);
-                menu.Items.Add(likeItem);
-            }
-
-            if (!string.IsNullOrEmpty(removeFromPlaylistItemId) && !string.IsNullOrEmpty(removeFromPlaylistId))
-            {
-                var remPl = new MenuFlyoutItem { Text = "Remove from Playlist", Icon = new FontIcon { Glyph = "\uE74D" } };
-                remPl.Click += (_, _) =>
-                {
-                    LocalDatabaseManager.Shared.RemovePlaylistItem(removeFromPlaylistItemId, removeFromPlaylistId);
-                    _cachedDetailItems = [];
-                    _playlistCollageCache.Remove(removeFromPlaylistId);
-                    RenderActiveView(animate: false);
-                };
-                menu.Items.Add(remPl);
-            }
-
-            var histMatches = HistoryManager.Shared.FetchHistory(200)
-                .Where(h => (!string.IsNullOrEmpty(cleanVid) && h.YtVideoId == cleanVid)
-                         || (string.Equals(h.Title, title, StringComparison.OrdinalIgnoreCase) && string.Equals(h.Artist, artist, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-            if (histMatches.Count > 0)
-            {
-                var remHist = new MenuFlyoutItem { Text = "Remove from History", Icon = new FontIcon { Glyph = "\uE81C" } };
-                remHist.Click += (_, _) =>
-                {
-                    foreach (var h in histMatches) HistoryManager.Shared.DeleteHistoryItem(h.Id);
-                    if (_showingHistory) ShowHistoryView();
-                    else RenderActiveView(animate: false);
-                };
-                menu.Items.Add(remHist);
-            }
-
-            if (!string.IsNullOrEmpty(cleanVid))
-            {
-                var hideItem = new MenuFlyoutItem { Text = "Not Interested", Icon = new FontIcon { Glyph = "\uE8E0" } };
-                hideItem.Click += (_, _) =>
-                {
-                    _hiddenVideoIds.Add(cleanVid);
-                    if (!_showingHistory && !_showingEqualizer) RenderActiveView(animate: false);
-                };
-                menu.Items.Add(hideItem);
-            }
-
-            menu.ShowAt(target, e.GetPosition(target));
+            BuildOnlineTrackMenu(videoId, title, artist, artworkUrl, durationText, onPlayNow, isVideo, removeFromPlaylistItemId, removeFromPlaylistId)
+                .ShowAt(target, e.GetPosition(target));
         };
+    }
+
+    private MenuFlyout BuildOnlineTrackMenu(
+        string videoId,
+        string title,
+        string artist,
+        string artworkUrl,
+        string durationText,
+        Action onPlayNow,
+        bool isVideo = false,
+        string? removeFromPlaylistItemId = null,
+        string? removeFromPlaylistId = null)
+    {
+        string cleanVid = (videoId ?? "").Trim();
+        var menu = new MenuFlyout();
+
+        menu.Items.Add(new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(artist) ? title : $"{title} — {artist}", IsEnabled = false });
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var playItem = new MenuFlyoutItem { Text = "Play Now", Icon = new FontIcon { Glyph = "\uE768" } };
+        playItem.Click += (_, _) => onPlayNow();
+        menu.Items.Add(playItem);
+
+        if (!string.IsNullOrEmpty(cleanVid))
+        {
+            if (isVideo)
+            {
+                var ytItem = new MenuFlyoutItem { Text = "Open in YouTube", Icon = new FontIcon { Glyph = "\uE714" } };
+                ytItem.Click += (_, _) => EnterYouTubeMode($"https://www.youtube.com/watch?v={cleanVid}");
+                menu.Items.Add(ytItem);
+            }
+
+            var playNext = new MenuFlyoutItem { Text = "Play Next", Icon = new FontIcon { Glyph = "\uE893" } };
+            playNext.Click += (_, _) =>
+            {
+                BridgePlayerEngine.Shared.EnqueueUserNext(cleanVid, title, artist, artworkUrl);
+                FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⏭ Play Next: {title}");
+            };
+            menu.Items.Add(playNext);
+
+            var addQueue = new MenuFlyoutItem { Text = "Add to Queue", Icon = new FontIcon { Glyph = "\uE710" } };
+            addQueue.Click += (_, _) =>
+            {
+                BridgePlayerEngine.Shared.AppendToQueue(cleanVid, title, artist, artworkUrl);
+                FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"➕ Added to Queue: {title}");
+            };
+            menu.Items.Add(addQueue);
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        var addSub = new MenuFlyoutSubItem { Text = "Add to Playlist", Icon = new FontIcon { Glyph = "\uE8FD" } };
+        var pls = PlaylistManager.Shared.FetchPlaylists().Where(p => !p.IsSmart).ToList();
+        if (pls.Count == 0)
+        {
+            addSub.Items.Add(new MenuFlyoutItem { Text = "No playlists yet", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var pl in pls)
+            {
+                var plCopy = pl;
+                var pi = new MenuFlyoutItem { Text = pl.Name };
+                pi.Click += (_, _) =>
+                {
+                    PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
+                        Id: Guid.NewGuid().ToString(), PlaylistId: plCopy.Id, SortOrder: plCopy.ItemCount,
+                        RefType: "yt", RefId: cleanVid, YtVideoId: string.IsNullOrEmpty(cleanVid) ? null : cleanVid, YtSetVideoId: null,
+                        Title: title, Artist: artist, ArtworkUrl: artworkUrl, Duration: durationText,
+                        DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                    _playlistCollageCache.Remove(plCopy.Id);
+                    if (_cachedDetailPlaylistId == plCopy.Id) _cachedDetailItems = [];
+                    FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"✓ Added to {plCopy.Name}");
+                };
+                addSub.Items.Add(pi);
+            }
+        }
+        addSub.Items.Add(new MenuFlyoutSeparator());
+        var newPlItem = new MenuFlyoutItem { Text = "New Playlist…", Icon = new FontIcon { Glyph = "\uE710" } };
+        newPlItem.Click += async (_, _) => await PromptCreatePlaylistAsync(plId => new PlaylistItemRecord(
+            Id: Guid.NewGuid().ToString(), PlaylistId: plId, SortOrder: 0,
+            RefType: "yt", RefId: cleanVid, YtVideoId: string.IsNullOrEmpty(cleanVid) ? null : cleanVid, YtSetVideoId: null,
+            Title: title, Artist: artist, ArtworkUrl: artworkUrl, Duration: durationText,
+            DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        addSub.Items.Add(newPlItem);
+        menu.Items.Add(addSub);
+
+        if (!string.IsNullOrEmpty(cleanVid))
+        {
+            var dlItem = new MenuFlyoutItem { Text = "Download Track", Icon = new FontIcon { Glyph = "\uE896" } };
+            dlItem.Click += (_, _) =>
+            {
+                DownloadManager.Shared.DownloadTrack(cleanVid, title, artist, artworkUrl);
+                FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⬇ Downloading: {title}");
+            };
+            menu.Items.Add(dlItem);
+
+            menu.Items.Add(new MenuFlyoutSeparator());
+            bool liked = LikedSongsManager.Shared.IsLiked(cleanVid);
+            var likeItem = new MenuFlyoutItem { Text = liked ? "Remove from Liked Songs" : "Like", Icon = new FontIcon { Glyph = liked ? "\uEB52" : "\uEB51" } };
+            likeItem.Click += (_, _) => LikedSongsManager.Shared.RecordOnlineLikeToggle(!liked, cleanVid, title, artist, "", artworkUrl, 0);
+            menu.Items.Add(likeItem);
+        }
+
+        if (!string.IsNullOrEmpty(removeFromPlaylistItemId) && !string.IsNullOrEmpty(removeFromPlaylistId))
+        {
+            var remPl = new MenuFlyoutItem { Text = "Remove from Playlist", Icon = new FontIcon { Glyph = "\uE74D" } };
+            remPl.Click += (_, _) =>
+            {
+                LocalDatabaseManager.Shared.RemovePlaylistItem(removeFromPlaylistItemId, removeFromPlaylistId);
+                _cachedDetailItems = [];
+                _playlistCollageCache.Remove(removeFromPlaylistId);
+                RenderActiveView(animate: false);
+            };
+            menu.Items.Add(remPl);
+        }
+
+        var histMatches = HistoryManager.Shared.FetchHistory(200)
+            .Where(h => (!string.IsNullOrEmpty(cleanVid) && h.YtVideoId == cleanVid)
+                     || (string.Equals(h.Title, title, StringComparison.OrdinalIgnoreCase) && string.Equals(h.Artist, artist, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (histMatches.Count > 0)
+        {
+            var remHist = new MenuFlyoutItem { Text = "Remove from History", Icon = new FontIcon { Glyph = "\uE81C" } };
+            remHist.Click += (_, _) =>
+            {
+                foreach (var h in histMatches) HistoryManager.Shared.DeleteHistoryItem(h.Id);
+                if (_showingHistory) ShowHistoryView();
+                else RenderActiveView(animate: false);
+            };
+            menu.Items.Add(remHist);
+        }
+
+        if (!string.IsNullOrEmpty(cleanVid))
+        {
+            var hideItem = new MenuFlyoutItem { Text = "Not Interested", Icon = new FontIcon { Glyph = "\uE8E0" } };
+            hideItem.Click += (_, _) =>
+            {
+                _hiddenVideoIds.Add(cleanVid);
+                if (!_showingHistory && !_showingEqualizer) RenderActiveView(animate: false);
+            };
+            menu.Items.Add(hideItem);
+        }
+
+        return menu;
     }
 
     private void AttachLocalTrackMenu(FrameworkElement target, LocalTrack track, List<LocalTrack> queue)
@@ -1924,69 +1981,82 @@ public sealed class MooziacHubWindow : WindowEx
         target.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            var menu = new MenuFlyout();
-            menu.Items.Add(new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} — {track.Artist}", IsEnabled = false });
-            menu.Items.Add(new MenuFlyoutSeparator());
-
-            var playItem = new MenuFlyoutItem { Text = "Play Now", Icon = new FontIcon { Glyph = "\uE768" } };
-            playItem.Click += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(track, queue);
-            menu.Items.Add(playItem);
-
-            var nextItem = new MenuFlyoutItem { Text = "Play Next", Icon = new FontIcon { Glyph = "\uE893" } };
-            nextItem.Click += (_, _) => { NativeAudioPlayer.Shared.PlayNext(track); FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⏭ Play Next: {track.Title}"); };
-            menu.Items.Add(nextItem);
-
-            var queueItem = new MenuFlyoutItem { Text = "Add to Queue", Icon = new FontIcon { Glyph = "\uE710" } };
-            queueItem.Click += (_, _) => { NativeAudioPlayer.Shared.AppendToQueue(track); FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"➕ Added to Queue: {track.Title}"); };
-            menu.Items.Add(queueItem);
-
-            menu.Items.Add(new MenuFlyoutSeparator());
-            var addSub = new MenuFlyoutSubItem { Text = "Add to Playlist", Icon = new FontIcon { Glyph = "\uE8FD" } };
-            var pls = PlaylistManager.Shared.FetchPlaylists().Where(p => !p.IsSmart).ToList();
-            if (pls.Count == 0) addSub.Items.Add(new MenuFlyoutItem { Text = "No playlists yet", IsEnabled = false });
-            else
-            {
-                string durStr = track.Duration > 0 ? FormatTime(track.Duration) : "";
-                foreach (var pl in pls)
-                {
-                    var plCopy = pl;
-                    var pi = new MenuFlyoutItem { Text = pl.Name };
-                    pi.Click += (_, _) =>
-                    {
-                        PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
-                            Id: Guid.NewGuid().ToString(), PlaylistId: plCopy.Id, SortOrder: plCopy.ItemCount,
-                            RefType: "local", RefId: track.FilePath, YtVideoId: track.YtVideoId, YtSetVideoId: null,
-                            Title: track.Title, Artist: track.Artist, ArtworkUrl: "", Duration: durStr,
-                            DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
-                        FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"✓ Added to {plCopy.Name}");
-                    };
-                    addSub.Items.Add(pi);
-                }
-            }
-            menu.Items.Add(addSub);
-
-            menu.Items.Add(new MenuFlyoutSeparator());
-            var delItem = new MenuFlyoutItem { Text = "Delete Track…", Icon = new FontIcon { Glyph = "\uE74D" } };
-            delItem.Click += async (_, _) =>
-            {
-                var dlg = new ContentDialog
-                {
-                    Title = $"Delete \"{track.Title}\"?",
-                    Content = "This removes the audio file from disk and your Mooziac library.",
-                    PrimaryButtonText = "Delete",
-                    CloseButtonText = "Cancel",
-                    DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = _root.XamlRoot
-                };
-                if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
-                try { if (File.Exists(track.FilePath)) File.Delete(track.FilePath); } catch { }
-                LocalDatabaseManager.Shared.DeleteTracks([track.FilePath]);
-                RenderActiveView(animate: false);
-            };
-            menu.Items.Add(delItem);
-
-            menu.ShowAt(target, e.GetPosition(target));
+            BuildLocalTrackMenu(track, queue).ShowAt(target, e.GetPosition(target));
         };
+    }
+
+    private MenuFlyout BuildLocalTrackMenu(LocalTrack track, List<LocalTrack> queue)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(track.Artist) ? track.Title : $"{track.Title} — {track.Artist}", IsEnabled = false });
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var playItem = new MenuFlyoutItem { Text = "Play Now", Icon = new FontIcon { Glyph = "\uE768" } };
+        playItem.Click += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(track, queue);
+        menu.Items.Add(playItem);
+
+        var nextItem = new MenuFlyoutItem { Text = "Play Next", Icon = new FontIcon { Glyph = "\uE893" } };
+        nextItem.Click += (_, _) => { NativeAudioPlayer.Shared.PlayNext(track); FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"⏭ Play Next: {track.Title}"); };
+        menu.Items.Add(nextItem);
+
+        var queueItem = new MenuFlyoutItem { Text = "Add to Queue", Icon = new FontIcon { Glyph = "\uE710" } };
+        queueItem.Click += (_, _) => { NativeAudioPlayer.Shared.AppendToQueue(track); FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"➕ Added to Queue: {track.Title}"); };
+        menu.Items.Add(queueItem);
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var addSub = new MenuFlyoutSubItem { Text = "Add to Playlist", Icon = new FontIcon { Glyph = "\uE8FD" } };
+        var pls = PlaylistManager.Shared.FetchPlaylists().Where(p => !p.IsSmart).ToList();
+        string durStr = track.Duration > 0 ? FormatTime(track.Duration) : "";
+        if (pls.Count == 0) addSub.Items.Add(new MenuFlyoutItem { Text = "No playlists yet", IsEnabled = false });
+        else
+        {
+            foreach (var pl in pls)
+            {
+                var plCopy = pl;
+                var pi = new MenuFlyoutItem { Text = pl.Name };
+                pi.Click += (_, _) =>
+                {
+                    PlaylistManager.Shared.AppendTrack(new PlaylistItemRecord(
+                        Id: Guid.NewGuid().ToString(), PlaylistId: plCopy.Id, SortOrder: plCopy.ItemCount,
+                        RefType: "local", RefId: track.FilePath, YtVideoId: track.YtVideoId, YtSetVideoId: null,
+                        Title: track.Title, Artist: track.Artist, ArtworkUrl: "", Duration: durStr,
+                        DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                    FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"✓ Added to {plCopy.Name}");
+                };
+                addSub.Items.Add(pi);
+            }
+        }
+        addSub.Items.Add(new MenuFlyoutSeparator());
+        var newPlItem = new MenuFlyoutItem { Text = "New Playlist…", Icon = new FontIcon { Glyph = "\uE710" } };
+        newPlItem.Click += async (_, _) => await PromptCreatePlaylistAsync(plId => new PlaylistItemRecord(
+            Id: Guid.NewGuid().ToString(), PlaylistId: plId, SortOrder: 0,
+            RefType: "local", RefId: track.FilePath, YtVideoId: track.YtVideoId, YtSetVideoId: null,
+            Title: track.Title, Artist: track.Artist, ArtworkUrl: "", Duration: durStr,
+            DateAdded: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        addSub.Items.Add(newPlItem);
+        menu.Items.Add(addSub);
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var delItem = new MenuFlyoutItem { Text = "Delete Track…", Icon = new FontIcon { Glyph = "\uE74D" } };
+        delItem.Click += async (_, _) =>
+        {
+            var dlg = new ContentDialog
+            {
+                Title = $"Delete \"{track.Title}\"?",
+                Content = "This removes the audio file from disk and your Mooziac library.",
+                PrimaryButtonText = "Delete",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = _root.XamlRoot
+            };
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+            try { if (File.Exists(track.FilePath)) File.Delete(track.FilePath); } catch { }
+            LocalDatabaseManager.Shared.DeleteTracks([track.FilePath]);
+            RenderActiveView(animate: false);
+        };
+        menu.Items.Add(delItem);
+
+        return menu;
     }
 
     private Border CreateArtworkTile(double width, double height, double radius, string? urlOrPath, string? localFile = null, string? fallbackVideoId = null)
@@ -2095,7 +2165,7 @@ public sealed class MooziacHubWindow : WindowEx
         return $"{total / 60}:{total % 60:00}";
     }
 
-    private async Task PromptCreatePlaylistAsync()
+    private async Task PromptCreatePlaylistAsync(Func<string, PlaylistItemRecord>? buildInitialItem = null)
     {
         var box = new TextBox { PlaceholderText = "Playlist name..." };
         var dlg = new ContentDialog
@@ -2110,7 +2180,15 @@ public sealed class MooziacHubWindow : WindowEx
         };
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Text))
         {
-            PlaylistManager.Shared.CreatePlaylist(box.Text.Trim());
+            string name = box.Text.Trim();
+            string? newPlId = PlaylistManager.Shared.CreatePlaylist(name);
+            if (!string.IsNullOrEmpty(newPlId) && buildInitialItem != null)
+            {
+                PlaylistManager.Shared.AppendTrack(buildInitialItem(newPlId));
+                _playlistCollageCache.Remove(newPlId);
+                if (_cachedDetailPlaylistId == newPlId) _cachedDetailItems = [];
+                FloatingLyricsBarWindow.Shared.ShowCustomTextOverlay($"✓ Added to {name}");
+            }
             RenderActiveView(animate: false);
         }
     }
@@ -2451,7 +2529,7 @@ public sealed class MooziacHubWindow : WindowEx
             listHost.Children.Clear();
             if (items.Count == 0)
             {
-                listHost.Children.Add(new TextBlock { Text = "This playlist is empty. Right-click any song -> Add to Playlist.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
+                listHost.Children.Add(new TextBlock { Text = "This playlist is empty. Click ⋯ or right-click any song → Add to Playlist.", FontSize = 12, Foreground = new SolidColorBrush(_tokens.TextTertiary) });
                 return;
             }
 
@@ -2547,16 +2625,18 @@ public sealed class MooziacHubWindow : WindowEx
         }
         foreach (var t in tracks)
         {
-            var card = MakeCard(new Thickness(10, 8, 12, 8));
+            var card = MakeCard(new Thickness(10, 8, 8, 8));
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var art = CreateArtworkTile(44, 44, 8, t.ArtworkPath, t.FilePath, t.YtVideoId);
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
             info.Children.Add(new TextBlock { Text = t.Title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextPrimary) });
             info.Children.Add(new TextBlock { Text = t.Artist, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(_tokens.TextSecondary) });
-            Grid.SetColumn(art, 0); Grid.SetColumn(info, 1);
-            grid.Children.Add(art); grid.Children.Add(info);
+            var moreBtn = MakeHubMoreButton(() => BuildLocalTrackMenu(t, tracks));
+            Grid.SetColumn(art, 0); Grid.SetColumn(info, 1); Grid.SetColumn(moreBtn, 2);
+            grid.Children.Add(art); grid.Children.Add(info); grid.Children.Add(moreBtn);
             card.Child = grid;
             card.Tapped += (_, _) => NowPlayingManager.Shared.PlayOfflineTrackDirect(t, tracks);
             UiCursorHelper.SetHandCursor(card);

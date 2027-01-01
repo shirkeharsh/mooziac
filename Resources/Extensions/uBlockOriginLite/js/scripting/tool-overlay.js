@@ -19,6 +19,8 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+/* globals browser, chrome */
+
 (function uBOLOverlay() {
 
 /******************************************************************************/
@@ -34,15 +36,7 @@ self.ubolOverlay = {
     url: new URL(document.baseURI),
     port: null,
     highlightedElements: [],
-    secretAttr: (( ) => {
-        let secret = String.fromCharCode((Math.random() * 26) + 97);
-        do {
-            secret += (Math.floor(Math.random() * 2147483647) + 2147483647)
-                .toString(36)
-                .slice(2);
-        } while ( secret.length < 8 );
-        return secret;
-    })(),
+    secretAttr: `z${(Math.PI * Math.random()).toString(36).slice(2)}`,
 
     start() {
         const cssStyle = [
@@ -51,6 +45,7 @@ self.ubolOverlay = {
             'border-radius: 0',
             'box-shadow: none',
             'color-scheme: light dark',
+            'cursor: crosshair',
             'display: block',
             'filter: none',
             'height: 100vh',
@@ -74,14 +69,14 @@ self.ubolOverlay = {
             ''
         ].join(' !important;\n');
         this.pickerCSS = [
-            `:root > [${this.secretAttr}] { ${cssStyle} }`,
-            `:root > [${this.secretAttr}-loaded] { visibility: visible !important; }`,
-            `:root > [${this.secretAttr}-click] { pointer-events: none !important; }`,
+            `[${this.secretAttr}] { ${cssStyle} }`,
+            `[${this.secretAttr}][loaded] { visibility: visible !important; }`,
+            `[${this.secretAttr}][clicked] { cursor: crosshair !important; pointer-events: none !important; }`,
         ].join('\n');
-        this.sendMessage({ what: 'insertCSS', css: this.pickerCSS });
         self.addEventListener('scroll', this.onViewportChanged, { passive: true });
         self.addEventListener('resize', this.onViewportChanged, { passive: true });
         self.addEventListener('keydown', this.onKeyPressed, true);
+        return this.sendMessage({ what: 'insertCSS', css: this.pickerCSS });
     },
 
     stop() {
@@ -92,6 +87,10 @@ self.ubolOverlay = {
         self.removeEventListener('scroll', this.onViewportChanged, { passive: true });
         self.removeEventListener('resize', this.onViewportChanged, { passive: true });
         self.removeEventListener('keydown', this.onKeyPressed, true);
+        if ( this.frameContainer ) {
+            this.frameContainer.remove();
+            this.frameContainer = null;
+        }
         if ( this.frame ) {
             this.frame.remove();
             this.frame = null;
@@ -119,7 +118,7 @@ self.ubolOverlay = {
         }
     },
 
-    sendMessage(msg) {
+    async sendMessage(msg) {
         try {
             return this.webext.runtime.sendMessage(msg).catch(( ) => { });
         } catch {
@@ -141,7 +140,10 @@ self.ubolOverlay = {
         let response;
         switch ( msg.what ) {
         case 'startTool':
-            this.start();
+            this.start().then(( ) => {
+                if ( Boolean(this.frame) === false ) { return; }
+                this.frame.style.visibility = '';
+            });
             break;
         case 'quitTool':
             this.stop();
@@ -281,14 +283,13 @@ self.ubolOverlay = {
         } else {
             return null;
         }
-        const magicAttr = `${this.secretAttr}-click`;
-        this.frame.setAttribute(magicAttr, '');
+        this.frame.setAttribute('clicked', '');
         let elem = document.elementFromPoint(x, y);
         if ( elem === document.body || elem === document.documentElement ) {
             elem = null;
         }
         // https://github.com/uBlockOrigin/uBlock-issues/issues/380
-        this.frame.removeAttribute(magicAttr);
+        this.frame.removeAttribute('clicked');
         return elem;
     },
 
@@ -309,53 +310,67 @@ self.ubolOverlay = {
     async install(file, onmessage) {
         this.file = file;
         const dynamicURL = new URL(this.webext.runtime.getURL(file));
-        return new Promise(resolve => {
-            const frame = document.createElement('iframe');
-            const secretAttr = this.secretAttr;
-            frame.setAttribute(secretAttr, '');
-            const onLoad = ( ) => {
-                frame.onload = null;
-                frame.setAttribute(`${secretAttr}-loaded`, '');
-                const channel = new MessageChannel();
-                const port = channel.port1;
-                port.onmessage = ev => {
-                    self.ubolOverlay &&
-                        self.ubolOverlay.onMessage(ev.data || {})
-                };
-                port.onmessageerror = ( ) => {
-                    self.ubolOverlay &&
-                        self.ubolOverlay.onMessage({ what: 'quitTool' })
-                };
-                const realURL = new URL(dynamicURL);
-                realURL.hostname =
-                    self.ubolOverlay.webext.i18n.getMessage('@@extension_id');
-                frame.contentWindow.postMessage(
-                    {
-                        what: 'startOverlay',
-                        url: document.baseURI,
-                        width: self.innerWidth,
-                        height: self.innerHeight,
-                    },
-                    realURL.origin,
-                    [ channel.port2 ]
-                );
-                frame.contentWindow.focus();
-                self.ubolOverlay.onmessage = onmessage;
-                self.ubolOverlay.port = port;
-                self.ubolOverlay.frame = frame;
-                resolve(true);
-            };
-            if ( dynamicURL.protocol !== 'safari-web-extension:' ) {
-                frame.onload = ( ) => {
-                    frame.onload = onLoad;
-                    frame.contentWindow.location = dynamicURL.href;
-                };
-            } else {
-                frame.onload = onLoad;
-                frame.setAttribute('src', dynamicURL.href);
-            }
-            document.documentElement.append(frame);
+        const toolOverlayPairing = await this.sendMessage({
+            what: 'toolOverlayPairing',
+            contentScript: true,
         });
+        if ( Boolean(toolOverlayPairing?.password) === false ) { return; }
+        const { promise, resolve } = Promise.withResolvers();
+        const frame = document.createElement('iframe');
+        const secretAttr = this.secretAttr;
+        frame.setAttribute(secretAttr, '');
+        frame.style.visibility = 'hidden';
+        const onMessage = msg => {
+            this.webext.runtime.onMessage.removeListener(onMessage);
+            if ( msg?.what !== 'toolOverlayPairing' || msg?.succeed !== true ) {
+                resolve(false);
+                return stop();
+            }
+            frame.setAttribute('loaded', '');
+            const channel = new MessageChannel();
+            const port = channel.port1;
+            port.onmessage = ev => {
+                if ( Boolean(self.ubolOverlay) === false ) { return; }
+                self.ubolOverlay.onMessage(ev.data || {});
+            };
+            port.onmessageerror = ( ) => {
+                if ( Boolean(self.ubolOverlay) === false ) { return; }
+                self.ubolOverlay.onMessage({ what: 'quitTool' });
+            };
+            const realURL = new URL(dynamicURL);
+            realURL.hostname =
+                self.ubolOverlay.webext.i18n.getMessage('@@extension_id');
+            frame.contentWindow.postMessage(
+                {
+                    what: 'startOverlay',
+                    password: toolOverlayPairing.password,
+                    url: document.baseURI,
+                    width: self.innerWidth,
+                    height: self.innerHeight,
+                },
+                realURL.origin,
+                [ channel.port2 ]
+            );
+            frame.contentWindow.focus();
+            self.ubolOverlay.onmessage = onmessage;
+            self.ubolOverlay.port = port;
+            self.ubolOverlay.frame = frame;
+            resolve(true);
+        };
+        this.webext.runtime.onMessage.addListener(onMessage);
+        if ( dynamicURL.href.startsWith('safari-web-extension:') ) {
+            document.documentElement.append(frame);
+        } else {
+            this.frameContainer = document.createElement('div');
+            document.documentElement.append(this.frameContainer);
+            const shadowRoot = this.frameContainer.attachShadow({
+                mode: 'closed',
+                delegatesFocus: true,
+            });
+            shadowRoot.append(frame);
+        }
+        frame.contentWindow.location = dynamicURL.href;
+        return promise;
     },
 };
 

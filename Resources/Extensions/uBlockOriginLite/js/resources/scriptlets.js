@@ -1262,7 +1262,7 @@ function m3uPrune(
             safe.uboLog(toLog.join('\n'));
         }
         return responseAfter;
-    })
+    });
     self.XMLHttpRequest.prototype.open = new Proxy(self.XMLHttpRequest.prototype.open, {
         apply: async (target, thisArg, args) => {
             if ( reUrl.test(urlFromArg(args[1])) === false ) {
@@ -1471,6 +1471,24 @@ function breakOnCall(target) {
     });
 }
 
+/******************************************************************************/
+
+// https://github.com/uBlockOrigin/uAssets/issues/35837#issuecomment-7658259733
+
+builtinScriptlets.push({
+    name: 'zee-media-video.js',
+    fn: zeeMediaVideo,
+});
+function zeeMediaVideo() {
+    const checkNow = ( ) => {
+        if ( self.KalturaPlayer?.setup && typeof self.invokeVideoPlayer === 'function' ) {
+            return self.invokeVideoPlayer(self.adTagUrlValue || '');
+        }
+        checkLater();
+    };
+    const checkLater = self.setTimeout.bind(null, checkNow, 150);
+    checkLater();
+}
 
 
 
@@ -1966,17 +1984,17 @@ function trustedSuppressNativeMethod(
  * of the intercepted calls are assumed to be HTMLElement, anything else will
  * be ignored.
  * 
- * @param [targetProp]
- * The method in the embedded context which should be delegated to the
- * parent context. If no method is specified, the embedded context becomes
- * the parent one, i.e. all  properties of the embedded context will be that
- * of the parent context.
+ * @param [targetProps]
+ * The space-separated methods in the embedded context which should be
+ * delegated to the parent context. If no method is specified, the embedded
+ * context becomes the parent one, i.e. all  properties of the embedded context
+ * will be that of the parent context.
  * 
  * @example
  * ##+js(trusted-prevent-dom-bypass, Element.prototype.append, open)
  * 
  * @example
- * ##+js(trusted-prevent-dom-bypass, Element.prototype.appendChild, XMLHttpRequest)
+ * ##+js(trusted-prevent-dom-bypass, Element.prototype.appendChild, XMLHttpRequest JSON.parse)
  * 
  * */
 
@@ -1996,10 +2014,25 @@ function trustedPreventDomBypass(
     if ( methodPath === '' ) { return; }
     const safe = safeSelf();
     const logPrefix = safe.makeLogPrefix('trusted-prevent-dom-bypass', methodPath, targetProp);
+    const elemQSA = self.Element.prototype.querySelectorAll;
+    const fragQSA = self.DocumentFragment.prototype.querySelectorAll;
     proxyApplyFn(methodPath, function(context) {
-        const elems = new Set(context.callArgs.filter(e => e instanceof HTMLElement));
+        // Collect embedded contexts nested in the inserted nodes before the
+        // call, since a DocumentFragment is emptied once inserted.
+        const elems = new Set();
+        for ( const arg of context.callArgs ) {
+            let descendants;
+            if ( arg instanceof HTMLElement ) {
+                elems.add(arg);
+                descendants = elemQSA.call(arg, 'iframe,frame,object');
+            } else if ( arg instanceof DocumentFragment ) {
+                descendants = fragQSA.call(arg, 'iframe,frame,object');
+            }
+            if ( descendants === undefined ) { continue; }
+            for ( const elem of descendants ) { elems.add(elem); }
+        }
         const r = context.reflect();
-        if ( elems.length === 0 ) { return r; }
+        if ( elems.size === 0 ) { return r; }
         for ( const elem of elems ) {
             try {
                 if ( `${elem.contentWindow}` !== '[object Window]' ) { continue; }
@@ -2009,18 +2042,30 @@ function trustedPreventDomBypass(
                     }
                 }
                 if ( targetProp !== '' ) {
-                    let me = self, it = elem.contentWindow;
-                    let chain = targetProp;
-                    for (;;) {
-                        const pos = chain.indexOf('.');
-                        if ( pos === -1 ) { break; }
-                        const prop = chain.slice(0, pos);
-                        me = me[prop]; it = it[prop];
-                        chain = chain.slice(pos+1);
+                    const chains = targetProp.split(/\s+/);
+                    for ( let chain of chains ) {
+                        let me = self, it = elem.contentWindow;
+                        for (;;) {
+                            const pos = chain.indexOf('.');
+                            if ( pos === -1 ) { break; }
+                            const prop = chain.slice(0, pos);
+                            me = me[prop]; it = it[prop];
+                            chain = chain.slice(pos+1);
+                        }
+                        it[chain] = me[chain];
                     }
-                    it[chain] = me[chain];
                 } else {
-                    Object.defineProperty(elem, 'contentWindow', { value: self });
+                    // Hand out the parent context only while the embedded
+                    // context is same-origin (i.e. usable for a bypass); once
+                    // it has navigated cross-origin, give back the real one so
+                    // that legitimate embeds (postMessage etc.) keep working.
+                    const realWin = elem.contentWindow;
+                    Object.defineProperty(elem, 'contentWindow', {
+                        get() {
+                            try { void realWin.location.href; } catch { return realWin; }
+                            return self;
+                        },
+                    });
                 }
                 safe.uboLog(logPrefix, 'Bypass prevented');
             } catch {

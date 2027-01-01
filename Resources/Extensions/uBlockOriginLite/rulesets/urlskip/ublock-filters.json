@@ -13,6 +13,12 @@
   ]
  },
  {
+  "re": "^[^:]+://(?:[^/]+\\.)?short\\.askingtips\\.com/.*?\\.php\\?url=",
+  "steps": [
+   "?url"
+  ]
+ },
+ {
   "re": "^[^:]+://(?:[^/]+\\.)?click\\.redditmail\\.com/cl0/",
   "steps": [
    "/\\/CL0\\/(http.*?)\\/\\d\\/[a-f0-9-]+\\//",
@@ -178,6 +184,13 @@
   "re": "^[^:]+://(?:[^/]+\\.)?go\\.bsky\\.app/redirect.*?(?:[^%.0-9a-z_-]|$)u=http",
   "steps": [
    "?u"
+  ]
+ },
+ {
+  "re": "^[^:]+://(?:[^/]+\\.)?dlaf\\.jp/.*?/url/http",
+  "steps": [
+   "/\\/url\\/(http.+)/",
+   "-uricomponent"
   ]
  },
  {
@@ -1581,14 +1594,6 @@
   "re": "^[^:]+://(?:[^/]+\\.)?tracking\\.inflection\\.io/.*?/redirect\\?redirect=",
   "steps": [
    "?redirect"
-  ]
- },
- {
-  "re": "^[^:]+://(?:[^/]+\\.)?pornhub\\..*?/redirect/",
-  "steps": [
-   "/(https%253A%252F%252F[^?#]+)/",
-   "-uricomponent",
-   "-uricomponent"
   ]
  },
  {

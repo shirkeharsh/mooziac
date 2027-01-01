@@ -220,17 +220,17 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
         dnc.addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             self.isScreenLocked = true
-            if self.isPreventAutoplayOnWakeEnabled && self.currentState.isPlaying {
-                Log.playback.info("Screen locked with wake protection enabled - pausing playback")
-                self.pause()
-            }
+            // Locking the screen is not system sleep; keep active audio playing while
+            // BackgroundMediaController holds the idle-system-sleep assertion.
         }
         dnc.addObserver(forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self = self else { return }
             self.isScreenLocked = false
-            self.lastWakeUnlockTimestamp = Date().timeIntervalSince1970
-            if self.isPreventAutoplayOnWakeEnabled {
-                Log.playback.info("Screen unlocked - enforcing paused state to prevent idle autoplay")
+            // Only guard against spontaneous resume if playback was already paused
+            // (e.g., after actual system sleep or manual pause).
+            if self.isPreventAutoplayOnWakeEnabled && !self.currentState.isPlaying {
+                self.lastWakeUnlockTimestamp = Date().timeIntervalSince1970
+                Log.playback.info("Screen unlocked while paused - enforcing paused state to prevent idle autoplay")
                 self.enforcePausedStateOnWake()
             }
         }

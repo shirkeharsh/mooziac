@@ -797,28 +797,31 @@ extension NowPlayingManager {
             }
             
             var adMutedByBypass = false;
+            var adMutedPrevState = false;
             var isBypassing = false;
             function bypassAdsAndPopups() {
                 if (isBypassing) return;
                 isBypassing = true;
                 try {
+                    if (window.__mooziacAdActive) return;
                     var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
                     var video = document.querySelector('#movie_player video') || document.querySelector('video');
                     if (!video) return;
 
-                    var isAd = !!(mp && mp.classList && (
+                    var isAd = window.__mooziacAdShieldEnabled !== false && !!(mp && mp.classList && (
                         mp.classList.contains('ad-showing') ||
                         mp.classList.contains('ad-interrupting')
                     ));
 
                     if (isAd) {
+                        if (!adMutedByBypass) { adMutedPrevState = video.muted; }
                         adMutedByBypass = true;
                         video.muted = true;
 
                         var skipBtns = document.querySelectorAll(
                             '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
-                            '.ytp-ad-skip-button-container button, button.ytp-ad-skip-button-modern, ' +
-                            'button.ytp-skip-ad-button, button.ytp-ad-skip-button, button[aria-label*="Skip" i]'
+                            '.ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button, ' +
+                            'button.ytp-ad-skip-button-modern, button.ytp-skip-ad-button, button.ytp-ad-skip-button'
                         );
                         for (var i = 0; i < skipBtns.length; i++) {
                             try { skipBtns[i].click(); } catch(e) {}
@@ -829,7 +832,7 @@ extension NowPlayingManager {
                         }
                     } else if (adMutedByBypass) {
                         adMutedByBypass = false;
-                        video.muted = false;
+                        video.muted = adMutedPrevState;
                     }
                 } catch(e) {} finally {
                     isBypassing = false;

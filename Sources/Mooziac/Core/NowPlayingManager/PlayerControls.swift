@@ -324,7 +324,11 @@ extension NowPlayingManager {
         if currentState.currentTime > 0 {
             UserDefaults.standard.set(currentState.currentTime, forKey: "YTM_lastTime")
         }
-        if engineMode == .offline {
+        if BridgePlayerEngine.shared.activeStream != nil {
+            if BridgePlayerEngine.shared.isPlaying {
+                BridgePlayerEngine.shared.togglePlayPause()
+            }
+        } else if engineMode == .offline {
             NativeAudioPlayer.shared.pause()
         } else {
             let js = """
@@ -364,6 +368,12 @@ extension NowPlayingManager {
 
     /// Enforces paused state when system wakes up (lid opened / sleep ended) so playback stays paused like Spotify/Apple Music.
     func enforcePausedStateOnWake() {
+        if BridgePlayerEngine.shared.activeStream != nil {
+            if BridgePlayerEngine.shared.isPlaying {
+                BridgePlayerEngine.shared.togglePlayPause()
+            }
+            return
+        }
         if engineMode == .offline {
             NativeAudioPlayer.shared.pause()
             return
@@ -598,8 +608,8 @@ extension NowPlayingManager {
                 if (isAd) {
                     var skipBtns = document.querySelectorAll(
                         '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
-                        '.ytp-ad-skip-button-container button, button.ytp-ad-skip-button-modern, ' +
-                        'button.ytp-skip-ad-button, button[aria-label*="Skip" i]'
+                        '.ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button, ' +
+                        'button.ytp-ad-skip-button-modern, button.ytp-skip-ad-button'
                     );
                     for (var s = 0; s < skipBtns.length; s++) {
                         try { skipBtns[s].click(); } catch(e) {}

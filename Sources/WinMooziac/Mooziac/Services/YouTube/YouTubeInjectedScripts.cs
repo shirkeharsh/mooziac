@@ -105,14 +105,50 @@ public static class YouTubeInjectedScripts
                     return ch && whitelist.some(function(w) { return w.toLowerCase() === ch; });
                 }
 
+                var wasAd = false;
+                var mutedBeforeAd = false;
+                var rateBeforeAd = 1;
+
+                function restoreAfterAd(v) {
+                    if (!wasAd) return;
+                    wasAd = false;
+                    window.__mooziacAdActive = false;
+                    if (v) {
+                        v.muted = mutedBeforeAd;
+                        try { v.playbackRate = (isFinite(rateBeforeAd) && rateBeforeAd > 0 && rateBeforeAd <= 2) ? rateBeforeAd : 1; } catch(e) {}
+                    }
+                }
+
+                window.addEventListener('yt-navigate-start', function() {
+                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
+                    restoreAfterAd(v);
+                });
+
                 setInterval(function() {
-                    if (isChannelWhitelisted()) return;
                     var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-                    var v = document.querySelector('video');
-                    if (p && p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) {
-                        if (v) { v.muted = true; if (v.duration && isFinite(v.duration)) v.currentTime = v.duration; }
-                        var skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
-                        if (skipBtn) skipBtn.click();
+                    var v = document.querySelector('#movie_player video') || document.querySelector('video');
+                    if (isChannelWhitelisted() || window.__mooziacAdShieldEnabled === false) {
+                        restoreAfterAd(v);
+                        return;
+                    }
+                    var isAd = !!(p && p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+                    if (isAd && v) {
+                        if (!wasAd) {
+                            mutedBeforeAd = v.muted;
+                            rateBeforeAd = v.playbackRate || 1;
+                        }
+                        wasAd = true;
+                        window.__mooziacAdActive = true;
+                        v.muted = true;
+                        try {
+                            if (v.readyState >= 2 && isFinite(v.duration) && v.duration > 0 && v.duration <= 240) {
+                                if (v.playbackRate < 16) v.playbackRate = 16;
+                            }
+                        } catch(e) {}
+                        var skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-ad-skip-button-slot button, .ytp-ad-overlay-close-button');
+                        if (skipBtn) try { skipBtn.click(); } catch(e) {}
+                    } else if (wasAd) {
+                        restoreAfterAd(v);
                     }
                     document.querySelectorAll('ytd-ad-slot-renderer, ytd-banner-promo-renderer, #masthead-ad, ytd-promoted-sparkles-web-renderer')
                         .forEach(function(el) { el.style.display = 'none'; });

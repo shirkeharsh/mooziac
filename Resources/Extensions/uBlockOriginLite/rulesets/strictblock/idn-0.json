@@ -9,13 +9,28 @@
  "condition": {
   "regexFilter": "^https?://.*",
   "requestDomains": [
+   "acquaintjokinglyscoring.com",
    "ads.shinigami.io",
+   "aqcaphatjoxv.com",
+   "asukabeh.my.id",
+   "aurum.tirto.id",
+   "battueskink.com",
+   "bmadss.com",
+   "colorfulculture.click",
+   "colyoneabassin.com",
+   "displayendpointstarring.com",
    "driverhugoverblown.com",
    "earmuffpostnasalrisotto.com",
+   "farflung-permission.com",
+   "gajukogyxywahu.com",
    "investopedia.today",
-   "lockerimage.com",
-   "lolhello.com",
-   "macory.com"
+   "macory.com",
+   "motionless-bus.com",
+   "newrevive.detik.com",
+   "prizefamily.com",
+   "push.cnnindonesia.com",
+   "whalpacceded.com",
+   "wonderfulyesterday.com"
   ],
   "resourceTypes": [
    "main_frame"

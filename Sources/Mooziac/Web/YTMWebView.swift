@@ -217,6 +217,8 @@ class YTMWebViewContainer: NSView, WKNavigationDelegate, WKUIDelegate, WKHTTPCoo
             (function() {
                 'use strict';
                 window.__mooziacAdShieldEnabled = \(initialAdBlock);
+                if (window.__mooziacAdShieldBootstrapped) return;
+                window.__mooziacAdShieldBootstrapped = true;
                 try {
                     var _toString = Function.prototype.toString;
                     var _masks = new WeakMap();
