@@ -59,6 +59,8 @@ public final class BridgePlayerEngine {
     private var preloadTask: Task<Void, Never>?
     private var isAdvancingFromQueue = false
     private var lastUpgradedAt: Date = .distantPast
+    private var cachedLikedVideoId: String?
+    private var cachedIsLiked: Bool = false
 
     // PureRadioQueue rolling history (last 50 played songs — prevents ALL repeats & ATV/OMV dupes!)
     private var recentVideoIds: [String] = []
@@ -197,6 +199,26 @@ public final class BridgePlayerEngine {
         NotificationCenter.default.addObserver(forName: EqualizerEngine.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.applyPlaybackEffects()
         }
+        NotificationCenter.default.addObserver(forName: LikedSongsManager.likedSongsUpdatedNotification, object: nil, queue: nil) { [weak self] _ in
+            if Thread.isMainThread {
+                self?.cachedLikedVideoId = nil
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.cachedLikedVideoId = nil
+                }
+            }
+        }
+    }
+
+    func resolveIsLiked(for videoId: String) -> Bool {
+        guard !videoId.isEmpty else { return false }
+        if cachedLikedVideoId == videoId {
+            return cachedIsLiked
+        }
+        let liked = LikedSongsManager.shared.isLiked(videoId: videoId)
+        cachedLikedVideoId = videoId
+        cachedIsLiked = liked
+        return liked
     }
 
     public func applyPlaybackEffects() {
@@ -1355,8 +1377,10 @@ public final class BridgePlayerEngine {
             let baseArtist = displayArtist.isEmpty ? "" : displayArtist
             state.title = displayTitle.isEmpty ? "Playing" : displayTitle
             state.artist = baseArtist
-            state.videoId = activeQuery?.videoId ?? stream.matchedId
-            state.trackID = activeQuery?.videoId ?? stream.matchedId
+            let resolvedVideoId = (activeQuery?.videoId.isEmpty == false ? activeQuery?.videoId : nil) ?? stream.matchedId
+            state.videoId = resolvedVideoId
+            state.trackID = resolvedVideoId
+            state.isLiked = resolveIsLiked(for: resolvedVideoId)
             if !stream.artworkUrl.isEmpty {
                 state.artworkUrl = stream.artworkUrl
             }

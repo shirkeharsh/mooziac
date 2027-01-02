@@ -1172,7 +1172,7 @@ extension NowPlayingManager {
         let isLocallyLiked = !resolvedVid.isEmpty && LikedSongsManager.shared.isLiked(videoId: resolvedVid)
 
         var effectiveLiked = jsReportedLiked || isLocallyLiked
-        let isWithinUserToggleLock = (now - lastUserLikeToggleTime < 2.0) && (resolvedVid == lastUserToggledVideoId || (!resolvedVid.isEmpty && lastUserToggledVideoId.isEmpty))
+        let isWithinUserToggleLock = (now - lastUserLikeToggleTime < 2.0) && !resolvedVid.isEmpty && (resolvedVid == lastUserToggledVideoId || lastUserToggledVideoId.isEmpty)
 
         if isWithinUserToggleLock {
             effectiveLiked = lastUserDesiredLiked

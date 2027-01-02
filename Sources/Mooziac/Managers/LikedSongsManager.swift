@@ -81,8 +81,9 @@ public class LikedSongsManager {
                 }
             }
         }
-        if NowPlayingManager.shared.currentState.videoId == videoId {
+        if !videoId.isEmpty && NowPlayingManager.shared.currentState.videoId == videoId && NowPlayingManager.shared.currentState.isLiked {
             NowPlayingManager.shared.currentState.isLiked = false
+            NowPlayingManager.shared.notifyObservers(NowPlayingManager.shared.currentState)
             NotificationCenter.default.post(name: NSNotification.Name("Mooziac_NowPlayingStateChanged"), object: nil)
         }
         NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
@@ -113,6 +114,10 @@ public class LikedSongsManager {
                         LocalDatabaseManager.shared.setLikedSongSynced(videoId: videoId)
                     }
                 }
+            }
+            if !videoId.isEmpty && NowPlayingManager.shared.currentState.videoId == videoId && !NowPlayingManager.shared.currentState.isLiked {
+                NowPlayingManager.shared.currentState.isLiked = true
+                NowPlayingManager.shared.notifyObservers(NowPlayingManager.shared.currentState)
             }
             NotificationCenter.default.post(name: LikedSongsManager.likedSongsUpdatedNotification, object: nil)
         } else {

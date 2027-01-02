@@ -86,6 +86,11 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
         if !artworkUrl.isEmpty { next.artworkUrl = artworkUrl }
         next.videoId = videoId
         next.trackID = videoId
+        next.isLiked = LikedSongsManager.shared.isLiked(videoId: videoId)
+        if lastUserToggledVideoId != videoId {
+            lastUserLikeToggleTime = 0
+            lastUserToggledVideoId = ""
+        }
         next.engineMode = .online
         next.isPlaying = autoplay
         next.currentTime = 0
@@ -287,6 +292,11 @@ class NowPlayingManager: NSObject, WKScriptMessageHandler {
         next.artworkUrl = resolvedArtwork
         next.videoId = videoId
         next.trackID = videoId.isEmpty ? "\(title)_\(artist)" : videoId
+        next.isLiked = !videoId.isEmpty && LikedSongsManager.shared.isLiked(videoId: videoId)
+        if lastUserToggledVideoId != videoId {
+            lastUserLikeToggleTime = 0
+            lastUserToggledVideoId = ""
+        }
         next.isPlaying = true
         next.currentTime = 0.0
         if duration > 0 {

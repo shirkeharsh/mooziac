@@ -2198,8 +2198,9 @@ class DynamicIslandPlayerView: NSView, NSSearchFieldDelegate, NSControlTextEditi
     
     @objc func likeTapped() {
         handleHeroMouseActivity(force: true)
-        isLiked.toggle()
-        lastLikeState = isLiked
+        let nextLiked = !NowPlayingManager.shared.currentState.isLiked
+        isLiked = nextLiked
+        lastLikeState = nextLiked
         likeButton.animateHeartPop()
         let iconName = isLiked ? "heart.fill" : "heart"
         let config = NSImage.SymbolConfiguration(pointSize: 15.0, weight: .semibold)
